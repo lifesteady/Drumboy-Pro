@@ -9534,9 +9534,9 @@ void Controller::voice_release(uint8_t layer_) {
     for (uint8_t v = 0; v < 2; v++) {   // custom: the second voice too
         LayerPlayData& lD = layerPlayData[layer_ + v * kLayerLibrarySize];
         if (lD.tempBeatTimingFlag) { lD.tempBeatTimingFlag = false; memset(&lD.tempBeatPlayData, 0x00, sizeof(BeatPlayData)); }
-        if (lD.activeBeatPlayData.active && !lD.activeBeatPlayData.newBeatFlag && !lD.activeBeatPlayData.fadeAction) {
-            lD.activeBeatPlayData.fadeAction = true;
-            lD.activeBeatPlayData.counterFade = 0;
+        if (lD.activeBeatPlayData.active && !lD.activeBeatPlayData.newBeatFlag && !lD.activeBeatPlayData.fadeAction && !lD.relActive) {
+            lD.relActive = true;   // custom: smooth release (processVoice), no click
+            lD.relGain = 1.0f;
         }
     }
     __set_PRIMASK(primask);
@@ -30321,6 +30321,7 @@ void Controller::processVoice(uint8_t i, LayerPlayData& lD, float* targetBuffer)
             // Transfer temporary beat data to the active state
             memcpy(&aBD, &lD.tempBeatPlayData, sizeof(BeatPlayData));
             memset(&lD.tempBeatPlayData, 0x00, sizeof(BeatPlayData));
+            lD.relActive = false;   // custom: a new hit starts at full level
 
             // Deactivate layer if necessary and trigger MIDI Note Off
             if (!aBD.active) {
@@ -30331,7 +30332,7 @@ void Controller::processVoice(uint8_t i, LayerPlayData& lD, float* targetBuffer)
     }
 
     // Skip processing if the layer is inactive
-    if (!aBD.active) return;
+    if (!aBD.active) { lD.relActive = false; return; }
     spOn[i] = spOn[i] || aBD.sp1200;   // custom: SP-1200 character after this block is read
 
     // (targetBuffer is the voice's own buffer)
@@ -30527,6 +30528,31 @@ void Controller::processVoice(uint8_t i, LayerPlayData& lD, float* targetBuffer)
                 break;
             }
         }
+    }
+
+    // custom: smooth note-off. Curved fade over ~16 ms, then the voice ends.
+    if (lD.relActive) {
+        const float kRelStep = 1.0f / 768.0f;
+        for (uint16_t j = 0; j < I2S_BLOCK_SIZE; j++) {
+            float g = lD.relGain;
+            targetBuffer[j] *= g * g;
+            g -= kRelStep;
+            if (g <= 0.0f) {
+                for (uint16_t k = j + 1; k < I2S_BLOCK_SIZE; k++) targetBuffer[k] = 0.0f;
+                lD.relActive = false;
+                lD.relGain = 1.0f;
+                if (aBD.active) {
+                    lD.beatStartFlag = false;
+                    lD.beatEndFlag = true;
+                    aBD.active = false;
+                    aBD.counter = 0.0f;
+                    io.midi.txTriggerNoteOff[i] = true;
+                }
+                break;
+            }
+            lD.relGain = g;
+        }
+        if (!aBD.active) lD.relActive = false;
     }
 }
 

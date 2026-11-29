@@ -2428,7 +2428,7 @@ const uint16_t kPageMfpWidth                        = 61;
 const uint16_t kPageMfpHeight                       = 11;
 
 // Shown on the boot screen so it's always clear which build is running.
-const char kFirmwareBootText[]                      = "[ CUSTOM FW V3.67 | ANALYZING SDCARD ]";
+const char kFirmwareBootText[]                      = "[ CUSTOM FW V3.68 | ANALYZING SDCARD ]";
 
 const uint8_t kMinSwing                             = 50;
 const uint8_t kMaxSwing                             = 75;
@@ -8013,6 +8013,11 @@ struct LayerPlayData {
     bool tempBeatTimingFlag;
     uint16_t tempBeatTimingCounter;
     uint16_t tempBeatTimingCounterMax;
+
+    // custom: smooth note-off (Notes PAD HELD / recorded gate). A ~16 ms curved fade instead of
+    // the 1 ms stock fade, which clicks on bass and long sounds.
+    bool relActive                                  = false;
+    float relGain                                   = 1.0f;
 };
 
 const uint8_t wavIntro[44]                          = {0x52, 0x49, 0x46, 0x46, 0xAC, 0x58, 0x01, 0x00, 0x57, 0x41, 0x56, 0x45, 0x66, 0x6D, 0x74, 0x20, 0x10, 0x00, 0x00, 0x00, 0x01, 0x00, 0x01, 0x00, 0x44, 0xAC, 0x00, 0x00, 0x88, 0x58, 0x01, 0x00, 0x02, 0x00, 0x10, 0x00, 0x64, 0x61, 0x74, 0x61, 0x10, 0xB1, 0x02, 0x00};
