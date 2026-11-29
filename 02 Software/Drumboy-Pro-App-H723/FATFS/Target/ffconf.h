@@ -110,7 +110,7 @@
 */
 
 #define _USE_LFN     1    /* 0 to 3 */
-#define _MAX_LFN     32  /* Maximum LFN length to handle (12 to 255) */
+#define _MAX_LFN     128 /* Maximum LFN length to handle (12 to 255) */
 /* The _USE_LFN switches the support of long file name (LFN).
 /
 /   0: Disable support of LFN. _MAX_LFN has no effect.
