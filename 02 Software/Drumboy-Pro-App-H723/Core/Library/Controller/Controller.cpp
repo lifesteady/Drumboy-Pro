@@ -20247,6 +20247,9 @@ void Controller::page_drawBrowse() {
         memset(browseDrawn + rows, 0xFF, rows);
         lcd.setForeColor(kThemeHeader);
         lcd.setBackColor(BLACK);
+        lcd.setForeColor(BLACK);   // custom: clear the whole header band first
+        lcd.fillRect(sx, 190, sw, 22);
+        lcd.setForeColor(kThemeHeader);
         snprintf(text, sizeof(text), "SOUNDS IN %.16s%-20s", (si >= 0) ? L.instSelectedData.nameLong : "-", "");
         lcd.drawText(text, 40, sx, 196);
     }
@@ -20264,8 +20267,9 @@ void Controller::page_drawBrowse() {
             dk = key;
             const uint16_t x = (col == 0) ? fx : sx, w = (col == 0) ? fw : sw, y = (uint16_t)(y0 + r * rowH);
             const RGB16Color bg = sel ? page_mix(BLACK, kThemeAccent, 0.25f) : BLACK;
-            lcd.setForeColor(bg);
-            lcd.fillRect(x, y, w, rowH - 2);
+            lcd.setForeColor(BLACK);   // custom: the whole row incl. the 2 px gap, where underscores hang
+            lcd.fillRect(x, y, w, rowH);
+            if (sel) { lcd.setForeColor(bg); lcd.fillRect(x, y, w, rowH - 2); }
             if (!nm[0]) continue;
             lcd.setBackColor(bg);
             lcd.setFont(FONT_10x14);
