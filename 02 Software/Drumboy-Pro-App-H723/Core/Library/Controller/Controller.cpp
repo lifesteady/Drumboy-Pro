@@ -27333,6 +27333,15 @@ void Controller::layerInst_setSampleSelected(uint8_t layerNum_, int16_t sample_)
                                 }
                             }
 
+                            // custom: WAVE_FORMAT_EXTENSIBLE (0xFFFE, common for 24-bit and DAW exports) -
+                            // the real format is the first 2 bytes of its sub-format, 24 bytes into the fmt data
+                            if ((layer.wavSelectedData.fmt_chunk.chunkId == 0x20746D66) && (layer.wavSelectedData.fmt_chunk.audioFormat == 0xFFFE) &&
+                                (layer.wavSelectedData.fmt_chunk.chunkSize >= 40)) {
+                                uint16_t sub = 0;
+                                f_lseek(&sd.file, layer.wavSelectedData.fmt_chunk.chunkStartByte + 8 + 24);
+                                f_read(&sd.file, &sub, 2, &sd.bytesread);
+                                layer.wavSelectedData.fmt_chunk.audioFormat = sub;
+                            }
                             // Validate fmt chunk parameters
                             if ((layer.wavSelectedData.fmt_chunk.chunkId == 0x20746D66) &&
                                 ((layer.wavSelectedData.fmt_chunk.chunkSize == 16) || (layer.wavSelectedData.fmt_chunk.chunkSize == 18) || (layer.wavSelectedData.fmt_chunk.chunkSize == 40)) &&
