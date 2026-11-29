@@ -1822,6 +1822,7 @@ void Controller::keyboard_action() {
                     case KEYSTATE_PRESS:
                         if ((page == PAGE_CHOP) && !alertFlag && chop_key(i)) break;   // custom: Chop page keys
                         if ((page == PAGE_NEW) && !alertFlag) { newSong_key(i); break; }   // custom: New song choices
+                        if ((page == PAGE_BROWSE) && !alertFlag && browse_key(i)) break;   // custom: sound browser
                         if ((page == PAGE_SAMPLE) && (sampState == 2) && (i == KEY_CLEAR) && !alertFlag) { sampling_restart(); break; }   // custom
                         if ((page == PAGE_SAMPLE) && (sampState == 1) && (i == KEY_CLEAR) && !alertFlag) { sampState = 0; page_markDirty(PAGE_SAMPLE); pageFullRedraw = true; break; }   // custom: cancel READY
                         if ((page == PAGE_SAMPLE) && (sampState == 5) && (i == KEY_CENTER) && !alertFlag) { chopPlay = false; sampState = 6; break; }   // custom: KEEP
@@ -3709,6 +3710,10 @@ void Controller::encoder_setGlobalFunction(uint8_t bankNum_, uint8_t encoderNum_
 
 void Controller::encoder_incValue(uint8_t encoderNum_) {
     if ((page == PAGE_SAMPLE) && (sampState != 0)) { sampling_knob(encoder[encoderNum_].function, 1); return; }   // custom: while sampling, the knobs are SPEED / INPUT LEVEL
+    if ((menu == LAYER_INST_0_MENU || menu == LAYER_INST_1_MENU || menu == LAYER_INST_2_MENU) && (page != PAGE_BROWSE) && (page != PAGE_CHOP) && (sampState == 0) && !alertFlag &&
+        ((encoder[encoderNum_].function == ENC_INST_0_INST) || (encoder[encoderNum_].function == ENC_INST_1_INST) || (encoder[encoderNum_].function == ENC_INST_2_INST) ||
+         (encoder[encoderNum_].function == ENC_INST_0_SAMPLE) || (encoder[encoderNum_].function == ENC_INST_1_SAMPLE) || (encoder[encoderNum_].function == ENC_INST_2_SAMPLE)))
+        browse_open();   // custom: the lists drop down as soon as INST / SAMPLE turns
     /// @brief Increments parameter mapped to selected encoder function.
     /// Applies bounds checks and target-selection guards before dispatch.
 
@@ -4372,6 +4377,10 @@ void Controller::encoder_incValue(uint8_t encoderNum_) {
 
 void Controller::encoder_decValue(uint8_t encoderNum_) {
     if ((page == PAGE_SAMPLE) && (sampState != 0)) { sampling_knob(encoder[encoderNum_].function, -1); return; }   // custom: while sampling, the knobs are SPEED / INPUT LEVEL
+    if ((menu == LAYER_INST_0_MENU || menu == LAYER_INST_1_MENU || menu == LAYER_INST_2_MENU) && (page != PAGE_BROWSE) && (page != PAGE_CHOP) && (sampState == 0) && !alertFlag &&
+        ((encoder[encoderNum_].function == ENC_INST_0_INST) || (encoder[encoderNum_].function == ENC_INST_1_INST) || (encoder[encoderNum_].function == ENC_INST_2_INST) ||
+         (encoder[encoderNum_].function == ENC_INST_0_SAMPLE) || (encoder[encoderNum_].function == ENC_INST_1_SAMPLE) || (encoder[encoderNum_].function == ENC_INST_2_SAMPLE)))
+        browse_open();   // custom: the lists drop down as soon as INST / SAMPLE turns
     /// @brief Decrements parameter mapped to selected encoder function.
     /// Applies lower-bound checks and target-selection guards before dispatch.
 
@@ -9214,6 +9223,11 @@ void Controller::main_update() {
         }
     }
     if (page == PAGE_PITCH) pitch_update();   // custom: Notes / Levels playhead + counter
+    if ((page == PAGE_BROWSE) && (selectedLayerNum >= 0)) {   // custom: the browser follows INST / SAMPLE turns
+        const Layer& bl = layerLibrary[selectedLayerNum];
+        const uint32_t sel = ((uint32_t)(uint16_t)bl.instSelected << 16) | (uint16_t)bl.sampleSelected;
+        if (sel != browseLastSel) { browseLastSel = sel; page_markDirty(PAGE_BROWSE); }
+    }
     if ((page == PAGE_SONG) && !alertFlag && ((HAL_GetTick() - songCounterTick) >= 100)) {   // custom: Song page clock
         songCounterTick = HAL_GetTick();
         const LcdFont f = lcd.getFont();
@@ -10510,6 +10524,9 @@ void Controller::page_draw() {
             break;
         case PAGE_NEW:
             page_drawNew();
+            break;
+        case PAGE_BROWSE:
+            page_drawBrowse();
             break;
         default:
             break;
@@ -20080,6 +20097,165 @@ void Controller::file_newSelect() {
     // 2. ALERT RENDER
     // Draw confirmation overlay on top of current menu.
     lcd_drawAlert();
+}
+
+void Controller::browse_open() {
+    /// @brief Custom: the sound browser for the selected drum (folders left, their sounds right).
+    if ((selectedLayerNum < 0) || (page == PAGE_BROWSE)) return;
+    browsePrev = page;
+    browseInstTop = 0xFFFF; browseSmpTop = 0xFFFF; browseListInst = -2;
+    page_open(PAGE_BROWSE);
+}
+
+void Controller::browse_close(bool keep_) {
+    const uint8_t l = (uint8_t)selectedLayerNum;
+    Layer& L = layerLibrary[l];
+    if (keep_) {   // put the highlighted sound on the drum (as the stock ADD does)
+        if (!((strcmp(L.instSelectedData.fileName, L.instLoadedData.fileName) == 0) && (strcmp(L.sampleSelectedData.fileName, L.sampleLoadedData.fileName) == 0))) {
+            layerInst_setInstLoaded(l);
+            layerInst_setSampleLoaded(l);
+        }
+    } else {       // nothing changed: the selection goes back to what is loaded
+        layerInst_setInstSelected(l, L.instLoaded);
+        layerInst_setSampleSelected(l, L.sampleLoaded);
+    }
+    const PageView back = browsePrev;
+    page_close();
+    if (back == PAGE_SAMPLE) page_open(PAGE_SAMPLE);
+}
+
+bool Controller::browse_key(uint8_t key_) {
+    const uint8_t l = (uint8_t)selectedLayerNum;
+    Layer& L = layerLibrary[l];
+    switch (key_) {
+        case KEY_CENTER: case KEY_ADD: browse_close(true); return true;
+        case KEY_CLEAR: browse_close(false); return true;
+        case KEY_LEFT: case KEY_RIGHT: {   // folders
+            int16_t v = L.instSelected + ((key_ == KEY_RIGHT) ? 1 : -1);
+            if ((v >= 0) && (v < (int16_t)instLibrarySize)) { layerInst_setInstSelected(l, v); preview_schedule(l); }
+            break;
+        }
+        case KEY_UP: case KEY_DOWN: {      // sounds
+            if (L.instSelected < 0) break;
+            int16_t v = L.sampleSelected + ((key_ == KEY_DOWN) ? 1 : -1);
+            if ((v >= 0) && (v < (int16_t)sampleLibrarySize[L.instSelected])) { layerInst_setSampleSelected(l, v); preview_schedule(l); }
+            break;
+        }
+        default: return false;
+    }
+    page_markDirty(PAGE_BROWSE);
+    return true;
+}
+
+bool Controller::browse_readName(const char* lib_, uint16_t idx_, char* out_) {
+    /// @brief One name (32 bytes at 25 + idx * 32) from a library file; extension cut off.
+    char t[kFileNameSize + 1] = {0};
+    bool ok = (f_open(&sd.file, lib_, FA_READ) == FR_OK) && (f_lseek(&sd.file, 25 + (uint32_t)idx_ * kFileNameSize) == FR_OK) && (f_read(&sd.file, t, kFileNameSize, &sd.bytesread) == FR_OK);
+    f_close(&sd.file);
+    char* dot = strrchr(t, '.');
+    if (dot) *dot = 0;
+    snprintf(out_, 24, "%s", ok ? t : "?");
+    return ok;
+}
+
+void Controller::page_drawBrowse() {
+    /// @brief Custom sound browser: the folder list and the selected folder's sounds, 9 rows each,
+    /// the highlighted row lit, the drum's current sound in amber. Names are read only when a list scrolls.
+    const uint8_t l = (uint8_t)selectedLayerNum;
+    const Layer& L = layerLibrary[l];
+    const uint8_t rows = 9;
+    const uint16_t rowH = 22, y0 = 214, fx = 30, fw = 330, sx = 380, sw = 550;
+    char text[96];
+    lcd.setBackColor(BLACK);
+    const bool full = pageFullRedraw;
+    if (full) {
+        pageFullRedraw = false;
+        lcd.clearRect(kPageX, kPageY, kPageWidth, kPageHeight);
+        lcd.setAlignment(LEFT);
+        lcd.setFont(FONT_14x18);
+        lcd.setForeColor(kThemeAccent);
+        snprintf(text, sizeof(text), "CHOOSE A SOUND  DRUM %02u", l + 1);
+        lcd.drawText(text, strlen(text), 30, 133);
+        static const char* const tips[] = {"TURN OR ARROWS: YOU HEAR EACH SOUND", "CENTER OR ADD: PUT IT ON THE PAD", "CLEAR: BACK, NOTHING CHANGED"};
+        page_drawTips(tips, 3);
+        browseInstTop = 0xFFFF; browseSmpTop = 0xFFFF; browseListInst = -2;
+        memset(browseDrawn, 0xFF, sizeof(browseDrawn));
+    }
+    {   // now on this pad
+        char nm[24];
+        snprintf(nm, sizeof(nm), "%.20s", L.sampleLoadedData.nameLong);
+        char* dot = strrchr(nm, '.');
+        if (dot) *dot = 0;
+        if (L.instLoaded >= 0) snprintf(text, sizeof(text), "NOW ON THIS PAD: %.16s / %s%-20s", L.instLoadedData.nameLong, nm, "");
+        else snprintf(text, sizeof(text), "NOW ON THIS PAD: NOTHING%-30s", "");
+        page_drawSummary(text, 16, kThemeAmber);
+    }
+    lcd.setFont(FONT_07x09);
+    lcd.setAlignment(LEFT);
+    lcd.setForeColor(kThemeHeader);
+    lcd.drawText("FOLDERS", 7, fx, 196);
+    // which rows are visible (the highlighted one kept in view)
+    const int16_t si = L.instSelected;
+    uint16_t it = (browseInstTop == 0xFFFF) ? 0 : browseInstTop;
+    if (si >= 0) { if (si < (int16_t)it) it = (uint16_t)si; if (si >= (int16_t)(it + rows)) it = (uint16_t)(si - rows + 1); }
+    const int16_t ss = L.sampleSelected;
+    const uint16_t nS = (si >= 0) ? sampleLibrarySize[si] : 0;
+    uint16_t st = (browseSmpTop == 0xFFFF || browseListInst != si) ? 0 : browseSmpTop;
+    if (ss >= 0) { if (ss < (int16_t)st) st = (uint16_t)ss; if (ss >= (int16_t)(st + rows)) st = (uint16_t)(ss - rows + 1); }
+    keyboard_disable();
+    if (it != browseInstTop) {   // folder names for the visible rows
+        for (uint8_t r = 0; r < rows; r++) {
+            const uint16_t k = (uint16_t)(it + r);
+            if (k < instLibrarySize) browse_readName("System/Data/Inst.lib", k, browseInstName[r]); else browseInstName[r][0] = 0;
+        }
+        browseInstTop = it;
+        memset(browseDrawn, 0xFF, rows);
+    }
+    if ((st != browseSmpTop) || (browseListInst != si)) {   // sound names for the visible rows
+        for (uint8_t r = 0; r < rows; r++) {
+            const uint16_t k = (uint16_t)(st + r);
+            if ((si >= 0) && (k < nS)) browse_readName(L.instSelectedData.fileName, k, browseSmpName[r]); else browseSmpName[r][0] = 0;
+        }
+        browseSmpTop = st;
+        browseListInst = si;
+        memset(browseDrawn + rows, 0xFF, rows);
+        lcd.setForeColor(kThemeHeader);
+        lcd.setBackColor(BLACK);
+        snprintf(text, sizeof(text), "SOUNDS IN %.16s%-20s", (si >= 0) ? L.instSelectedData.nameLong : "-", "");
+        lcd.drawText(text, 40, sx, 196);
+    }
+    keyboard_enable();
+    // rows: drawn only when what they show changes
+    for (uint8_t col = 0; col < 2; col++) {
+        for (uint8_t r = 0; r < rows; r++) {
+            const uint16_t k = (uint16_t)(((col == 0) ? it : st) + r);
+            const char* nm = (col == 0) ? browseInstName[r] : browseSmpName[r];
+            const bool sel = (col == 0) ? ((int16_t)k == si) : ((int16_t)k == ss);
+            const bool cur = (col == 0) ? ((int16_t)k == L.instLoaded) : ((si == L.instLoaded) && ((int16_t)k == L.sampleLoaded));
+            const uint8_t key = (uint8_t)((nm[0] ? 1 : 0) | (sel ? 2 : 0) | (cur ? 4 : 0) | ((k & 0x1F) << 3));
+            uint8_t& dk = browseDrawn[col * rows + r];
+            if (dk == key) continue;
+            dk = key;
+            const uint16_t x = (col == 0) ? fx : sx, w = (col == 0) ? fw : sw, y = (uint16_t)(y0 + r * rowH);
+            const RGB16Color bg = sel ? page_mix(BLACK, kThemeAccent, 0.25f) : BLACK;
+            lcd.setForeColor(bg);
+            lcd.fillRect(x, y, w, rowH - 2);
+            if (!nm[0]) continue;
+            lcd.setBackColor(bg);
+            lcd.setFont(FONT_10x14);
+            lcd.setForeColor(cur ? kThemeAmber : (sel ? kThemeInk : kThemeHeader));
+            lcd.drawText(nm, strlen(nm), x + 8, y + 3);
+            if (col == 0) {   // how many sounds in the folder
+                lcd.setFont(FONT_07x09);
+                lcd.setAlignment(RIGHT);
+                lcd.setForeColor(page_mix(BLACK, kThemeHeader, 0.6f));
+                snprintf(text, sizeof(text), "%u", sampleLibrarySize[k]);
+                lcd.drawText(text, strlen(text), x + w - 8, y + 6);
+                lcd.setAlignment(LEFT);
+            }
+            lcd.setBackColor(BLACK);
+        }
+    }
 }
 
 void Controller::newSong_open() {

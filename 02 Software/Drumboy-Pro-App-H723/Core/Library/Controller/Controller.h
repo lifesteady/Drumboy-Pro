@@ -673,6 +673,17 @@ class Controller {
     void sampling_arm();
     void chop_drawHints();
     void newSong_open();
+    void browse_open();
+    void browse_close(bool keep_);
+    bool browse_key(uint8_t key_);
+    bool browse_readName(const char* lib_, uint16_t idx_, char* out_);
+    void page_drawBrowse();
+    PageView browsePrev = PAGE_NONE;
+    uint16_t browseInstTop = 0xFFFF, browseSmpTop = 0xFFFF;
+    int16_t browseListInst = -2;
+    char browseInstName[9][24], browseSmpName[9][24];
+    uint8_t browseDrawn[18];
+    uint32_t browseLastSel = 0xFFFFFFFF;
     void newSong_key(uint8_t key_);
     void page_drawNew();
     uint8_t newSongSel = 0;
