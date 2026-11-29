@@ -11839,7 +11839,7 @@ void Controller::sd_getInstLibrary() {
             // 2.2 FOLDER VALIDATION
             // Filter for valid, non-hidden directories within the allowed filename length.
             if ((sd.fileInfo.fattrib & AM_DIR) &&
-                !(sd.fileInfo.fattrib & AM_HID) &&
+                !(sd.fileInfo.fattrib & AM_HID) && (sd.fileInfo.fname[0] != '.') &&
                 (strlen(sd.fileInfo.fname) < kFileNameSize)) {
                 // 2.3 SDRAM CACHE STORAGE
                 // Calculate the destination pointer and copy the filename into SDRAM.
@@ -11954,7 +11954,8 @@ void Controller::sd_getSampleLibrary() {
                         char* fname = sd.fileInfo.fname;
                         int len = strlen(fname);
 
-                        if (len > 4 && strcasecmp(&fname[len - 4], ".wav") == 0 && len < kFileNameSize) {
+                        // custom: skip macOS "._" metadata files (not real audio)
+                        if (fname[0] != '.' && len > 4 && strcasecmp(&fname[len - 4], ".wav") == 0 && len < kFileNameSize) {
                             // 5.2 SDRAM CACHE STORAGE
                             // Copy the filename into External SDRAM for sorting and metadata generation.
                             char* entryPtr = (char*)(RAM_SAMPLE_ADDRESS + (sampleLibrarySize[i] * kFileNameSize));
