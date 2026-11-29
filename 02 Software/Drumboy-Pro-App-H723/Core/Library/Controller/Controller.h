@@ -673,6 +673,7 @@ class Controller {
     void sampling_arm();
     void chop_drawHints();
     void newSong_open();
+    uint8_t env_step();
     void browse_open();
     void browse_close(bool keep_);
     bool browse_key(uint8_t key_);

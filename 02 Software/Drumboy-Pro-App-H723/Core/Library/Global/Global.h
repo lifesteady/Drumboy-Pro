@@ -2395,9 +2395,10 @@ const uint32_t kMainFrameMs                         = 15;
 
 // Custom sample envelope (per drum). Values are 0-100 knob steps; times grow with the square of
 // the value so small settings are fine-grained. HOLD 100 = FULL (play to the end, no decay).
-const uint8_t kInitialEnvAttack                     = 0;
-const uint8_t kInitialEnvHold                       = 100;
-const uint8_t kInitialEnvDecay                      = 30;
+const uint16_t kEnvFull                             = 1000;  // custom: envelope values 0-1000 (was 0-100); HOLD at 1000 = FULL
+const uint16_t kInitialEnvAttack                    = 0;
+const uint16_t kInitialEnvHold                      = 1000;
+const uint16_t kInitialEnvDecay                     = 300;
 const float kEnvAttackMaxMs                         = 1000.0f;
 const float kEnvHoldMaxMs                           = 4000.0f;
 const float kEnvDecayMaxMs                          = 4000.0f;
@@ -2427,7 +2428,7 @@ const uint16_t kPageMfpWidth                        = 61;
 const uint16_t kPageMfpHeight                       = 11;
 
 // Shown on the boot screen so it's always clear which build is running.
-const char kFirmwareBootText[]                      = "[ CUSTOM FW V3.64 | ANALYZING SDCARD ]";
+const char kFirmwareBootText[]                      = "[ CUSTOM FW V3.65 | ANALYZING SDCARD ]";
 
 const uint8_t kMinSwing                             = 50;
 const uint8_t kMaxSwing                             = 75;
@@ -7786,9 +7787,9 @@ struct Layer {
     bool sliceOff                                   = false;            // custom: slices switched off on the Notes page
     bool sliceSync                                  = false;            // custom: SYNC - the loop plays itself on the clock
     uint8_t sliceBeats                              = 0;                // custom: beats the loop lasts (0: worked out when needed)
-    uint8_t envAttack                               = kInitialEnvAttack;   // custom envelope (0-100)
-    uint8_t envHold                                 = kInitialEnvHold;
-    uint8_t envDecay                                = kInitialEnvDecay;
+    uint16_t envAttack                              = kInitialEnvAttack;   // custom envelope (0-1000, ADD + knob = finest step)
+    uint16_t envHold                                = kInitialEnvHold;
+    uint16_t envDecay                               = kInitialEnvDecay;
 
     uint8_t lfoLevel                                = kInitialLayerLfo;
     uint8_t lfoPitch                                = kInitialLayerLfo;
@@ -7860,7 +7861,7 @@ struct Sound {
     uint8_t level = kInitialLayerLevel, pitch = kInitialLayerPitch, direction = kInitialLayerDirection;
     uint8_t resolution = kInitialLayerResolution, start = kInitialLayerStart, end = kInitialLayerEnd;
     bool normalize = kInitialLayerNormalize;
-    uint8_t envAttack = kInitialEnvAttack, envHold = kInitialEnvHold, envDecay = kInitialEnvDecay;
+    uint16_t envAttack = kInitialEnvAttack, envHold = kInitialEnvHold, envDecay = kInitialEnvDecay;
     uint8_t sliceCount = 0;
     uint32_t slicePos[16] = {0};
     bool sliceOff = false, sliceSync = false;

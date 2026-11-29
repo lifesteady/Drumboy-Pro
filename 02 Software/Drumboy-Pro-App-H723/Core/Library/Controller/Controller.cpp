@@ -4199,7 +4199,7 @@ void Controller::encoder_incValue(uint8_t encoderNum_) {
             break;
 
         case ENC_SMP_ATTACK:
-            sample_setEnv(0, (int16_t)layerLibrary[selectedLayerNum].envAttack + 1);
+            sample_setEnv(0, (int16_t)layerLibrary[selectedLayerNum].envAttack + env_step());
             break;
 
         case ENC_PITCH_DRUM: pitch_knob(0, 1); break;
@@ -4244,11 +4244,11 @@ void Controller::encoder_incValue(uint8_t encoderNum_) {
         case ENC_CH_END: chop_knob(7, 1); break;
 
         case ENC_SMP_HOLD:
-            sample_setEnv(1, (int16_t)layerLibrary[selectedLayerNum].envHold + 1);
+            sample_setEnv(1, (int16_t)layerLibrary[selectedLayerNum].envHold + env_step());
             break;
 
         case ENC_SMP_DECAY:
-            sample_setEnv(2, (int16_t)layerLibrary[selectedLayerNum].envDecay + 1);
+            sample_setEnv(2, (int16_t)layerLibrary[selectedLayerNum].envDecay + env_step());
             break;
 
         case ENC_SMP_GROUP:   // custom
@@ -4836,7 +4836,7 @@ void Controller::encoder_decValue(uint8_t encoderNum_) {
             break;
 
         case ENC_SMP_ATTACK:
-            sample_setEnv(0, (int16_t)layerLibrary[selectedLayerNum].envAttack - 1);
+            sample_setEnv(0, (int16_t)layerLibrary[selectedLayerNum].envAttack - env_step());
             break;
 
         case ENC_PITCH_DRUM: pitch_knob(0, -1); break;
@@ -4881,11 +4881,11 @@ void Controller::encoder_decValue(uint8_t encoderNum_) {
         case ENC_CH_END: chop_knob(7, -1); break;
 
         case ENC_SMP_HOLD:
-            sample_setEnv(1, (int16_t)layerLibrary[selectedLayerNum].envHold - 1);
+            sample_setEnv(1, (int16_t)layerLibrary[selectedLayerNum].envHold - env_step());
             break;
 
         case ENC_SMP_DECAY:
-            sample_setEnv(2, (int16_t)layerLibrary[selectedLayerNum].envDecay - 1);
+            sample_setEnv(2, (int16_t)layerLibrary[selectedLayerNum].envDecay - env_step());
             break;
 
         case ENC_SMP_GROUP:   // custom
@@ -7403,11 +7403,11 @@ void Controller::chop_knob(uint8_t which_, int8_t step_) {
             case 4: case 5: case 6:
                 if (pad >= 0) {
                     Layer& L = layerLibrary[pad];
-                    uint8_t& e = (which_ == 4) ? L.envAttack : ((which_ == 5) ? L.envHold : L.envDecay);
-                    int16_t v = (int16_t)e + step_;
+                    uint16_t& e = (which_ == 4) ? L.envAttack : ((which_ == 5) ? L.envHold : L.envDecay);
+                    int16_t v = (int16_t)e + step_ * env_step();
                     if (v < 0) v = 0;
-                    if (v > 100) v = 100;
-                    e = (uint8_t)v;
+                    if (v > (int16_t)kEnvFull) v = kEnvFull;
+                    e = (uint16_t)v;
                 }
                 break;
             default: return;
@@ -7760,7 +7760,7 @@ void Controller::chop_paste() {
     page_markDirty(PAGE_CHOP);
 }
 
-static float sample_envMs(uint8_t v, float maxMs);
+static float sample_envMs(uint16_t v, float maxMs);
 
 void Controller::lcd_drawChopKnobs(bool full_) {
     /// @brief Custom: knob boxes of the sample editor, by step (see chop_knob).
@@ -7832,9 +7832,9 @@ void Controller::lcd_drawChopKnobs(bool full_) {
             lcd.drawText(kLayerPitchDataLibrary[L.pitch].nameLongR, kMenuDataTextSize, kMenuDataX[1], kMenuDataY[1]);
             if (L.muteGroup) { snprintf(t, sizeof(t), "%10u", L.muteGroup); lcd.drawText(t, kMenuDataTextSize, kMenuDataX[2], kMenuDataY[2]); } else put(2, "OFF");
             snprintf(t, sizeof(t), "%7u MS", (unsigned)(sample_envMs(L.envAttack, kEnvAttackMaxMs) + 0.5f)); lcd.drawText(t, kMenuDataTextSize, kMenuDataX[4], kMenuDataY[4]);
-            if (L.envHold >= 100) put(5, "FULL");
+            if (L.envHold >= kEnvFull) put(5, "FULL");
             else { snprintf(t, sizeof(t), "%7u MS", (unsigned)(sample_envMs(L.envHold, kEnvHoldMaxMs) + 0.5f)); lcd.drawText(t, kMenuDataTextSize, kMenuDataX[5], kMenuDataY[5]); }
-            if (L.envHold >= 100) put(6, "-");
+            if (L.envHold >= kEnvFull) put(6, "-");
             else { snprintf(t, sizeof(t), "%7u MS", (unsigned)(sample_envMs(L.envDecay, kEnvDecayMaxMs) + 0.5f)); lcd.drawText(t, kMenuDataTextSize, kMenuDataX[6], kMenuDataY[6]); }
         } else {
             for (uint8_t k = 1; k <= 6; k++) put(k, "-");
@@ -8055,7 +8055,7 @@ void Controller::page_drawChop() {
         if (pad >= 0) {
             const Layer& L = layerLibrary[pad];
             aMs = sample_envMs(L.envAttack, kEnvAttackMaxMs);
-            full = (L.envHold >= 100);
+            full = (L.envHold >= kEnvFull);
             hMs = full ? 1e9f : sample_envMs(L.envHold, kEnvHoldMaxMs);
             dMs = full ? 0 : sample_envMs(L.envDecay, kEnvDecayMaxMs);
         }
@@ -8511,16 +8511,21 @@ void Controller::project_checkDirty() {
 void Controller::sample_setEnv(uint8_t which_, int16_t value_) {
     if ((selectedLayerNum < 0) || (selectedLayerNum >= kLayerLibrarySize)) return;
     if (value_ < 0) value_ = 0;
-    if (value_ > 100) value_ = 100;
+    if (value_ > (int16_t)kEnvFull) value_ = kEnvFull;
     Layer& layer = layerLibrary[selectedLayerNum];
-    if (which_ == 0) layer.envAttack = (uint8_t)value_;
-    else if (which_ == 1) layer.envHold = (uint8_t)value_;
-    else layer.envDecay = (uint8_t)value_;
+    if (which_ == 0) layer.envAttack = (uint16_t)value_;
+    else if (which_ == 1) layer.envHold = (uint16_t)value_;
+    else layer.envDecay = (uint16_t)value_;
     page_markDirty(PAGE_SAMPLE);
 }
 
-static float sample_envMs(uint8_t v, float maxMs) {
-    const float f = (float)v / 100.0f;
+uint8_t Controller::env_step() {
+    /// @brief Custom: envelope knob step - holding ADD turns in the finest steps (about 1 ms at short times).
+    return keyboard.shiftKeyPress ? 1 : 10;
+}
+
+static float sample_envMs(uint16_t v, float maxMs) {
+    const float f = (float)v / (float)kEnvFull;
     return f * f * maxMs;
 }
 
@@ -8545,17 +8550,17 @@ void Controller::page_drawSampleKnobs() {
 
     lcd_setMenuSignState(CYAN);
     lcd.drawText(" MS", kMenuSignTextSize, kMenuSignBoxX[2], kMenuSignBoxY[2]);
-    lcd.drawText((layer.envHold >= 100) ? "   " : " MS", kMenuSignTextSize, kMenuSignBoxX[3], kMenuSignBoxY[3]);
-    lcd.drawText((layer.envHold >= 100) ? "   " : " MS", kMenuSignTextSize, kMenuSignBoxX[6], kMenuSignBoxY[6]);
+    lcd.drawText((layer.envHold >= kEnvFull) ? "   " : " MS", kMenuSignTextSize, kMenuSignBoxX[3], kMenuSignBoxY[3]);
+    lcd.drawText((layer.envHold >= kEnvFull) ? "   " : " MS", kMenuSignTextSize, kMenuSignBoxX[6], kMenuSignBoxY[6]);
     lcd.drawText("   ", kMenuSignTextSize, kMenuSignBoxX[7], kMenuSignBoxY[7]);
 
     lcd_setMenuDataState(WHITE);
     snprintf(text, sizeof(text), "%10u", (unsigned)(sample_envMs(layer.envAttack, kEnvAttackMaxMs) + 0.5f));
     lcd.drawText(text, kMenuDataTextSize, kMenuDataX[2], kMenuDataY[2]);
-    if (layer.envHold >= 100) snprintf(text, sizeof(text), "      FULL");
+    if (layer.envHold >= kEnvFull) snprintf(text, sizeof(text), "      FULL");
     else snprintf(text, sizeof(text), "%10u", (unsigned)(sample_envMs(layer.envHold, kEnvHoldMaxMs) + 0.5f));
     lcd.drawText(text, kMenuDataTextSize, kMenuDataX[3], kMenuDataY[3]);
-    if (layer.envHold >= 100) snprintf(text, sizeof(text), "         -");
+    if (layer.envHold >= kEnvFull) snprintf(text, sizeof(text), "         -");
     else snprintf(text, sizeof(text), "%10u", (unsigned)(sample_envMs(layer.envDecay, kEnvDecayMaxMs) + 0.5f));
     lcd.drawText(text, kMenuDataTextSize, kMenuDataX[6], kMenuDataY[6]);
     if (layer.muteGroup) snprintf(text, sizeof(text), "%10u", layer.muteGroup); else snprintf(text, sizeof(text), "%10s", "OFF");
@@ -8648,7 +8653,7 @@ void Controller::page_drawSample() {
     const float sSec = secs * (float)layer.start / 100.0f;
     const float eSec = secs * (float)layer.end / 100.0f;
     char hold[16], decay[16];
-    if (layer.envHold >= 100) { snprintf(hold, sizeof(hold), "FULL"); snprintf(decay, sizeof(decay), "-"); }
+    if (layer.envHold >= kEnvFull) { snprintf(hold, sizeof(hold), "FULL"); snprintf(decay, sizeof(decay), "-"); }
     else {
         snprintf(hold, sizeof(hold), "%u MS", (unsigned)(sample_envMs(layer.envHold, kEnvHoldMaxMs) + 0.5f));
         snprintf(decay, sizeof(decay), "%u MS", (unsigned)(sample_envMs(layer.envDecay, kEnvDecayMaxMs) + 0.5f));
@@ -8668,7 +8673,7 @@ void Controller::page_drawSample() {
     const uint32_t eIdx = hasSample ? (uint32_t)(((uint64_t)size * layer.end) / 100) : 0;
     const float msPerSample = 1000.0f / AUDIO_SAMPLE_RATE;
     const float aMs = sample_envMs(layer.envAttack, kEnvAttackMaxMs);
-    const bool holdFull = (layer.envHold >= 100);
+    const bool holdFull = (layer.envHold >= kEnvFull);
     const float hMs = holdFull ? 1e9f : sample_envMs(layer.envHold, kEnvHoldMaxMs);
     float dMs = sample_envMs(layer.envDecay, kEnvDecayMaxMs);
     if (dMs < 2.0f) dMs = 2.0f;
@@ -8779,7 +8784,7 @@ uint32_t Controller::main_laneKey(uint8_t lane_) {
     }
     mix(L.mute | (L.fill << 1) | (L.style << 2) | (L.samplePlay << 3));
     mix(L.playSampleSector); mix(L.start); mix(L.end);
-    mix(L.envAttack | (L.envHold << 8) | (L.envDecay << 16)); mix(L.swingExtra);
+    mix(L.envAttack | ((uint32_t)L.envHold << 16)); mix(L.envDecay); mix(L.swingExtra);
     mix(L.lfoLevel | (L.lfoPitch << 4) | (L.lfoStart << 8) | (L.lfoTiming << 12));
     for (uint8_t k = 0; k < 12; k++) mix((uint8_t)L.instLoadedData.nameShortL[k]);
     if ((L.playSampleSector >= 0) && (L.playSampleSector < kSampleSectorLibrarySize)) mix(sampleSectorLibrary[L.playSampleSector].size);
@@ -8802,8 +8807,8 @@ void Controller::main_buildLane(uint8_t lane_) {
     if ((L.playSampleSector >= 0) && (L.playSampleSector < kSampleSectorLibrarySize) && sampleSectorLibrary[L.playSampleSector].active) {
         soundMs = (float)sampleSectorLibrary[L.playSampleSector].size * (float)(L.end - L.start) / 100.0f * 1000.0f / AUDIO_SAMPLE_RATE;
     }
-    if (L.envHold < 100) {
-        const float a = (float)L.envAttack / 100.0f, hh = (float)L.envHold / 100.0f, d = (float)L.envDecay / 100.0f;
+    if (L.envHold < kEnvFull) {
+        const float a = (float)L.envAttack / (float)kEnvFull, hh = (float)L.envHold / (float)kEnvFull, d = (float)L.envDecay / (float)kEnvFull;
         const float envMs = a * a * kEnvAttackMaxMs + hh * hh * kEnvHoldMaxMs + d * d * kEnvDecayMaxMs;
         if (envMs < soundMs) soundMs = envMs;
     }
@@ -12340,9 +12345,15 @@ SdResult Controller::sd_loadFile(uint8_t fileNum_) {
                         {   // custom envelope (old files: defaults)
                             const uint16_t ao = 500 + (i * 100) + kEnvFileMarkerOffset;
                             const bool hasEnv = (data[ao] == 'E');
-                            layerLibrary[i].envAttack = (hasEnv && data[ao + 1] <= 100) ? data[ao + 1] : kInitialEnvAttack;
-                            layerLibrary[i].envHold = (hasEnv && data[ao + 2] <= 100) ? data[ao + 2] : kInitialEnvHold;
-                            layerLibrary[i].envDecay = (hasEnv && data[ao + 3] <= 100) ? data[ao + 3] : kInitialEnvDecay;
+                            const bool fine = hasEnv && (data[ao + 4] == 'f');   // custom: finer envelope steps (0-9 each)
+                            auto envOf = [&](uint8_t k, uint16_t def) -> uint16_t {
+                                if (!hasEnv || (data[ao + k] > 100)) return def;
+                                uint16_t v = (uint16_t)(data[ao + k] * 10 + (fine ? (data[ao + 4 + k] % 10) : 0));
+                                return (v > kEnvFull) ? kEnvFull : v;
+                            };
+                            layerLibrary[i].envAttack = envOf(1, kInitialEnvAttack);
+                            layerLibrary[i].envHold = envOf(2, kInitialEnvHold);
+                            layerLibrary[i].envDecay = envOf(3, kInitialEnvDecay);
                         }
                     }
 
@@ -12764,9 +12775,13 @@ void Controller::sd_encodeProject(uint8_t* data) {
             data[offset + 50] = 'o';
         }
         data[offset + kEnvFileMarkerOffset] = 'E';   // custom envelope
-        data[offset + kEnvFileMarkerOffset + 1] = layer.envAttack;
-        data[offset + kEnvFileMarkerOffset + 2] = layer.envHold;
-        data[offset + kEnvFileMarkerOffset + 3] = layer.envDecay;
+        data[offset + kEnvFileMarkerOffset + 1] = (uint8_t)(layer.envAttack / 10);   // 0-100 as before
+        data[offset + kEnvFileMarkerOffset + 2] = (uint8_t)(layer.envHold / 10);
+        data[offset + kEnvFileMarkerOffset + 3] = (uint8_t)(layer.envDecay / 10);
+        data[offset + kEnvFileMarkerOffset + 4] = 'f';                              // custom: the finer part
+        data[offset + kEnvFileMarkerOffset + 5] = (uint8_t)(layer.envAttack % 10);
+        data[offset + kEnvFileMarkerOffset + 6] = (uint8_t)(layer.envHold % 10);
+        data[offset + kEnvFileMarkerOffset + 7] = (uint8_t)(layer.envDecay % 10);
     }
 
 }
@@ -13258,9 +13273,15 @@ SdResult Controller::sd_loadDrumkit(uint8_t kitNum_) {
                         {   // custom envelope (old files: defaults)
                             const uint16_t ao = 500 + (i * 100) + kEnvFileMarkerOffset;
                             const bool hasEnv = (data[ao] == 'E');
-                            layerLibrary[i].envAttack = (hasEnv && data[ao + 1] <= 100) ? data[ao + 1] : kInitialEnvAttack;
-                            layerLibrary[i].envHold = (hasEnv && data[ao + 2] <= 100) ? data[ao + 2] : kInitialEnvHold;
-                            layerLibrary[i].envDecay = (hasEnv && data[ao + 3] <= 100) ? data[ao + 3] : kInitialEnvDecay;
+                            const bool fine = hasEnv && (data[ao + 4] == 'f');   // custom: finer envelope steps (0-9 each)
+                            auto envOf = [&](uint8_t k, uint16_t def) -> uint16_t {
+                                if (!hasEnv || (data[ao + k] > 100)) return def;
+                                uint16_t v = (uint16_t)(data[ao + k] * 10 + (fine ? (data[ao + 4 + k] % 10) : 0));
+                                return (v > kEnvFull) ? kEnvFull : v;
+                            };
+                            layerLibrary[i].envAttack = envOf(1, kInitialEnvAttack);
+                            layerLibrary[i].envHold = envOf(2, kInitialEnvHold);
+                            layerLibrary[i].envDecay = envOf(3, kInitialEnvDecay);
                         }
                     }
 
@@ -13604,9 +13625,13 @@ SdResult Controller::sd_saveDrumkit(uint8_t kitNum_) {
             data[offset + 50] = 'o';
         }
         data[offset + kEnvFileMarkerOffset] = 'E';   // custom envelope
-        data[offset + kEnvFileMarkerOffset + 1] = layer.envAttack;
-        data[offset + kEnvFileMarkerOffset + 2] = layer.envHold;
-        data[offset + kEnvFileMarkerOffset + 3] = layer.envDecay;
+        data[offset + kEnvFileMarkerOffset + 1] = (uint8_t)(layer.envAttack / 10);   // 0-100 as before
+        data[offset + kEnvFileMarkerOffset + 2] = (uint8_t)(layer.envHold / 10);
+        data[offset + kEnvFileMarkerOffset + 3] = (uint8_t)(layer.envDecay / 10);
+        data[offset + kEnvFileMarkerOffset + 4] = 'f';                              // custom: the finer part
+        data[offset + kEnvFileMarkerOffset + 5] = (uint8_t)(layer.envAttack % 10);
+        data[offset + kEnvFileMarkerOffset + 6] = (uint8_t)(layer.envHold % 10);
+        data[offset + kEnvFileMarkerOffset + 7] = (uint8_t)(layer.envDecay % 10);
     }
 
     // 3. INPUT PROTECTION
@@ -26262,7 +26287,8 @@ void Controller::layer_playBank(uint8_t l_, float gain_, uint8_t b_) {
     if (!bank_samplePlay(l_, b_)) return;
     // the fields needed, copied out of SDRAM with memcpy (safe for any alignment)
     struct Src {
-        uint8_t level, pitch, direction, resolution, start, end, envAttack, envHold, envDecay, sliceCount, sliceBeats;
+        uint8_t level, pitch, direction, resolution, start, end, sliceCount, sliceBeats;
+        uint16_t envAttack, envHold, envDecay;
         bool normalize, sliceOff, sliceSync, samplePlay;
         int8_t playSampleSector;
         uint32_t sampleSize;
@@ -26273,7 +26299,7 @@ void Controller::layer_playBank(uint8_t l_, float gain_, uint8_t b_) {
         const uint8_t* base = (const uint8_t*)P;
         auto get8 = [&](const void* field) -> uint8_t { uint8_t v; memcpy(&v, base + ((const uint8_t*)field - (const uint8_t*)P), 1); return v; };
         S.level = get8(&P->level); S.pitch = get8(&P->pitch); S.direction = get8(&P->direction); S.resolution = get8(&P->resolution);
-        S.start = get8(&P->start); S.end = get8(&P->end); S.envAttack = get8(&P->envAttack); S.envHold = get8(&P->envHold); S.envDecay = get8(&P->envDecay);
+        S.start = get8(&P->start); S.end = get8(&P->end); memcpy(&S.envAttack, &P->envAttack, 2); memcpy(&S.envHold, &P->envHold, 2); memcpy(&S.envDecay, &P->envDecay, 2);
         S.sliceCount = get8(&P->sliceCount); S.sliceBeats = get8(&P->sliceBeats);
         S.normalize = get8(&P->normalize); S.sliceOff = get8(&P->sliceOff); S.sliceSync = get8(&P->sliceSync); S.samplePlay = get8(&P->samplePlay);
         S.playSampleSector = (int8_t)get8(&P->playSampleSector);
@@ -26281,7 +26307,8 @@ void Controller::layer_playBank(uint8_t l_, float gain_, uint8_t b_) {
         memcpy(S.slicePos, P->slicePos, sizeof(S.slicePos));
     }
     struct Keep {
-        uint8_t level, pitch, direction, resolution, start, end, envAttack, envHold, envDecay, sliceCount, sliceBeats;
+        uint8_t level, pitch, direction, resolution, start, end, sliceCount, sliceBeats;
+        uint16_t envAttack, envHold, envDecay;
         bool normalize, sliceOff, sliceSync, samplePlay;
         int8_t playSampleSector;
         uint32_t sampleSize;
@@ -26350,7 +26377,8 @@ void Controller::bank_saveSidecar(bool kit_, uint8_t num_) {
             }
             rec[65] = tmp.level; rec[66] = tmp.pitch; rec[67] = tmp.direction; rec[68] = tmp.resolution;
             rec[69] = tmp.start; rec[70] = tmp.end; rec[71] = tmp.normalize;
-            rec[72] = tmp.envAttack; rec[73] = tmp.envHold; rec[74] = tmp.envDecay;
+            rec[72] = (uint8_t)(tmp.envAttack / 10); rec[73] = (uint8_t)(tmp.envHold / 10); rec[74] = (uint8_t)(tmp.envDecay / 10);   // custom: 0-100 as before
+            rec[32] = (uint8_t)((tmp.envAttack % 10) | ((tmp.envHold % 10) << 4)); rec[64] = (uint8_t)(tmp.envDecay % 10);   // the finer part, in the names' spare end bytes
             rec[75] = tmp.sliceOff; rec[76] = tmp.sliceSync; rec[77] = tmp.sliceBeats;
             f_write(&sd.file, rec, 78, &sd.byteswritten);
         }
@@ -26416,7 +26444,10 @@ void Controller::bank_loadSidecar(bool kit_, uint8_t num_) {
                 Layer& L = layerLibrary[l];
                 L.level = r[65]; L.pitch = r[66]; L.direction = r[67]; L.resolution = r[68];
                 L.start = r[69]; L.end = r[70]; L.normalize = r[71];
-                L.envAttack = r[72]; L.envHold = r[73]; L.envDecay = r[74];
+                L.envAttack = (uint16_t)(r[72] * 10 + (r[32] & 0x0F)); L.envHold = (uint16_t)(r[73] * 10 + (r[32] >> 4)); L.envDecay = (uint16_t)(r[74] * 10 + (r[64] & 0x0F));
+                if (L.envAttack > kEnvFull) L.envAttack = kEnvFull;
+                if (L.envHold > kEnvFull) L.envHold = kEnvFull;
+                if (L.envDecay > kEnvFull) L.envDecay = kEnvFull;
                 L.sliceOff = r[75]; L.sliceSync = r[76]; L.sliceBeats = r[77];
             } else missed++;
             bank_swapLayer(l, liveBank);
@@ -26642,13 +26673,13 @@ void Controller::layer_playBeat(uint8_t layerNum_, float fillVolMultiplier_) {
 
                 // Custom: per-drum envelope (attack / hold / decay), counted in output samples.
                 {
-                    auto envSamples = [](uint8_t v, float maxMs) -> uint32_t {
-                        const float f = (float)v / 100.0f;
+                    auto envSamples = [](uint16_t v, float maxMs) -> uint32_t {
+                        const float f = (float)v / (float)kEnvFull;
                         return (uint32_t)(f * f * maxMs * (AUDIO_SAMPLE_RATE / 1000.0f));
                     };
                     tBD.envPos = 0;
                     tBD.envAttack = envSamples(layer.envAttack, kEnvAttackMaxMs);
-                    tBD.envHold = (layer.envHold >= 100) ? 0xFFFFFFFFu : envSamples(layer.envHold, kEnvHoldMaxMs);
+                    tBD.envHold = (layer.envHold >= kEnvFull) ? 0xFFFFFFFFu : envSamples(layer.envHold, kEnvHoldMaxMs);
                     tBD.envDecay = envSamples(layer.envDecay, kEnvDecayMaxMs);
                     if (tBD.envDecay < 88) tBD.envDecay = 88;   // at least 2 ms so a cut never clicks
                     tBD.envActive = (tBD.envAttack > 0) || (tBD.envHold != 0xFFFFFFFFu);
