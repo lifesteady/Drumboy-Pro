@@ -20693,7 +20693,7 @@ void Controller::page_drawPerform() {
         lcd.drawText(text, strlen(text), x + 10, y + 8);
         if (lat || act) {
             lcd.setAlignment(RIGHT);
-            lcd.setForeColor(hot);
+            lcd.setForeColor(kThemeAmber);   // same colour as the summary line under PERFORM
             const char* st = lat ? "LATCHED" : "ON";
             lcd.drawText(st, strlen(st), x + bw - 10, y + 8);
             lcd.setAlignment(LEFT);
@@ -20754,10 +20754,14 @@ void Controller::page_drawPerform() {
                     lcd.fillRect(ix + iw / 2 + c, iy + ih - 1 - (uint16_t)((ih - 2) * (1.0f - v * v * v)), 2, 2);
                 }
         } else {
-            lcd.setForeColor(ic);   // lowpass: flat then rolling off
+            lcd.setForeColor(ic);   // lowpass: the filter's response at its CUTOFF and RESONANCE (log frequency, 20 Hz - 20 kHz)
+            const float fc = 100.0f + ps.a * 50.0f, q = 0.7f + ps.b * 0.4f;
             for (uint16_t c = 0; c < iw; c++) {
-                const float u = (float)c / iw;
-                const float g = (u < 0.35f) ? 1.0f : expf(-(u - 0.35f) * 5.0f);
+                const float f = 20.0f * powf(1000.0f, (float)c / iw);
+                const float x = f / fc, x2 = x * x;
+                const float mag = 1.0f / sqrtf((1.0f - x2) * (1.0f - x2) + x2 / (q * q));   // 2-pole lowpass
+                float g = mag / 2.0f;   // room above for the resonance peak (up to 2x)
+                if (g > 1.0f) g = 1.0f;
                 lcd.fillRect(ix + c, iy + ih - 1 - (uint16_t)((ih - 2) * g), 2, 2);
             }
         }
