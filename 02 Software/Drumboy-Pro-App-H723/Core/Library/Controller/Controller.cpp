@@ -8752,6 +8752,7 @@ static MainLaneRow* const mainTail = (MainLaneRow*)(RAM_MAIN_ADDRESS + kLayerLib
 static MainLaneRow* const mainBk = (MainLaneRow*)(RAM_MAIN_ADDRESS + 0x3C000);   // custom: pad bank per column (high nibble attack, low nibble tail)
 static_assert(RAM_SEQ_CLIP_ADDRESS + kLayerLibrarySize * sizeof(Bank) <= RAM_MAIN_ADDRESS + 0x3C000, "sequence clipboard overlaps the main-screen bank table");
 static int16_t mainSelCol = -1;                            // selected hit column (SEQ menu), drawn violet
+static int16_t mainGridBw = 3;                             // custom: step grid - a hit block's width in columns
 static uint16_t* const stripBits = (uint16_t*)(RAM_MAIN_ADDRESS + 2 * kLayerLibrarySize * kMainGridW + 8);   // overview strip lane bits
 static bool stripDirty = true;
 static int16_t stripPlay = -1;
@@ -8846,16 +8847,17 @@ void Controller::main_buildLane(uint8_t lane_) {
         // custom: step grid - each hit is a block one sixteenth wide, starting exactly where it was played
         const uint32_t six = kMeasureInterval / 4;
         int32_t bw = (int32_t)(((uint64_t)six * kMainGridW) / mainViewLen) - 1;
-        if (bw < 2) bw = 2;
+        if (bw < 3) bw = 3;
+        mainGridBw = (int16_t)bw;
         for (uint16_t i = 0; i < n; i++) {
             const uint32_t t = hT[i];
             if ((t + six <= v0) || (t >= v1)) continue;
             const int32_t c0 = (int32_t)(((int64_t)((int32_t)t - (int32_t)v0) * kMainGridW) / (int32_t)mainViewLen);
             for (int32_t c = (c0 < 0 ? 0 : c0); (c < c0 + bw) && (c < kMainGridW); c++) {
-                if (hV[i] >= mainAtt[lane_][c]) {
-                    mainAtt[lane_][c] = hV[i];
-                    mainBk[lane_][c] = (uint8_t)(((hB[i] & 0x03) << 4) | ((hB[i] & 0x04) ? (0x40 | (((hB[i] >> 3) & 0x03) << 2)) : 0));
-                }
+                // a later block takes over from the end of an earlier one, so each keeps its own border
+                mainAtt[lane_][c] = hV[i];
+                mainBk[lane_][c] = (uint8_t)(((hB[i] & 0x03) << 4) | ((hB[i] & 0x04) ? (0x40 | (((hB[i] >> 3) & 0x03) << 2)) : 0));
+                mainTail[lane_][c] = (uint8_t)(((c == c0) ? 1 : 0) | ((c == c0 + bw - 1) ? 2 : 0));   // border columns
             }
             if (((int8_t)lane_ == mainExpanded) && (menu == LAYER_SONG_MENU) && (hBeat[i] >= 0) && (hBeat[i] == selectedBeatNum)) mainSelCol = (int16_t)c0;
         }
@@ -8947,16 +8949,24 @@ void Controller::main_renderColumn(uint16_t col_, uint16_t row0_, uint16_t rows_
             const uint8_t gv = mainAtt[l][col_];
             if (gv && !pastEnd) {
                 const float vf = gv / 255.0f;
-                const bool selHit = sel && (mainSelCol >= 0) && (col_ >= (uint16_t)mainSelCol) && (col_ < (uint16_t)mainSelCol + 3);
+                // the selected hit (HITS menu): the whole block in white
+                const bool selHit = sel && (mainSelCol >= 0) && (col_ >= (uint16_t)mainSelCol) && (col_ < (uint16_t)(mainSelCol + mainGridBw));
                 const RGB16Color hc = selHit ? kBankText : mix565(cBlack, bankBase((bkv >> 4) & 0x03), 0.30f + 0.70f * vf);
                 const bool stacked = (bkv & 0x40) != 0;
                 const RGB16Color sc = selHit ? kBankText : mix565(cBlack, bankBase((bkv >> 2) & 0x03), 0.30f + 0.70f * vf);
+                // a border around every block (a darker edge) keeps neighbouring hits apart
+                const uint8_t edge = mainTail[l][col_];
+                const RGB16Color bc = selHit ? mix565(cBlack, kBankText, 0.55f) : mix565(cBlack, bankBase((bkv >> 4) & 0x03), 0.12f + 0.25f * vf);
                 if (sel) {
                     const uint16_t floor = y0 + h - 4, room = h - 8;
-                    const uint16_t bh = (uint16_t)(room * vf);
-                    for (uint16_t r = 0; r <= bh; r++) buf[floor - r] = (stacked && (r < bh / 2)) ? sc : hc;
+                    uint16_t bh = (uint16_t)(room * vf);
+                    if (bh < 2) bh = 2;
+                    for (uint16_t r = 0; r <= bh; r++)
+                        buf[floor - r] = (edge || (r == 0) || (r == bh)) ? bc : ((stacked && (r < bh / 2)) ? sc : hc);
                 } else {
-                    for (uint16_t r = 4; r + 5 < h; r++) buf[y0 + r] = (stacked && (r >= h / 2)) ? sc : hc;
+                    const uint16_t top = 4, bot = h - 6;
+                    for (uint16_t r = top; r <= bot; r++)
+                        buf[y0 + r] = (edge || (r == top) || (r == bot)) ? bc : ((stacked && (r >= h / 2)) ? sc : hc);
                 }
             }
             buf[y0 + h - 1] = cSep;
