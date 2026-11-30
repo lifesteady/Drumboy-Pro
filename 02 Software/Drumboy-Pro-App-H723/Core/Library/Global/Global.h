@@ -667,6 +667,9 @@ const RGB16Color kThemeHeader                       = 0x9D90;  // #9DB386 labels
 const RGB16Color kThemeAccent                       = 0xFBC5;  // #FF7A2F selection, playhead, curves
 const RGB16Color kThemeAmber                        = 0xF5A8;  // #F2B544 secondary highlight
 const RGB16Color kThemeTip                          = 0xFEA8;  // custom: #F8D444 yellow for page tips
+const RGB16Color kMainMuteBg                        = 0x3180;  // custom: #303000 muted lane (dark yellow)
+const RGB16Color kMainMuteShadeBg                   = 0x39C0;  // custom: #383800 muted lane, shaded bar
+const RGB16Color kMainMuteSelBg                     = 0x4200;  // custom: #404000 muted lane that is also selected
 const RGB16Color kThemeGood                         = 0x8E8D;  // #8FD16A "ok" status
 const RGB16Color kThemeLight                        = 0xADD3;  // #A9B898 (stock GRAY_75)
 const RGB16Color kThemeLine                         = 0x5B4A;  // #5E6B52 (stock GRAY_50) frame lines
@@ -2438,7 +2441,7 @@ const uint16_t kPageMfpWidth                        = 61;
 const uint16_t kPageMfpHeight                       = 11;
 
 // Shown on the boot screen so it's always clear which build is running.
-const char kFirmwareBootText[]                      = "[ CUSTOM FW V3.75 | ANALYZING SDCARD ]";
+const char kFirmwareBootText[]                      = "[ CUSTOM FW V3.76 | ANALYZING SDCARD ]";
 
 const uint8_t kMinSwing                             = 50;
 const uint8_t kMaxSwing                             = 75;

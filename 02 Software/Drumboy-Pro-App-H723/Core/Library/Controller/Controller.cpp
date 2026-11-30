@@ -8897,7 +8897,9 @@ void Controller::main_renderColumn(uint16_t col_, uint16_t row0_, uint16_t rows_
         const uint8_t bkv = mainBk[l][col_];
         auto bankBase = [&](uint8_t b_) -> RGB16Color { return L.mute ? mix565(cMid, kBankColor[b_ & 3], 0.35f) : kBankColor[b_ & 3]; };
         (void)base;
-        const RGB16Color bg = pastEnd ? cBlack : (sel ? cSelBg : (shadeBar ? cShade : cBlack));
+        // custom: a muted lane is tinted yellow so it stands out
+        const RGB16Color bg = pastEnd ? cBlack : (L.mute ? (sel ? kMainMuteSelBg : (shadeBar ? kMainMuteShadeBg : kMainMuteBg))
+                                                         : (sel ? cSelBg : (shadeBar ? cShade : cBlack)));
         for (uint16_t r = 0; r < h; r++) {
             RGB16Color c = bg;
             if (!pastEnd) {
@@ -8947,7 +8949,7 @@ void Controller::main_drawLabels(uint8_t lane_) {
     const Layer& L = layerLibrary[lane_];
     const bool sel = ((int8_t)lane_ == mainExpanded);
     const uint16_t y = mainLaneY[lane_], h = mainLaneH[lane_];
-    const RGB16Color bg = sel ? kMainSelectBg : 0x0000;
+    const RGB16Color bg = L.mute ? (sel ? kMainMuteSelBg : kMainMuteBg) : (sel ? kMainSelectBg : 0x0000);   // custom: muted = yellow tint
     lcd.setBackColor(bg);
     lcd.clearRect(kPageX, y, kMainGridX - kPageX, h - 1);
     lcd.setBackColor(BLACK);
@@ -8968,7 +8970,7 @@ void Controller::main_drawLabels(uint8_t lane_) {
         for (uint8_t k = 0; k < 3; k++) {
             lcd.setFont(FONT_07x09);
             lcd.setForeColor(on[k] ? ((k == 0) ? kThemeAmber : kThemeHeader) : mix565(0x0000, kThemeLine, 0.6f));
-            lcd.drawText(&"MFP"[k], 1, 182 + k * 15, yy);
+            lcd.drawText(&"MFS"[k], 1, 182 + k * 15, yy);   // custom: S = STYLE, like the key
         }
     };
     lcd.setAlignment(LEFT);
