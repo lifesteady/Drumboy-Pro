@@ -11463,7 +11463,7 @@ void Controller::page_drawLfo() {
     const RGB16Color ink = on ? kThemeInk : kThemeMid;
     const RGB16Color accent = on ? kThemeAccent : kThemeLine;
     const RGB16Color label = kThemeHeader;
-    const uint16_t gx = 80, gw = 790, gTop = 186, gBot = 270;
+    const uint16_t gx = 140, gw = 780, gTop = 186, gBot = 270;   // custom: room on the left for the length
     const int16_t mid = (gTop + gBot) / 2;
     const float half = (gBot - gTop) / 2.0f;
     const float depth = kNumberDataLibrary[lfo.depth].stdMultiplier;   // 0..1, as the audio code uses
@@ -11503,6 +11503,28 @@ void Controller::page_drawLfo() {
     snprintf(text, sizeof(text), "%s   RATE %s BAR   PHASE %s   INVERT %s   DEPTH %u", trim(kLfoTypeDataLibrary[lfo.type].nameLongR),
              trim(kLfoRateDataLibrary[lfo.rate].nameLongR), trim(kLfoPhaseDataLibrary[lfo.phase].nameLongR), lfo.invert ? "ON" : "OFF", lfo.depth);
     page_drawSummary(text);
+
+    // ---- custom: one cycle's length in seconds, left of the + 0 - scale
+    {
+        char len[12];
+        if (on && rhythm.tempo && (kLfoRateDataLibrary[lfo.rate].rate > 0.0f)) {
+            const float period = ((60.0f * rhythm.measure) / rhythm.tempo) / kLfoRateDataLibrary[lfo.rate].rate;
+            const uint32_t c = (uint32_t)(period * 100.0f + 0.5f);
+            snprintf(len, sizeof(len), "%lu.%02lu", (unsigned long)(c / 100), (unsigned long)(c % 100));
+        } else snprintf(len, sizeof(len), "---");
+        lcd.setBackColor(BLACK);
+        lcd.clearRect(30, gTop, 90, gBot - gTop);
+        lcd.setAlignment(LEFT);
+        lcd.setFont(FONT_07x09);
+        lcd.setForeColor(label);
+        lcd.drawText("LENGTH", 6, 30, mid - 26);
+        lcd.setFont(FONT_10x14);
+        lcd.setForeColor(on ? kThemeInk : kThemeMid);
+        lcd.drawText(len, strlen(len), 30, mid - 10);
+        lcd.setFont(FONT_07x09);
+        lcd.setForeColor(label);
+        lcd.drawText("SEC", 3, 30, mid + 12);
+    }
 
     // ---- beat labels under the graph (fixed slots, redrawn each time in case the bar length changed)
     lcd.setFont(FONT_07x09);
