@@ -1695,7 +1695,6 @@ void Controller::keyboard_action() {
             for (uint8_t layerNum = 0; layerNum < kLayerLibrarySize; layerNum++) {
                 // Custom: remember which pads are held (Note Repeat).
                 if (keyboard.keyLayer.changeState[layerNum] == KEYSTATE_PRESS) {
-                    if ((page == PAGE_ECHO) && (echoDrum != (int8_t)layerNum)) { echoDrum = (int8_t)layerNum; page_markDirty(PAGE_ECHO); echo_drawKnobs(false); }   // custom
                     noteRepeatPads |= (uint16_t)(1u << layerNum);
                     noteRepeatStopTick[layerNum] = HAL_GetTick();
                 } else if (keyboard.keyLayer.changeState[layerNum] == KEYSTATE_RELEASE) {
@@ -1705,7 +1704,9 @@ void Controller::keyboard_action() {
                 }
                 switch (keyboard.keyLayer.changeState[layerNum]) {
                     case KEYSTATE_PRESS:
-                        if ((page == PAGE_PERFORM) && !keyboard.muteKeyPress && !keyboard.styleKeyPress && !alertFlag) {
+                        if ((page == PAGE_ECHO) && !keyboard.muteKeyPress && !keyboard.styleKeyPress && !keyboard.fillKeyPress && !alertFlag) {
+                            if (echoDrum != (int8_t)layerNum) { echoDrum = (int8_t)layerNum; page_markDirty(PAGE_ECHO); echo_drawKnobs(false); }   // custom: Echo page: a pad picks its drum (silently)
+                        } else if ((page == PAGE_PERFORM) && !keyboard.muteKeyPress && !keyboard.styleKeyPress && !alertFlag) {
                             perform_pad(layerNum, true);   // custom: PERFORM page up: pads play effects (no FILL needed)
                         } else if (keyboard.muteKeyPress) {
                             layerInst_setMute(layerNum, !layerLibrary[layerNum].mute);
@@ -21071,6 +21072,7 @@ void Controller::page_drawEcho() {
     /// @brief ECHO page: the repeats (spaced by TIME, shrinking with FEEDBACK, smeared by WOBBLE)
     /// and a box per drum with its send.
     char text[80];
+    const bool fullDraw = pageFullRedraw;
     if (pageFullRedraw) {
         pageFullRedraw = false;
         lcd.setBackColor(BLACK);
@@ -21085,7 +21087,7 @@ void Controller::page_drawEcho() {
         lcd.setForeColor(kThemeHeader);
         const char h[] = "DRUM SENDS   PRESS A PAD TO PICK A DRUM";
         lcd.drawText(h, strlen(h), 30, 300);
-        static const char* const tips[] = {"PADS: PICK DRUM", "KNOBS: AS LABELLED", "REVERB: BACK TO THE SONG"};
+        static const char* const tips[] = {"PADS: PICK DRUM (SILENT)", "KNOBS: AS LABELLED", "REVERB: BACK TO THE SONG"};
         page_drawTips(tips, 3, 428);
         echoKnobsDrawn = false;
     }
@@ -21095,40 +21097,62 @@ void Controller::page_drawEcho() {
     if (e.tone) { const size_t n = strlen(text); snprintf(text + n, sizeof(text) - n, "%u", e.tone); }
     page_drawSummary(text, (uint8_t)strlen(kEchoTime[e.time & 7]), kThemeAmber);
 
-    // repeats
-    const uint16_t gx = 60, gTop = 190, gBot = 280, gw = 860;
-    static const float kBeats[8] = {0.25f, 1.0f / 3.0f, 0.5f, 0.75f, 1.0f, 1.5f, 2.0f, 4.0f};
-    lcd.setBackColor(BLACK);
-    lcd.clearRect(gx - 10, gTop - 4, gw + 20, (gBot - gTop) + 20);
-    lcd.setForeColor(kThemeLine);
-    lcd.drawHLine(gx - 10, gBot, gw + 20);
-    const float spacing = 70.0f + 120.0f * (kBeats[e.time & 7] / 1.5f);   // wider for longer times
-    const float fb = e.fb * 0.05f;
-    float hgt = (float)(gBot - gTop);
-    lcd.setFont(FONT_07x09);
-    for (uint8_t k = 0; k < 16; k++) {
-        const uint16_t x = (uint16_t)(gx + k * spacing);
-        if (x > gx + gw - 20) break;
-        const uint16_t hh = (uint16_t)hgt;
-        if (hh < 1) break;
-        const float fade = 1.0f - 0.07f * k * (0.5f + e.tone * 0.1f);
-        const RGB16Color c = (k == 0) ? kThemeAccent : page_mix(BLACK, kThemeAmber, (fade < 0.25f) ? 0.25f : fade);
-        lcd.setForeColor(c);
-        lcd.fillRect(x, gBot - hh, (k == 0) ? 16 : 12, hh);
-        if (k && e.wobble) {   // the smear of the wobble
-            lcd.setForeColor(page_mix(BLACK, kThemeAmber, 0.22f));
-            lcd.fillRect(x + 12, gBot - (hh * 3) / 5, 1 + e.wobble / 2, (hh * 3) / 5);
+    // repeats - drawn a column at a time (no flicker), only when TIME / FEEDBACK / TONE / WOBBLE change
+    static int32_t graphSig = -1;
+    static int16_t boxSig[kLayerLibrarySize];
+    if (graphSig == -1) for (uint8_t l = 0; l < kLayerLibrarySize; l++) boxSig[l] = -1;
+    const int32_t gs = (e.time & 7) | (e.fb << 3) | (e.tone << 8) | (e.wobble << 12);
+    if (fullDraw || (gs != graphSig)) {
+        graphSig = gs;
+        const uint16_t gx = 50, gTop = 188, gBot = 280, gw = 880, lblH = 14;
+        static const float kBeats[8] = {0.25f, 1.0f / 3.0f, 0.5f, 0.75f, 1.0f, 1.5f, 2.0f, 4.0f};
+        const float spacing = 70.0f + 120.0f * (kBeats[e.time & 7] / 1.5f);
+        const float fb = e.fb * 0.05f;
+        const RGB16Color cLine = kThemeLine, cSmear = page_mix(BLACK, kThemeAmber, 0.22f);
+        static RGB16Color col[120];
+        const uint16_t colH = (gBot - gTop) + 1 + lblH;
+        uint8_t nRep = 0;
+        for (uint16_t c = 0; c < gw; c++) {
+            for (uint16_t r = 0; r < colH; r++) col[r] = BLACK;
+            col[gBot - gTop] = cLine;
+            // which repeat bar (if any) covers this column
+            const float rel = (float)c - 10.0f;
+            if (rel >= 0.0f) {
+                const uint16_t k = (uint16_t)(rel / spacing);
+                const float off = rel - k * spacing;
+                float hgt = (float)(gBot - gTop);
+                for (uint16_t q = 0; q < k; q++) hgt *= fb;
+                const uint16_t hh = (k == 0) ? (uint16_t)(gBot - gTop) : (uint16_t)hgt;
+                const uint16_t bw = (k == 0) ? 16 : 12;
+                if ((k < 16) && (hh >= 1) && ((k == 0) || (fb > 0.0f))) {
+                    if (off < bw) {
+                        const float fade = 1.0f - 0.07f * k * (0.5f + e.tone * 0.1f);
+                        const RGB16Color cc = (k == 0) ? kThemeAccent : page_mix(BLACK, kThemeAmber, (fade < 0.25f) ? 0.25f : fade);
+                        for (uint16_t r = 0; r < hh; r++) col[(gBot - gTop) - 1 - r] = cc;
+                        if ((uint8_t)(k + 1) > nRep) nRep = (uint8_t)(k + 1);
+                    } else if (k && e.wobble && (off < bw + 1 + e.wobble / 2)) {
+                        for (uint16_t r = 0; r < (hh * 3) / 5; r++) col[(gBot - gTop) - 1 - r] = cSmear;
+                    }
+                }
+            }
+            lcd.drawColumn(gx + c, gTop, colH, col);
         }
+        lcd.setFont(FONT_07x09);
         lcd.setAlignment(LEFT);
-        lcd.setForeColor((k == 0) ? kThemeAccent : kThemeHeader);
-        if (k == 0) lcd.drawText("HIT", 3, x, gBot + 6); else { snprintf(text, sizeof(text), "%u", k); lcd.drawText(text, strlen(text), x, gBot + 6); }
-        hgt = (k == 0) ? hgt * fb : hgt * fb;
-        if (fb <= 0.0f) break;
+        lcd.setBackColor(BLACK);
+        for (uint8_t k = 0; k < nRep; k++) {
+            const uint16_t x = (uint16_t)(gx + 10 + k * spacing);
+            lcd.setForeColor((k == 0) ? kThemeAccent : kThemeHeader);
+            if (k == 0) lcd.drawText("HIT", 3, x, gBot + 4); else { snprintf(text, sizeof(text), "%u", k); lcd.drawText(text, strlen(text), x, gBot + 4); }
+        }
     }
 
     // a box per drum with its send
     for (uint8_t l = 0; l < kLayerLibrarySize; l++) {
         const bool sel = (l == (uint8_t)echoDrum);
+        const int16_t bsig = (int16_t)(layerLibrary[l].echoSend | (sel ? 0x10 : 0) | ((layerLibrary[l].instLoadedData.nameShortL[0] & 0x7F) << 5));
+        if (!fullDraw && (boxSig[l] == bsig)) continue;   // only the boxes that changed
+        boxSig[l] = bsig;
         const uint16_t x = (uint16_t)(30 + l * 90), y = 314;
         const RGB16Color fill = sel ? page_mix(BLACK, kThemeAccent, 0.16f) : BLACK;
         lcd.setForeColor(fill);
