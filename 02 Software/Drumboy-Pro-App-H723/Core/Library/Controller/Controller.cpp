@@ -10434,6 +10434,7 @@ void Controller::lfo_stepTarget(int8_t step_) {
         return;
     }
     lfoTargetParam = (uint8_t)((lfoTargetParam + 8 + step_) % 8);
+    if ((selectedLfoNum >= 0) && (selectedLfoNum < kLfoLibrarySize)) lcd_drawLfo_GraphData((uint8_t)selectedLfoNum);   // custom: ROW box
     page_markDirty(PAGE_LFO);
 }
 
@@ -11469,7 +11470,7 @@ void Controller::page_drawLfo() {
         lcd.drawHLine(30, 177, 900);
         lcd.setFont(FONT_07x09);
         static const char* const tips[] = {"TOP K3: ROW", "TOP K4: LFO 1-10", "PAD: ADD/REMOVE", "LFO: BACK TO MAIN"};
-        page_drawTips(tips, 4);
+        page_drawTips(tips, 4, 436);   // custom: below the 8 rows (they end at 429)
         lcd.setAlignment(RIGHT);
         lcd.setForeColor(label);
         lcd.drawText("+", 1, gx - 8, gTop);
@@ -18169,16 +18170,6 @@ void Controller::lcd_drawLfoMenu(uint8_t lfoNum_) {
     lcd_drawLfo_InvertData(lfoNum_);  // Inversion
     lcd_drawLfo_DepthData(lfoNum_);   // Depth
     lcd_drawLfo_GraphData(lfoNum_);   // Waveform
-
-    // 6. GRAPH BORDER DRAW
-    // Draw side/baseline markers around graph area.
-    lcd.setForeColor(WHITE);
-    lcd.drawVLine(kGraphLfoX - 10, kGraphLfoY + 15, 30);
-    lcd.drawVLine(kGraphLfoX + 180 + 10, kGraphLfoY + 15, 30);
-    for (uint8_t i = 0; i < 20; i++) {
-        lcd.drawPixel(kGraphLfoX - 70 + (i * 3), kGraphLfoY + 29);
-        lcd.drawPixel(kGraphLfoX + 190 + (i * 3), kGraphLfoY + 29);
-    }
 }
 
 void Controller::lcd_drawLfo_ActiveData(uint8_t lfoNum_) {
@@ -18208,68 +18199,22 @@ void Controller::lcd_drawLfo_TypeData(uint8_t lfoNum_) {
 }
 
 void Controller::lcd_drawLfo_GraphData(uint8_t lfoNum_) {
-    /// @brief Draw LFO waveform and display its period or inactive status
-    Lfo& lfo = lfoLibrary[lfoNum_];
-
-    // Select graph: 0 = inactive (flat), otherwise type+1
-    uint8_t lfoGraph = (lfo.active) ? (lfo.type + 1) : 0;
-
-    uint8_t phaseOffset = kLfoPhaseDataLibrary[lfo.phase].graphStart;
-    uint16_t centerY = kGraphLfoY + 29;
-
-    // 1. Draw bipolar graph
+    /// @brief Custom: top knobs 3 and 4 boxes say what those knobs do (the waveform is on the LFO page).
+    /// Knob 3: ROW (the drum setting chosen on the LFO page). Knob 4: LFO (which of the 10).
+    static const char* const kRowNames[8] = {"LEVEL", "PITCH", "DIRECTION", "RESOLUTION", "START", "END", "TIMING", "PROBABILITY"};
     lcd.setBackColor(BLACK);
-    lcd.setForeColor(CYAN);
-    for (uint8_t i = 0; i < 60; i++) {
-        uint8_t dataIdx = (i + phaseOffset) % 60;
-        int8_t rawValue = kLfoGraphDataLibrary[lfoGraph][dataIdx];
-
-        // vertical flip implementation
-        int16_t scaledValue = lfo.invert ? -rawValue : rawValue;
-
-        // ensure visibility for zero-crossings
-        if (scaledValue == 0) scaledValue = (lfo.invert) ? -1 : 1;
-
-        uint16_t xPos = kGraphLfoX + 1 + (i * 3);
-        lcd.clearVLine(xPos, kGraphLfoY, 61);
-        lcd.drawVLine(xPos, centerY, scaledValue);
-    }
-
-    lcd.setFont(FONT_05x07);
-    char timeBuf[8];
-    const char* rateStr;
-
-    // 2. Determine display data based on active state
-    if (lfo.active) {
-        // calculate period in seconds using current rhythm parameters
-        float secondsPerMeasure = (60.0f * rhythm.measure) / rhythm.tempo;
-        float lfoPeriod = secondsPerMeasure / kLfoRateDataLibrary[lfo.rate].rate;
-
-        int32_t integral = static_cast<int32_t>(lfoPeriod);
-        int32_t fractional = static_cast<int32_t>((lfoPeriod - integral) * 100.0f);
-        if (fractional < 0) fractional = 0;
-
-        snprintf(timeBuf, sizeof(timeBuf), "%ld.%02ld", integral, fractional);
-        rateStr = kLfoRateDataLibrary[lfo.rate].nameShortR;
-    } else {
-        // inactive state placeholder
-        strncpy(timeBuf, " ---", sizeof(timeBuf));
-        rateStr = "--- ";
-    }
-
-    // 3. Render Rate metadata (left side)
-    lcd.setForeColor(WHITE);
-    lcd.setAlignment(LEFT);
-    lcd.drawText(rateStr, 3, kMenuHeaderX[2] + 5, kMenuHeaderY[2] + 10);
-    lcd.setForeColor(GRAY_75);
-    lcd.drawText("BAR", 3, kMenuHeaderX[2] + 5, kMenuHeaderY[2] + 35);
-
-    // 4. Render Duration metadata (right side)
-    lcd.setForeColor(WHITE);
-    lcd.setAlignment(RIGHT);
-    lcd.drawText(timeBuf, strlen(timeBuf), kMenuDataX[3] - 5, kMenuHeaderY[3] + 10);
-    lcd.setForeColor(GRAY_75);
-    lcd.drawText("SEC", 3, kMenuDataX[3] - 5, kMenuHeaderY[3] + 35);
+    lcd.clearRect(kMenuLineX[2] + 2, kMenuLineY[2], 830 - (kMenuLineX[2] + 2), kMenuLineHeight);
+    lcd.setForeColor(kThemeLine);
+    lcd.drawVLine(kMenuLineX[3], kMenuLineY[3], kMenuLineHeight);
+    lcd_setMenuHeaderState(CYAN);
+    lcd.drawText("ROW       ", kMenuHeaderTextSize, kMenuHeaderX[2], kMenuHeaderY[2]);
+    lcd.drawText("LFO       ", kMenuHeaderTextSize, kMenuHeaderX[3], kMenuHeaderY[3]);
+    lcd_setMenuDataState(WHITE);
+    char t[16];
+    snprintf(t, sizeof(t), "%11s", kRowNames[lfoTargetParam % 8]);
+    lcd.drawText(t, 11, kMenuDataX[2], kMenuDataY[2]);
+    snprintf(t, sizeof(t), "%2u OF %2u", (unsigned)(lfoNum_ + 1), (unsigned)kLfoLibrarySize);
+    lcd.drawText(t, strlen(t), kMenuDataX[3], kMenuDataY[3]);
 }
 
 void Controller::lcd_drawLfo_RateData(uint8_t lfoNum_) {
