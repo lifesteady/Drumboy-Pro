@@ -1706,6 +1706,7 @@ void Controller::keyboard_action() {
                         if (keyboard.muteKeyPress) {
                             layerInst_setMute(layerNum, !layerLibrary[layerNum].mute);
                         } else if (keyboard.fillKeyPress) {
+                            fillKeyUsed = true;   // custom
                             layerInst_setFill(layerNum, !layerLibrary[layerNum].fill);
                         } else if (keyboard.styleKeyPress) {
                             layerInst_setStyle(layerNum, !layerLibrary[layerNum].style);
@@ -2278,6 +2279,7 @@ void Controller::keyboard_action() {
                                         if (!layerLibrary[i].mute) layerInst_setMute(i, true);
                                     }
                                 } else if (keyboard.fillKeyPress) {
+                                    fillKeyUsed = true;   // custom
                                     for (uint8_t i = 0; i < kLayerLibrarySize; i++) {
                                         if (!layerLibrary[i].fill) layerInst_setFill(i, true);
                                     }
@@ -2573,6 +2575,7 @@ void Controller::keyboard_action() {
 
                             case KEY_FILL:
                                 keyboard.fillKeyPress = true;
+                                fillKeyUsed = false;   // custom
                                 encoderFastMode = true;
                                 break;
 
@@ -2726,6 +2729,9 @@ void Controller::keyboard_action() {
                             case KEY_FILL:
                                 keyboard.fillKeyPress = false;
                                 encoderFastMode = false;
+                                // custom: a tap of FILL on its own (no pads) on the main screen switches the hit style
+                                if (!fillKeyUsed && (page == PAGE_MAIN) && !alertFlag) { mainStyle ^= 1; page_markDirty(PAGE_MAIN); }
+                                fillKeyUsed = false;
                                 break;
 
                             case KEY_STYLE:
@@ -3392,6 +3398,7 @@ void Controller::encoder_read() {
                     uint8_t res = (keyboard.encKeyPress || keyboard.shiftKeyPress) ? ENC_RES_M : enc.resolution;
 
                     if (encoderFastMode) {
+                        fillKeyUsed = true;   // custom: FILL held for fast knobs is not a tap
                         if (res == ENC_RES_S)
                             res = ENC_RES_M;
                         else if (res == ENC_RES_M)
@@ -8835,6 +8842,25 @@ void Controller::main_buildLane(uint8_t lane_) {
         const uint8_t hb = (uint8_t)(b.getBank() | (b.hasStack() ? (0x04 | (b.getStackBank() << 3)) : 0));
         for (uint16_t k = n0; k < n; k++) hB[k] = hb;
     }
+    if (mainStyle == 1) {
+        // custom: step grid - each hit is a block one sixteenth wide, starting exactly where it was played
+        const uint32_t six = kMeasureInterval / 4;
+        int32_t bw = (int32_t)(((uint64_t)six * kMainGridW) / mainViewLen) - 1;
+        if (bw < 2) bw = 2;
+        for (uint16_t i = 0; i < n; i++) {
+            const uint32_t t = hT[i];
+            if ((t + six <= v0) || (t >= v1)) continue;
+            const int32_t c0 = (int32_t)(((int64_t)((int32_t)t - (int32_t)v0) * kMainGridW) / (int32_t)mainViewLen);
+            for (int32_t c = (c0 < 0 ? 0 : c0); (c < c0 + bw) && (c < kMainGridW); c++) {
+                if (hV[i] >= mainAtt[lane_][c]) {
+                    mainAtt[lane_][c] = hV[i];
+                    mainBk[lane_][c] = (uint8_t)(((hB[i] & 0x03) << 4) | ((hB[i] & 0x04) ? (0x40 | (((hB[i] >> 3) & 0x03) << 2)) : 0));
+                }
+            }
+            if (((int8_t)lane_ == mainExpanded) && (menu == LAYER_SONG_MENU) && (hBeat[i] >= 0) && (hBeat[i] == selectedBeatNum)) mainSelCol = (int16_t)c0;
+        }
+        return;
+    }
     for (uint16_t i = 0; i < n; i++) {
         const uint32_t t = hT[i];
         uint32_t tEnd = t + soundTicks;
@@ -8900,6 +8926,40 @@ void Controller::main_renderColumn(uint16_t col_, uint16_t row0_, uint16_t rows_
         // custom: a muted lane is tinted yellow so it stands out
         const RGB16Color bg = pastEnd ? cBlack : (L.mute ? (sel ? kMainMuteSelBg : (shadeBar ? kMainMuteShadeBg : kMainMuteBg))
                                                          : (sel ? cSelBg : (shadeBar ? cShade : cBlack)));
+        if (mainStyle == 1) {
+            // custom: step grid - a cell per sixteenth (the first of each beat a little brighter),
+            // a hit is a block coloured by its bank, brighter the harder it was hit; the selected drum
+            // shows velocity bars.
+            const bool cellGap = crosses(six);
+            const bool beatCell = ((tCol / six) % 4) == 0;
+            const bool cells = ((mainViewLen / six) <= 64);
+            const RGB16Color cell = mix565(bg, cLine, beatCell ? 0.16f : 0.09f);
+            for (uint16_t r = 0; r < h; r++) {
+                RGB16Color c = bg;
+                if (!pastEnd) {
+                    if (barLine) c = cLine;
+                    else if (cells && !cellGap && (r >= 2) && (r + 3 < h)) c = cell;
+                }
+                buf[y0 + r] = c;
+            }
+            const uint8_t gv = mainAtt[l][col_];
+            if (gv && !pastEnd) {
+                const float vf = gv / 255.0f;
+                const bool selHit = sel && (mainSelCol >= 0) && (col_ >= (uint16_t)mainSelCol) && (col_ < (uint16_t)mainSelCol + 3);
+                const RGB16Color hc = selHit ? kBankText : mix565(cBlack, bankBase((bkv >> 4) & 0x03), 0.30f + 0.70f * vf);
+                const bool stacked = (bkv & 0x40) != 0;
+                const RGB16Color sc = selHit ? kBankText : mix565(cBlack, bankBase((bkv >> 2) & 0x03), 0.30f + 0.70f * vf);
+                if (sel) {
+                    const uint16_t floor = y0 + h - 4, room = h - 8;
+                    const uint16_t bh = (uint16_t)(room * vf);
+                    for (uint16_t r = 0; r <= bh; r++) buf[floor - r] = (stacked && (r < bh / 2)) ? sc : hc;
+                } else {
+                    for (uint16_t r = 4; r + 5 < h; r++) buf[y0 + r] = (stacked && (r >= h / 2)) ? sc : hc;
+                }
+            }
+            buf[y0 + h - 1] = cSep;
+            continue;
+        }
         for (uint16_t r = 0; r < h; r++) {
             RGB16Color c = bg;
             if (!pastEnd) {
@@ -9130,7 +9190,7 @@ void Controller::page_drawMain() {
 
     uint32_t key = 2166136261u;
     auto mixk = [&key](uint32_t v) { key ^= v; key *= 16777619u; };
-    mixk(viewStart); mixk(viewLen); mixk((uint32_t)(int32_t)expanded); mixk(activeSongBank); mixk(song); mixk(barInterval);   // custom: tempo removed (it redrew everything while turning the knob)
+    mixk(viewStart); mixk(viewLen); mixk((uint32_t)(int32_t)expanded); mixk(activeSongBank); mixk(song); mixk(barInterval); mixk(mainStyle);   // custom: tempo removed (it redrew everything while turning the knob)
     const bool full = pageFullRedraw || (key != mainKey);
 
     if (full) {
@@ -9714,6 +9774,17 @@ void Controller::pitch_update() {
     /// @brief Main loop, Notes / Levels page open: move the playhead, refresh the counter, and
     /// rebuild the strip when hits were added (recording) or changed. About 30 times a second.
     if (alertFlag) return;
+    // custom: a recorded note just played back - light the pad that plays it, so you see the melody
+    if (pitchPlayNote != -128) {
+        const int16_t nt = pitchPlayNote;
+        pitchPlayNote = -128;
+        if (!levelsMode) {
+            int8_t pad = -1;
+            if (slicerOn(pitchLayer)) { if ((nt >= 1) && (nt <= kLayerLibrarySize)) pad = (int8_t)(nt - 1); }
+            else for (uint8_t p = 0; p < kLayerLibrarySize; p++) if (pitch_padNote(p) == nt) { pad = (int8_t)p; break; }
+            if ((pad >= 0) && (pad != pitchLastPad)) { pitchLastPad = pad; page_markDirty(PAGE_PITCH); }
+        }
+    }
     if ((HAL_GetTick() - pitchStripTick) < 33) return;
     pitchStripTick = HAL_GetTick();
     const LcdFont font = lcd.getFont();
@@ -32297,6 +32368,7 @@ void Controller::interruptPlay() {
                             }
                             swingDelayTicks[i] = groove_swingDelay(i, playInterval);   // custom per-drum swing
                             pendingNote[i] = beat.note;                                  // custom Pitch mode note
+                            if ((i == pitchLayer) && (page == PAGE_PITCH) && (fillVolMultiplier > 0.0f) && !layer.mute) pitchPlayNote = beat.note;   // custom: light its pad
                             pendingStep[i] = (int16_t)(beat.getStartInterval() / (kMeasureInterval / 4));   // custom: slicer STEP
                             if (beat.getGate() && songInterval) { gateOff[i] = (uint16_t)((playInterval + beat.getGate()) % songInterval); gateArmed[i] = true; }
                             else gateArmed[i] = false;

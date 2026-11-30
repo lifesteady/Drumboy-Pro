@@ -754,6 +754,9 @@ class Controller {
     int16_t currentFileNum = -1;                                        // project shown top-right (-1 = new, unsaved)
     // Custom main screen state
     uint32_t mainKey = 0;                                               // layout/window fingerprint (change = full redraw)
+    uint8_t mainStyle = 1;                                              // custom: main screen hits - 0 decay shapes, 1 step grid (tap FILL)
+    bool fillKeyUsed = false;                                           // custom: FILL held with pads (so the release is not a tap)
+    volatile int16_t pitchPlayNote = -128;                              // custom: note the sequencer just played on the Notes drum
     uint32_t mainLaneKey[kLayerLibrarySize] = {0};                      // per-lane fingerprint (change = redraw that lane)
     uint32_t mainLastTick = 0;
     int16_t mainPlayCol = -1;                                           // column the playhead is drawn in (-1 = none)
