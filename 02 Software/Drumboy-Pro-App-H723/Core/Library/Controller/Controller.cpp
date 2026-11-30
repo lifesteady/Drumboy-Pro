@@ -9605,9 +9605,9 @@ void Controller::lcd_drawIo_PitchData() {
         snprintf(text, sizeof(text), "%10s", kPitchNoteName[pitchRoot % 12]);
     }
     lcd.drawText(text, kMenuDataTextSize, kMenuDataX[1], kMenuDataY[1]);
-    if (L.sliceCount > 0) snprintf(text, sizeof(text), "%10u", L.sliceBeats ? L.sliceBeats : slice_beats(pitchLayer));   // custom
-    else snprintf(text, sizeof(text), "%10.10s", kPitchScaleName[pitchScale % kPitchScaleCount]);
-    lcd.drawText(text, kMenuDataTextSize, kMenuDataX[2], kMenuDataY[2]);
+    if (L.sliceCount > 0) snprintf(text, sizeof(text), "%14u", L.sliceBeats ? L.sliceBeats : slice_beats(pitchLayer));   // custom
+    else snprintf(text, sizeof(text), "%14.14s", kPitchScaleName[pitchScale % kPitchScaleCount]);   // custom: room for HARMONIC MINOR
+    lcd.drawText(text, 14, kMenuDataX[2], kMenuDataY[2]);
     {   // shown in octaves with halves: -2, -1.5 ... +1.5, +2 (no float printf)
         char o[8];
         const int8_t a = (pitchOctave < 0) ? -pitchOctave : pitchOctave;
@@ -10131,7 +10131,7 @@ void Controller::page_drawPitch() {
     snprintf(text, sizeof(text), "%s  DRUM %02u %-12.12s", slicerOn(pitchLayer) ? "SLICES" : "NOTES ", pitchLayer + 1, (*nm) ? nm : "-");
     lcd.drawText(text, strlen(text), 30, 133);
     lcd_drawIo_PitchData();
-    snprintf(text, sizeof(text), "ROOT %-2s ON PAD %-2u   SCALE %-11s   OCTAVE %c%d%s  ", kPitchNoteName[pitchRoot % 12], pitchRootPad + 1, kPitchScaleName[pitchScale % kPitchScaleCount],
+    snprintf(text, sizeof(text), "ROOT %-2s ON PAD %-2u   SCALE %-14s   OCTAVE %c%d%s  ", kPitchNoteName[pitchRoot % 12], pitchRootPad + 1, kPitchScaleName[pitchScale % kPitchScaleCount],
              (pitchOctave < 0) ? '-' : '+', ((pitchOctave < 0) ? -pitchOctave : pitchOctave) / 2, (((pitchOctave < 0) ? -pitchOctave : pitchOctave) % 2) ? ".5" : "");
     page_drawSummary(text);
 

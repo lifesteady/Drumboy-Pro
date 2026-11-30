@@ -2375,12 +2375,20 @@ typedef enum {
 } PageView;
 
 // Custom Pitch mode: scales (semitone steps from the root). Pads 1-10 climb the scale from the root.
-const uint8_t kPitchScaleCount                      = 6;
-const char kPitchScaleName[kPitchScaleCount][14]    = {"MAJOR", "MINOR", "MINOR PENTA", "DORIAN", "BLUES", "CHROMATIC"};
-const uint8_t kPitchScaleLen[kPitchScaleCount]      = {7, 7, 5, 7, 6, 12};
+const uint8_t kPitchScaleCount                      = 13;
+const char kPitchScaleName[kPitchScaleCount][16]    = {"MAJOR", "MINOR", "MINOR PENTA", "DORIAN", "BLUES", "CHROMATIC",
+                                                       "MAJOR PENTA", "MIXOLYDIAN", "MAJOR BLUES", "MELODIC MINOR", "LYDIAN", "HARMONIC MINOR", "PHRYGIAN"};
+const uint8_t kPitchScaleLen[kPitchScaleCount]      = {7, 7, 5, 7, 6, 12, 5, 7, 6, 7, 7, 7, 7};
 const uint8_t kPitchScaleSteps[kPitchScaleCount][12] = {
     {0, 2, 4, 5, 7, 9, 11}, {0, 2, 3, 5, 7, 8, 10}, {0, 3, 5, 7, 10}, {0, 2, 3, 5, 7, 9, 10}, {0, 3, 5, 6, 7, 10},
-    {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11}};
+    {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11},
+    {0, 2, 4, 7, 9},                 // major pentatonic
+    {0, 2, 4, 5, 7, 9, 10},          // mixolydian
+    {0, 2, 3, 4, 7, 9},              // major blues
+    {0, 2, 3, 5, 7, 9, 11},          // melodic minor
+    {0, 2, 4, 6, 7, 9, 11},          // lydian
+    {0, 2, 3, 5, 7, 8, 11},          // harmonic minor
+    {0, 1, 3, 5, 7, 8, 10}};         // phrygian
 const char kPitchNoteName[12][3]                    = {"C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"};
 const char kPitchFileEnd[]                          = ".rwn";   // notes sidecar next to each project file
 
@@ -2430,7 +2438,7 @@ const uint16_t kPageMfpWidth                        = 61;
 const uint16_t kPageMfpHeight                       = 11;
 
 // Shown on the boot screen so it's always clear which build is running.
-const char kFirmwareBootText[]                      = "[ CUSTOM FW V3.73 | ANALYZING SDCARD ]";
+const char kFirmwareBootText[]                      = "[ CUSTOM FW V3.74 | ANALYZING SDCARD ]";
 
 const uint8_t kMinSwing                             = 50;
 const uint8_t kMaxSwing                             = 75;
