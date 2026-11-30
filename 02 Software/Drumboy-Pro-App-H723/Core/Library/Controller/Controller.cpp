@@ -8933,11 +8933,13 @@ void Controller::main_renderColumn(uint16_t col_, uint16_t row0_, uint16_t rows_
             const bool cellGap = crosses(six);
             const bool beatCell = ((tCol / six) % 4) == 0;
             const bool cells = ((mainViewLen / six) <= 64);
-            const RGB16Color cell = mix565(bg, cLine, beatCell ? 0.16f : 0.09f);
+            const RGB16Color cell = mix565(bg, cLine, beatCell ? 0.24f : 0.15f);
             for (uint16_t r = 0; r < h; r++) {
                 RGB16Color c = bg;
                 if (!pastEnd) {
                     if (barLine) c = cLine;
+                    else if (beatLine && ((r % 3) == 0)) c = cBeatDot;                 // dashed beat marks
+                    else if (cells && cellGap && ((r % 3) == 0)) c = cSixDot;          // finer dashes between sixteenths
                     else if (cells && !cellGap && (r >= 2) && (r + 3 < h)) c = cell;
                 }
                 buf[y0 + r] = c;
@@ -8960,12 +8962,17 @@ void Controller::main_renderColumn(uint16_t col_, uint16_t row0_, uint16_t rows_
             buf[y0 + h - 1] = cSep;
             continue;
         }
+        // custom: the faint sixteenth cells here too (a gap column between them)
+        const bool dCells = ((mainViewLen / six) <= 64);
+        const bool dGap = crosses(six);
+        const RGB16Color dCell = mix565(bg, cLine, (((tCol / six) % 4) == 0) ? 0.16f : 0.10f);
         for (uint16_t r = 0; r < h; r++) {
             RGB16Color c = bg;
             if (!pastEnd) {
                 if (barLine) c = cLine;
                 else if (beatLine && ((r % 3) == 0)) c = cBeatDot;
-                else if (sixLine && ((r % 6) == 0)) c = cSixDot;
+                else if (sixLine && ((r % 3) == 0)) c = cSixDot;
+                else if (dCells && !dGap && (r >= 2) && (r + 3 < h)) c = dCell;
             }
             buf[y0 + r] = c;
         }
@@ -10267,7 +10274,7 @@ void Controller::pitch_saveNotes(uint8_t fileNum_) {
             for (int16_t j = 0; j <= bank.lastActiveBeatNum; j++) if (wantedAt(bank, j)) n++;
         }
     f_close(&sd.file);
-    if (n == 0) { f_unlink(fileName); return; }
+    // custom: always written now - it also keeps the song's Notes settings (drum, root, scale, octave)
     if (f_open(&sd.file, fileName, FA_WRITE | FA_CREATE_ALWAYS) != FR_OK) return;
     uint8_t buf[168];
     uint16_t pos = 0;
@@ -10289,6 +10296,11 @@ void Controller::pitch_saveNotes(uint8_t fileNum_) {
                 if (pos > sizeof(buf) - 10) { f_write(&sd.file, buf, pos, &sd.byteswritten); pos = 0; }
             }
         }
+    // custom: trailer - the Notes settings this song was made with
+    if (pos > sizeof(buf) - 10) { f_write(&sd.file, buf, pos, &sd.byteswritten); pos = 0; }
+    buf[pos++] = 'S'; buf[pos++] = 'C';
+    buf[pos++] = pitchRoot; buf[pos++] = pitchScale; buf[pos++] = pitchRootPad;
+    buf[pos++] = (uint8_t)(pitchOctave + 16); buf[pos++] = pitchLayer;
     if (pos) f_write(&sd.file, buf, pos, &sd.byteswritten);
     f_close(&sd.file);
 }
@@ -10341,6 +10353,16 @@ void Controller::pitch_loadNotes(uint8_t fileNum_) {
             for (uint8_t b = 0; b < kBankLibrarySize; b++)
                 if (touched[l] & (1u << b)) layerSong_arrangeActiveBeats(l, b, true, true, true, true);
         stripDirty = true;
+        // custom: the song's Notes settings (files saved before V3.78 don't have them: keep the current ones)
+        uint8_t sc[7];
+        if ((n == 0xFFFF) && (f_read(&sd.file, sc, 7, &got) == FR_OK) && (got == 7) && (sc[0] == 'S') && (sc[1] == 'C')) {
+            if (sc[2] < 12) pitchRoot = sc[2];
+            if (sc[3] < kPitchScaleCount) pitchScale = sc[3];
+            if (sc[4] < kLayerLibrarySize) pitchRootPad = sc[4];
+            if ((sc[5] >= 12) && (sc[5] <= 20)) pitchOctave = (int8_t)(sc[5] - 16);
+            if (sc[6] < kLayerLibrarySize) pitchLayer = sc[6];
+            page_markDirty(PAGE_PITCH);
+        }
     }
     f_close(&sd.file);
 }
