@@ -1704,7 +1704,9 @@ void Controller::keyboard_action() {
                 }
                 switch (keyboard.keyLayer.changeState[layerNum]) {
                     case KEYSTATE_PRESS:
-                        if (keyboard.muteKeyPress) {
+                        if ((page == PAGE_PERFORM) && !keyboard.muteKeyPress && !keyboard.styleKeyPress && !alertFlag) {
+                            perform_pad(layerNum, true);   // custom: PERFORM page up: pads play effects (no FILL needed)
+                        } else if (keyboard.muteKeyPress) {
                             layerInst_setMute(layerNum, !layerLibrary[layerNum].mute);
                         } else if (keyboard.fillKeyPress) {
                             fillKeyUsed = true;   // custom: FILL + pad = PERFORM effect (was: drum fill on / off)
@@ -2576,6 +2578,9 @@ void Controller::keyboard_action() {
                                 keyboard.fillKeyPress = true;
                                 fillKeyUsed = false;   // custom
                                 perfFillTick = HAL_GetTick();   // custom: PERFORM page after a short hold
+                                if (keyboard.shiftKeyPress && (page == PAGE_MAIN) && !alertFlag) {   // custom: ADD + FILL = grid style
+                                    mainStyle ^= 1; page_markDirty(PAGE_MAIN); fillKeyUsed = true;
+                                }
                                 encoderFastMode = true;
                                 break;
 
@@ -2730,9 +2735,17 @@ void Controller::keyboard_action() {
                                 keyboard.fillKeyPress = false;
                                 encoderFastMode = false;
                                 // custom: a tap of FILL on its own (no pads) on the main screen switches the hit style
-                                if (!fillKeyUsed && (page == PAGE_MAIN) && !alertFlag) { mainStyle ^= 1; page_markDirty(PAGE_MAIN); }
-                                fillKeyUsed = false;
-                                perform_fillUp();   // custom: held effects stop, the PERFORM page closes
+                                // custom: a quick tap opens the PERFORM page and leaves it up (tap again to close);
+                                // a hold is momentary (the page goes when FILL is let go)
+                                {
+                                    const bool tap = !fillKeyUsed && ((HAL_GetTick() - perfFillTick) < 300) && !alertFlag;
+                                    fillKeyUsed = false;
+                                    if (tap && (page == PAGE_PERFORM) && perfSticky) { perfSticky = false; perform_fillUp(); }
+                                    else if (tap && ((page == PAGE_MAIN) || (page == PAGE_PITCH) || (page == PAGE_PERFORM))) {
+                                        if (page != PAGE_PERFORM) { perfPrevPage = page; page_open(PAGE_PERFORM); }
+                                        perfSticky = true;
+                                    } else if (!perfSticky) perform_fillUp();
+                                }
                                 break;
 
                             case KEY_STYLE:
@@ -20472,11 +20485,15 @@ void Controller::perform_update() {
     /// @brief Main loop: FILL held a moment (or a pad pressed) on the main screen / Notes opens the
     /// PERFORM page; while it is open, the strip follows the effect.
     if (keyboard.fillKeyPress && (page != PAGE_PERFORM) && !alertFlag && ((page == PAGE_MAIN) || (page == PAGE_PITCH)) &&
-        (fillKeyUsed || ((HAL_GetTick() - perfFillTick) > 250))) {
+        !((keyboard.shiftKeyPress) && fillKeyUsed && !perfHeld) &&   // ADD + FILL (grid style) doesn't open it
+        (perfHeld || ((HAL_GetTick() - perfFillTick) > 250))) {
         perfPrevPage = page;
         page_open(PAGE_PERFORM);
     }
-    if (page != PAGE_PERFORM) return;
+    if (page != PAGE_PERFORM) {
+        if (perfSticky) { perfSticky = false; perfHeld = 0; }
+        return;
+    }
     static uint32_t t = 0;
     if ((HAL_GetTick() - t) < 33) return;
     t = HAL_GetTick();
@@ -20526,7 +20543,9 @@ void Controller::perform_knob(uint8_t k_, int8_t step_) {
         case 6: if (p != 9) clamp(ps.rel, 0, 12); break;
         case 7: if (p != 9) clamp(ps.filt, 0, 12); break;
     }
+    lcd.setProtect(false);
     perform_drawKnobs(false);
+    lcd.setProtect(true, kPageX, kPageY, kPageWidth, kPageHeight);
     page_markDirty(PAGE_PERFORM);
 }
 
@@ -20536,7 +20555,6 @@ void Controller::perform_drawKnobs(bool full_) {
     const uint8_t p = (uint8_t)((perfEdit >= 0) ? perfEdit : 0);
     const PerfSet& ps = perfSet[p];
     const bool glitch = (p <= 5), tape = (p >= 6) && (p <= 8);
-    lcd.setProtect(false);
     if (full_) {
         lcd.setBackColor(BLACK);
         lcd.clearRect(kMenuLineX[2] + 2, kMenuLineY[2], (kMenuDataX[3] + 20) - (kMenuLineX[2] + 2), kMenuLineHeight);
@@ -20586,7 +20604,6 @@ void Controller::perform_drawKnobs(bool full_) {
     snprintf(v, sizeof(v), "%u%%", ps.mix * 10); put(4, v);
     if (p != 9) { ms(5, ps.atk); ms(6, ps.rel); } else { put(5, ""); put(6, ""); }
     if (p != 9) filt(7, ps.filt); else put(7, "");
-    lcd.setProtect(true, kPageX, kPageY, kPageWidth, kPageHeight);
 }
 
 void Controller::perform_restoreKnobs() {
@@ -20636,8 +20653,8 @@ void Controller::page_drawPerform() {
         lcd.setFont(FONT_07x09);
         lcd.setForeColor(kThemeHeader);
         lcd.drawText("EFFECT", 6, 30, 405);
-        static const char* const tips[] = {"FILL + PAD: PLAY EFFECT", "LET GO: BACK ON THE BEAT", "ADD + PAD: LATCH ON/OFF", "TAP FILL: GRID STYLE"};
-        page_drawTips(tips, 4, 426);
+        static const char* const tips[] = {"PAD: PLAY EFFECT", "KNOBS: LAST PAD", "ADD + PAD: LATCH ON/OFF", "TAP FILL: CLOSE", "ADD + FILL: GRID STYLE"};
+        page_drawTips(tips, 5, 426);
         for (uint8_t p = 0; p < 10; p++) drawnSig[p] = 0xFFFF;
         perfKnobsDrawn = false;
     }
@@ -20876,14 +20893,20 @@ void Controller::processAudioPerform() {
             w = (w + 1) % kPerformFrames;
             const float u = (t < T) ? (float)t / T : 1.0f;
             if (mode == 2) spd = powf(1.0f - u, slopeK);
-            else { spd = u * u; if (t >= T) fadeOut = true; }
+            else { const float v = 1.0f - u; spd = 1.0f - v * v * v; if (t >= T) fadeOut = true; }   // motor: quick at first, then settles
             t++;
             if (spd > 0.0005f) {
                 get(r, eL, eR);
                 r += spd;
                 if (r >= (float)kPerformFrames) r -= (float)kPerformFrames;
                 const float g = (spd < 0.06f) ? spd / 0.06f : 1.0f;   // fade the last crawl to silence: no click
-                eL *= g; eR *= g;
+                // a slowing tape loses its highs with its speed (two one-pole lowpasses that follow it)
+                static float tz[2][2] = {{0, 0}, {0, 0}};
+                const float fc = 120.0f + 16000.0f * spd * sqrtf(spd);
+                float ac = 6.2832f * fc / AUDIO_SAMPLE_RATE; if (ac > 1.0f) ac = 1.0f;
+                tz[0][0] += ac * (eL - tz[0][0]); tz[0][1] += ac * (tz[0][0] - tz[0][1]);
+                tz[1][0] += ac * (eR - tz[1][0]); tz[1][1] += ac * (tz[1][0] - tz[1][1]);
+                eL = tz[0][1] * g; eR = tz[1][1] * g;
             } else { eL = 0.0f; eR = 0.0f; }
             perfMeter = spd;
         }

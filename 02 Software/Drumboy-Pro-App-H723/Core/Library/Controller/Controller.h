@@ -701,6 +701,7 @@ class Controller {
     int8_t perfEdit = 0;                    // pad the knobs change
     volatile bool perfInit = false;          // settings filled in
     bool perfKnobsDrawn = false;
+    bool perfSticky = false;               // page opened with a tap of FILL: stays until FILL is tapped again
     void perform_defaults();
     void perform_knob(uint8_t k_, int8_t step_);
     void perform_drawKnobs(bool full_);
