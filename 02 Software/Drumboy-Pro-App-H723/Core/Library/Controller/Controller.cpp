@@ -1695,6 +1695,7 @@ void Controller::keyboard_action() {
             for (uint8_t layerNum = 0; layerNum < kLayerLibrarySize; layerNum++) {
                 // Custom: remember which pads are held (Note Repeat).
                 if (keyboard.keyLayer.changeState[layerNum] == KEYSTATE_PRESS) {
+                    if ((page == PAGE_ECHO) && (echoDrum != (int8_t)layerNum)) { echoDrum = (int8_t)layerNum; page_markDirty(PAGE_ECHO); echo_drawKnobs(false); }   // custom
                     noteRepeatPads |= (uint16_t)(1u << layerNum);
                     noteRepeatStopTick[layerNum] = HAL_GetTick();
                 } else if (keyboard.keyLayer.changeState[layerNum] == KEYSTATE_RELEASE) {
@@ -2885,7 +2886,17 @@ void Controller::keyboard_action() {
                                 if (!alertFlag) {
                                     // Custom: first press opens the Reverb menu; pressing it again
                                     // swaps the song grid for the Reverb page (and back).
-                                    (menu == REVERB_MENU) ? page_toggle(PAGE_REVERB) : reverb_select();
+                                    // custom: ... then once more for the Echo page, and once more back to the song
+                                    if (menu != REVERB_MENU) reverb_select();
+                                    else if (page == PAGE_REVERB) { echoKnobsDrawn = false; page_open(PAGE_ECHO); }
+                                    else if (page == PAGE_ECHO) {
+                                        page_close();
+                                        lcd.setProtect(false);
+                                        lcd.setBackColor(BLACK);
+                                        for (uint8_t k = 0; k < 8; k++) lcd.clearRect(kMenuLineX[k] + 2, kMenuHeaderY[k], 170, (kMenuDataY[k] + 16) - kMenuHeaderY[k]);
+                                        lcd_drawReverbMenu();
+                                        if (page != PAGE_NONE) lcd.setProtect(true, kPageX, kPageY, kPageWidth, kPageHeight);
+                                    } else page_open(PAGE_REVERB);
                                 }
                                 break;
 
@@ -3736,6 +3747,7 @@ void Controller::encoder_setGlobalFunction(uint8_t bankNum_, uint8_t encoderNum_
 
 void Controller::encoder_incValue(uint8_t encoderNum_) {
     if (page == PAGE_PERFORM) { perform_knob(encoderNum_, 1); return; }   // custom: PERFORM knobs
+    if (page == PAGE_ECHO) { echo_knob(encoderNum_, 1); return; }         // custom: ECHO knobs
     if ((page == PAGE_SAMPLE) && (sampState != 0)) { sampling_knob(encoder[encoderNum_].function, 1); return; }   // custom: while sampling, the knobs are SPEED / INPUT LEVEL
     if ((menu == LAYER_INST_0_MENU || menu == LAYER_INST_1_MENU || menu == LAYER_INST_2_MENU) && (page != PAGE_BROWSE) && (page != PAGE_CHOP) && (sampState == 0) && !alertFlag &&
         ((encoder[encoderNum_].function == ENC_INST_0_INST) || (encoder[encoderNum_].function == ENC_INST_1_INST) || (encoder[encoderNum_].function == ENC_INST_2_INST) ||
@@ -4404,6 +4416,7 @@ void Controller::encoder_incValue(uint8_t encoderNum_) {
 
 void Controller::encoder_decValue(uint8_t encoderNum_) {
     if (page == PAGE_PERFORM) { perform_knob(encoderNum_, -1); return; }   // custom: PERFORM knobs
+    if (page == PAGE_ECHO) { echo_knob(encoderNum_, -1); return; }         // custom: ECHO knobs
     if ((page == PAGE_SAMPLE) && (sampState != 0)) { sampling_knob(encoder[encoderNum_].function, -1); return; }   // custom: while sampling, the knobs are SPEED / INPUT LEVEL
     if ((menu == LAYER_INST_0_MENU || menu == LAYER_INST_1_MENU || menu == LAYER_INST_2_MENU) && (page != PAGE_BROWSE) && (page != PAGE_CHOP) && (sampState == 0) && !alertFlag &&
         ((encoder[encoderNum_].function == ENC_INST_0_INST) || (encoder[encoderNum_].function == ENC_INST_1_INST) || (encoder[encoderNum_].function == ENC_INST_2_INST) ||
@@ -9314,6 +9327,7 @@ void Controller::main_update() {
     }
     if (page == PAGE_PITCH) pitch_update();   // custom: Notes / Levels playhead + counter
     perform_update();   // custom: PERFORM page + strip
+    if (!echoCleared) { memset((void*)(RAM_ECHO_ADDRESS), 0, kEchoFrames * 2); echoCleared = true; }   // custom: once, before the echo runs
     if ((page == PAGE_BROWSE) && (selectedLayerNum >= 0)) {   // custom: the browser follows INST / SAMPLE turns
         const Layer& bl = layerLibrary[selectedLayerNum];
         const uint32_t sel = ((uint32_t)(uint16_t)bl.instSelected << 16) | (uint16_t)bl.sampleSelected;
@@ -10337,6 +10351,13 @@ void Controller::pitch_saveNotes(uint8_t fileNum_) {
         for (uint8_t q = 0; q < 10; q++) memcpy(&pf[2 + q * 8], &perfSet[q], 8);
         f_write(&sd.file, pf, sizeof(pf), &sd.byteswritten);
     }
+    {   // custom: ECHO settings + every drum's send
+        uint8_t ec[2 + 7 + kLayerLibrarySize];
+        ec[0] = 'E'; ec[1] = 'C';
+        memcpy(&ec[2], &echoSet, 7);
+        for (uint8_t l = 0; l < kLayerLibrarySize; l++) ec[9 + l] = layerLibrary[l].echoSend;
+        f_write(&sd.file, ec, sizeof(ec), &sd.byteswritten);
+    }
     f_close(&sd.file);
 }
 
@@ -10411,6 +10432,20 @@ void Controller::pitch_loadNotes(uint8_t fileNum_) {
                     else if (q <= 8) { v.a = cl(v.a, 0, 5); v.b = cl(v.b, 0, 4); v.c = cl(v.c, 0, 5); v.d = 0; }
                     else { v.a = cl(v.a, 0, 38); v.b = cl(v.b, 0, 8); v.c = cl(v.c, 0, 5); v.d = 0; }
                     perfSet[q] = v;
+                }
+                // custom: ECHO (songs saved before V3.86 have none: echo off)
+                uint8_t ec[2 + 7 + kLayerLibrarySize];
+                if ((f_read(&sd.file, ec, sizeof(ec), &got) == FR_OK) && (got == sizeof(ec)) && (ec[0] == 'E') && (ec[1] == 'C')) {
+                    EchoSet e;
+                    memcpy(&e, &ec[2], 7);
+                    auto cl = [](int8_t x, int8_t lo, int8_t hi) { return (int8_t)((x < lo) ? lo : ((x > hi) ? hi : x)); };
+                    e.time = cl(e.time, 0, 7); e.fb = cl(e.fb, 0, 19); e.tone = cl(e.tone, 0, 10); e.wobble = cl(e.wobble, 0, 10);
+                    e.mix = cl(e.mix, 0, 10); e.intoRev = cl(e.intoRev, 0, 10); e.width = cl(e.width, 0, 10);
+                    echoSet = e;
+                    for (uint8_t l = 0; l < kLayerLibrarySize; l++) layerLibrary[l].echoSend = (ec[9 + l] <= 10) ? ec[9 + l] : 0;
+                } else {
+                    echo_defaults();
+                    for (uint8_t l = 0; l < kLayerLibrarySize; l++) layerLibrary[l].echoSend = 0;
                 }
             }
         }
@@ -10685,6 +10720,9 @@ void Controller::page_draw() {
             break;
         case PAGE_PERFORM:
             page_drawPerform();
+            break;
+        case PAGE_ECHO:
+            page_drawEcho();
             break;
         default:
             break;
@@ -20970,6 +21008,165 @@ void Controller::processAudioPerform() {
     perfBusy = (mode != 0) || (env > 0.0f);
 }
 
+// ---------------------------------------------------------------------------------------------
+// Custom: ECHO page (REVERB key three times). Knobs: TIME FEEDBACK TONE WOBBLE / MIX DRUM SEND
+// INTO REVERB WIDTH. Pads pick the drum the DRUM SEND knob changes.
+// ---------------------------------------------------------------------------------------------
+static const char* const kEchoTime[8] = {"1/16", "1/8 TRIPLET", "1/8", "1/8 DOTTED", "1/4", "1/4 DOTTED", "1/2", "1 BAR"};
+
+void Controller::echo_defaults() {
+    echoSet = {3, 9, 3, 2, 6, 0, 4};
+}
+
+void Controller::echo_knob(uint8_t k_, int8_t step_) {
+    EchoSet& e = echoSet;
+    auto clamp = [&](int8_t& v, int8_t lo, int8_t hi) { int16_t n = v + step_; v = (int8_t)((n < lo) ? lo : ((n > hi) ? hi : n)); };
+    switch (k_) {
+        case 0: clamp(e.time, 0, 7); break;
+        case 1: clamp(e.fb, 0, 19); break;
+        case 2: clamp(e.tone, 0, 10); break;
+        case 3: clamp(e.wobble, 0, 10); break;
+        case 4: clamp(e.mix, 0, 10); break;
+        case 5: {
+            const uint8_t d = (uint8_t)((echoDrum >= 0) ? echoDrum : 0);
+            int16_t n = layerLibrary[d].echoSend + step_;
+            layerLibrary[d].echoSend = (uint8_t)((n < 0) ? 0 : ((n > 10) ? 10 : n));
+            break;
+        }
+        case 6: clamp(e.intoRev, 0, 10); break;
+        case 7: clamp(e.width, 0, 10); break;
+    }
+    lcd.setProtect(false);
+    echo_drawKnobs(false);
+    lcd.setProtect(true, kPageX, kPageY, kPageWidth, kPageHeight);
+    page_markDirty(PAGE_ECHO);
+}
+
+void Controller::echo_drawKnobs(bool full_) {
+    /// @brief The 8 knob boxes while the ECHO page is up.
+    if (page != PAGE_ECHO) return;
+    if (full_) {
+        lcd.setBackColor(BLACK);
+        for (uint8_t k = 0; k < 8; k++) lcd.clearRect(kMenuLineX[k] + 2, kMenuHeaderY[k], 170, (kMenuDataY[k] + 16) - kMenuHeaderY[k]);
+    }
+    static const char* const kH[8] = {"TIME        ", "FEEDBACK    ", "TONE        ", "WOBBLE      ", "MIX         ", "DRUM SEND   ", "INTO REVERB ", "WIDTH       "};
+    lcd_setMenuHeaderState(CYAN);
+    for (uint8_t k = 0; k < 8; k++) lcd.drawText(kH[k], 12, kMenuHeaderX[k], kMenuHeaderY[k]);
+    lcd_setMenuDataState(WHITE);
+    char t[24], v[24];
+    auto put = [&](uint8_t k, const char* s_) { snprintf(t, sizeof(t), "%13s", s_); lcd.drawText(t, 13, kMenuDataX[k], kMenuDataY[k]); };
+    const EchoSet& e = echoSet;
+    put(0, kEchoTime[e.time & 7]);
+    snprintf(v, sizeof(v), "%u%%", e.fb * 5); put(1, v);
+    if (e.tone) snprintf(v, sizeof(v), "DARK %u", e.tone); else snprintf(v, sizeof(v), "BRIGHT"); put(2, v);
+    snprintf(v, sizeof(v), "%u%%", e.wobble * 10); put(3, v);
+    snprintf(v, sizeof(v), "%u%%", e.mix * 10); put(4, v);
+    const uint8_t d = (uint8_t)((echoDrum >= 0) ? echoDrum : 0);
+    snprintf(v, sizeof(v), "%02u  %u%%", d + 1, layerLibrary[d].echoSend * 10); put(5, v);
+    snprintf(v, sizeof(v), "%u%%", e.intoRev * 10); put(6, v);
+    snprintf(v, sizeof(v), "%u%%", e.width * 10); put(7, v);
+}
+
+void Controller::page_drawEcho() {
+    /// @brief ECHO page: the repeats (spaced by TIME, shrinking with FEEDBACK, smeared by WOBBLE)
+    /// and a box per drum with its send.
+    char text[80];
+    if (pageFullRedraw) {
+        pageFullRedraw = false;
+        lcd.setBackColor(BLACK);
+        lcd.clearRect(kPageX, kPageY, kPageWidth, kPageHeight);
+        lcd.setFont(FONT_14x18);
+        lcd.setAlignment(LEFT);
+        lcd.setForeColor(kThemeAccent);
+        lcd.drawText("ECHO", 4, 30, 133);
+        lcd.setForeColor(kThemeLine);
+        lcd.drawHLine(30, 177, 900);
+        lcd.setFont(FONT_07x09);
+        lcd.setForeColor(kThemeHeader);
+        const char h[] = "DRUM SENDS   PRESS A PAD TO PICK A DRUM";
+        lcd.drawText(h, strlen(h), 30, 300);
+        static const char* const tips[] = {"PADS: PICK DRUM", "KNOBS: AS LABELLED", "REVERB: BACK TO THE SONG"};
+        page_drawTips(tips, 3, 428);
+        echoKnobsDrawn = false;
+    }
+    if (!echoKnobsDrawn) { echo_drawKnobs(true); echoKnobsDrawn = true; }
+    const EchoSet& e = echoSet;
+    snprintf(text, sizeof(text), "%s   FEEDBACK %u%%   %s%s", kEchoTime[e.time & 7], e.fb * 5, e.tone ? "TONE DARK " : "TONE BRIGHT", "");
+    if (e.tone) { const size_t n = strlen(text); snprintf(text + n, sizeof(text) - n, "%u", e.tone); }
+    page_drawSummary(text, (uint8_t)strlen(kEchoTime[e.time & 7]), kThemeAmber);
+
+    // repeats
+    const uint16_t gx = 60, gTop = 190, gBot = 280, gw = 860;
+    static const float kBeats[8] = {0.25f, 1.0f / 3.0f, 0.5f, 0.75f, 1.0f, 1.5f, 2.0f, 4.0f};
+    lcd.setBackColor(BLACK);
+    lcd.clearRect(gx - 10, gTop - 4, gw + 20, (gBot - gTop) + 20);
+    lcd.setForeColor(kThemeLine);
+    lcd.drawHLine(gx - 10, gBot, gw + 20);
+    const float spacing = 70.0f + 120.0f * (kBeats[e.time & 7] / 1.5f);   // wider for longer times
+    const float fb = e.fb * 0.05f;
+    float hgt = (float)(gBot - gTop);
+    lcd.setFont(FONT_07x09);
+    for (uint8_t k = 0; k < 16; k++) {
+        const uint16_t x = (uint16_t)(gx + k * spacing);
+        if (x > gx + gw - 20) break;
+        const uint16_t hh = (uint16_t)hgt;
+        if (hh < 1) break;
+        const float fade = 1.0f - 0.07f * k * (0.5f + e.tone * 0.1f);
+        const RGB16Color c = (k == 0) ? kThemeAccent : page_mix(BLACK, kThemeAmber, (fade < 0.25f) ? 0.25f : fade);
+        lcd.setForeColor(c);
+        lcd.fillRect(x, gBot - hh, (k == 0) ? 16 : 12, hh);
+        if (k && e.wobble) {   // the smear of the wobble
+            lcd.setForeColor(page_mix(BLACK, kThemeAmber, 0.22f));
+            lcd.fillRect(x + 12, gBot - (hh * 3) / 5, 1 + e.wobble / 2, (hh * 3) / 5);
+        }
+        lcd.setAlignment(LEFT);
+        lcd.setForeColor((k == 0) ? kThemeAccent : kThemeHeader);
+        if (k == 0) lcd.drawText("HIT", 3, x, gBot + 6); else { snprintf(text, sizeof(text), "%u", k); lcd.drawText(text, strlen(text), x, gBot + 6); }
+        hgt = (k == 0) ? hgt * fb : hgt * fb;
+        if (fb <= 0.0f) break;
+    }
+
+    // a box per drum with its send
+    for (uint8_t l = 0; l < kLayerLibrarySize; l++) {
+        const bool sel = (l == (uint8_t)echoDrum);
+        const uint16_t x = (uint16_t)(30 + l * 90), y = 314;
+        const RGB16Color fill = sel ? page_mix(BLACK, kThemeAccent, 0.16f) : BLACK;
+        lcd.setForeColor(fill);
+        lcd.fillRect(x, y, 80, 96);
+        lcd.setForeColor(sel ? kThemeAccent : kThemeLine);
+        lcd.drawRect(x, y, 80, 96);
+        if (sel) lcd.drawRect(x + 1, y + 1, 78, 94);
+        lcd.setBackColor(fill);
+        lcd.setAlignment(LEFT);
+        lcd.setFont(FONT_07x09);
+        lcd.setForeColor(kThemeHeader);
+        snprintf(text, sizeof(text), "%02u", l + 1);
+        lcd.drawText(text, 2, x + 6, y + 6);
+        char name[13];
+        memcpy(name, layerLibrary[l].instLoadedData.nameShortL, 12); name[12] = 0;
+        for (int8_t q = 11; (q >= 0) && (name[q] == ' '); q--) name[q] = 0;
+        const char* nm = name; while (*nm == ' ') nm++;
+        lcd.setForeColor(sel ? kThemeAccent : kThemeInk);
+        snprintf(text, sizeof(text), "%.9s", (*nm) ? nm : "-");
+        lcd.drawText(text, strlen(text), x + 6, y + 20);
+        const uint8_t sv = layerLibrary[l].echoSend;
+        lcd.setForeColor(page_mix(BLACK, kThemeLine, 0.35f));
+        lcd.fillRect(x + 6, y + 40, 68, 46);
+        if (sv) {
+            const uint16_t bh = (uint16_t)(46 * sv / 10);
+            lcd.setForeColor(sel ? kThemeAccent : kThemeAmber);
+            lcd.fillRect(x + 6, y + 86 - bh, 68, bh);
+            lcd.setAlignment(RIGHT);
+            lcd.setForeColor(sel ? WHITE : kThemeInk);
+            lcd.setBackColor(sel ? kThemeAccent : kThemeAmber);
+            snprintf(text, sizeof(text), "%u%%", sv * 10);
+            if (bh >= 12) lcd.drawText(text, strlen(text), x + 72, y + 76);
+        }
+        lcd.setBackColor(BLACK);
+    }
+    lcd.setAlignment(LEFT);
+}
+
 void Controller::page_drawBrowse() {
     /// @brief Custom sound browser: the folder list and the selected folder's sounds, 9 rows each,
     /// the highlighted row lit, the drum's current sound in amber. Names are read only when a list scrolls.
@@ -21867,7 +22064,8 @@ void Controller::mixer_reset() {
     padVelocity = 16; humanize = 0; levelsSoftest = 4;   // custom: velocity settings
     memset(songSteps, 0, sizeof(songSteps));
     routeLaneRev = 0;
-    for (uint8_t l = 0; l < kLayerLibrarySize; l++) { layerLibrary[l].revSend = 0; layerLibrary[l].muteGroup = 0; layerLibrary[l].sliceSync = false; layerLibrary[l].sliceBeats = 0; }   // custom
+    echo_defaults();   // custom
+    for (uint8_t l = 0; l < kLayerLibrarySize; l++) { layerLibrary[l].revSend = 0; layerLibrary[l].echoSend = 0; layerLibrary[l].muteGroup = 0; layerLibrary[l].sliceSync = false; layerLibrary[l].sliceBeats = 0; }   // custom
     /// @brief Restores mixer mute, level, routing, and dynamics parameters to default values.
 
     // 1. MUTE STATE RESET
@@ -27705,6 +27903,7 @@ void Controller::layerInst_reset(uint8_t layerNum_) {
     layerLibrary[layerNum_].envHold = kInitialEnvHold;
     layerLibrary[layerNum_].envDecay = kInitialEnvDecay;
     layerLibrary[layerNum_].revSend = 0;        // custom: reverb send, mute group, slicer
+    layerLibrary[layerNum_].echoSend = 0;
     layerLibrary[layerNum_].muteGroup = 0;
     layerLibrary[layerNum_].sliceCount = 0;
     layerLibrary[layerNum_].sliceOff = false;
@@ -31758,6 +31957,78 @@ void Controller::processAudioReverb() {
         for (uint16_t j = 0; j < I2S_BLOCK_SIZE; j++) revSendBus[j] += audioLayer[i][j] * g;
     }
 
+    // Custom: ECHO - a tempo tape echo fed by each drum's ECHO SEND. Its repeats go out after the
+    // reverb (INTO REVERB also feeds them to the reverb engine, wet only).
+    static float echoOutL[I2S_BLOCK_SIZE], echoOutR[I2S_BLOCK_SIZE];
+    bool echoRan = false;
+    {
+        static uint32_t tail = 0;          // keeps running this long after the sends stop (repeats fade)
+        static float ebus[I2S_BLOCK_SIZE];
+        bool anyEcho = false;
+        for (uint8_t i = 0; i < kLayerLibrarySize; i++) {
+            const uint8_t sv = layerLibrary[i].echoSend;
+            if (!sv) continue;
+            const float g = sv * 0.1f;
+            if (!anyEcho) { memset(ebus, 0, sizeof(ebus)); anyEcho = true; }
+            for (uint16_t j = 0; j < I2S_BLOCK_SIZE; j++) ebus[j] += audioLayer[i][j] * g;
+        }
+        if (anyEcho) tail = (uint32_t)(AUDIO_SAMPLE_RATE * 12.0f);
+        if ((anyEcho || tail) && echoCleared) {   // (the main loop clears the buffer once first)
+            echoRan = true;
+            tail = (tail > I2S_BLOCK_SIZE) ? tail - I2S_BLOCK_SIZE : 0;
+            int16_t* const eb = (int16_t*)(RAM_ECHO_ADDRESS);
+            static uint32_t ew = 0;
+            static float dSm = 0.0f, lpz = 0.0f, hpz = 0.0f, ph = 0.0f, dr = 0.0f;
+            static const float kBeats[8] = {0.25f, 1.0f / 3.0f, 0.5f, 0.75f, 1.0f, 1.5f, 2.0f, 4.0f};
+            const EchoSet& es = echoSet;
+            float D = 60.0f * AUDIO_SAMPLE_RATE / (float)(rhythm.tempo ? rhythm.tempo : 90) * kBeats[es.time & 7];
+            const float maxD = (float)kEchoFrames - 1200.0f;
+            if (D > maxD) D = maxD;
+            if (dSm <= 0.0f) dSm = D;
+            const float fb = es.fb * 0.05f;
+            const float tc = 12000.0f * powf(0.70f, (float)es.tone);
+            float ac = 6.2832f * tc / AUDIO_SAMPLE_RATE; if (ac > 1.0f) ac = 1.0f;
+            const float hc = 6.2832f * 90.0f / AUDIO_SAMPLE_RATE;
+            const float wob = es.wobble * 0.00035f * AUDIO_SAMPLE_RATE;   // up to 3.5 ms
+            const float wid = es.width * 0.0012f * AUDIO_SAMPLE_RATE;     // up to 12 ms between the sides
+            const float mix = es.mix * 0.1f * 1.4f;
+            auto rd = [&](float d_) {
+                float pos = (float)ew - d_;
+                while (pos < 0.0f) pos += (float)kEchoFrames;
+                uint32_t i0 = (uint32_t)pos;
+                const float fr = pos - (float)i0;
+                i0 %= kEchoFrames;
+                const uint32_t i1 = (i0 + 1) % kEchoFrames;
+                return ((float)eb[i0] * (1.0f - fr) + (float)eb[i1] * fr) * (1.0f / 16383.0f);
+            };
+            for (uint16_t j = 0; j < I2S_BLOCK_SIZE; j++) {
+                dSm += (D - dSm) * 0.00008f;   // a time change glides, like tape
+                ph += 0.9f / AUDIO_SAMPLE_RATE; if (ph >= 1.0f) ph -= 1.0f;
+                dr += (((float)((ew * 1103515245u + 12345u) >> 16 & 0x7FFF) / 16384.0f - 1.0f) - dr) * 0.0004f;   // slow drift
+                const float mod = wob * (0.7f * sinf(6.2832f * ph) + 0.3f * dr);
+                const float y = rd(dSm + mod);
+                // feedback path: darker and thinner each pass, softly saturated like tape
+                lpz += ac * (y - lpz);
+                hpz += hc * (lpz - hpz);
+                float fbk = (lpz - hpz) * fb;
+                float wv = (anyEcho ? ebus[j] : 0.0f) + fbk;
+                wv = wv / (1.0f + fabsf(wv) * 0.5f);
+                float q = wv * 16383.0f;
+                q = (q > 32767.0f) ? 32767.0f : ((q < -32768.0f) ? -32768.0f : q);
+                eb[ew] = (int16_t)q;
+                ew = (ew + 1) % kEchoFrames;
+                const float yR = (wid > 1.0f) ? rd(dSm + mod + wid) : y;
+                echoOutL[j] = lpz * mix;
+                echoOutR[j] = ((wid > 1.0f) ? yR : lpz) * mix;
+            }
+            if (es.intoRev) {
+                const float g = es.intoRev * 0.1f;
+                if (!anySend) { memset(revSendBus, 0, sizeof(revSendBus)); anySend = true; }
+                for (uint16_t j = 0; j < I2S_BLOCK_SIZE; j++) revSendBus[j] += (echoOutL[j] + echoOutR[j]) * 0.5f * g;
+            }
+        }
+    }
+
     // 3. REVERB ENGINE PROCESSING
     // Run pre-delay, the selected engine, and surround output generation.
     // Custom: STANDARD = the original Freeverb (mono wet); VINTAGE / PLATE / ROOM / NONLIN come
@@ -31834,6 +32105,10 @@ void Controller::processAudioReverb() {
         // Bypass mode: Effect is inactive, copy mono accumulation to stereo output
         verbIdle = verbHold;   // custom: nothing running, type can be switched at once
         memcpy(audioReverb_R, audioReverb_L, I2S_BLOCK_SIZE * sizeof(float));
+        // custom: with the reverb off, INTO REVERB has nowhere to go (the REVERB SEND bus is ignored too)
+    }
+    if (echoRan) {   // custom: the echo's repeats join the output here
+        for (uint16_t i = 0; i < I2S_BLOCK_SIZE; i++) { audioReverb_L[i] += echoOutL[i]; audioReverb_R[i] += echoOutR[i]; }
     }
 }
 

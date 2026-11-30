@@ -357,12 +357,16 @@ const uint8_t kSampleSectorLibrarySize              = 48;                       
 // Custom: sampling from Line In. Recorded into the undo region (undo history is cleared), with a
 // short pre-roll ring in front so the attack before the threshold isn't lost.
 const uint16_t kSampPreRoll                         = 1024;                     // must be a power of 2 (23 ms)
-const uint32_t kSampMaxLength                       = 1323000;                  // 30 s take (16-bit in the undo region)
+const uint32_t kSampMaxLength                       = 1234800;                  // 28 s take (16-bit in the undo region; custom: was 30 s, the echo has the end)
 const float kSampThreshold                          = 0.03f;                    // about -30 dB starts the take
 static_assert((kSampPreRoll + kSampMaxLength) * 2 <= 3 * 240000 * 4, "sampling take must fit the undo region");
 #define RAM_UNDO_ADDRESS                            (RAM_SAMPLE_ADDRESS + (12 * kSampleByteSize))
 const uint32_t kUndoRegionBytes                     = 3 * kSampleByteSize;     // ends at RAM_DELAY_ADDRESS
-const uint8_t kUndoSlots                            = 15;                      // 14 undo steps (custom: hits got bigger for stacked sounds)
+const uint8_t kUndoSlots                            = 13;                      // 12 undo steps (custom: was 15; the echo has the end of the region)
+// Custom: ECHO - 4 s of 16-bit mono at the very end of the undo region (after the undo slots and the longest take).
+const uint32_t kEchoFrames                          = 176400;
+#define RAM_ECHO_ADDRESS                            (RAM_UNDO_ADDRESS + kUndoRegionBytes - kEchoFrames * 2)
+static_assert((kSampPreRoll + kSampMaxLength) * 2 <= kUndoRegionBytes - kEchoFrames * 2, "sampling take overlaps the echo");
 const uint32_t kUndoMergeFillMs                     = 1200;                    // knob turns closer than this = one undo step
 const uint32_t kUndoMergeNudgeMs                    = 700;                     // quick nudge taps = one undo step
 enum UndoKind : uint8_t { UNDO_NONE = 0, UNDO_SINGLE, UNDO_RECORD, UNDO_FILL, UNDO_NUDGE };
@@ -2378,7 +2382,8 @@ typedef enum {
     PAGE_NEW                                        = 0x0F,  // custom: ADD + FILE / File > NEW: clean slate, keep the sounds, save first
     PAGE_BROWSE                                     = 0x10,  // custom: turning INST / SAMPLE shows the folders and their sounds
     PAGE_MIX                                        = 0x11,  // custom: Mixer key twice: volumes as faders, metronome, sync and MIDI
-    PAGE_PERFORM                                    = 0x12   // custom: hold FILL: glitch, tape stop and lowpass on the pads
+    PAGE_PERFORM                                    = 0x12,  // custom: hold FILL: glitch, tape stop and lowpass on the pads
+    PAGE_ECHO                                       = 0x13   // custom: REVERB key three times: tape echo
 } PageView;
 
 // Custom Pitch mode: scales (semitone steps from the root). Pads 1-10 climb the scale from the root.
@@ -2445,7 +2450,7 @@ const uint16_t kPageMfpWidth                        = 61;
 const uint16_t kPageMfpHeight                       = 11;
 
 // Shown on the boot screen so it's always clear which build is running.
-const char kFirmwareBootText[]                      = "[ CUSTOM FW V3.85 | ANALYZING SDCARD ]";
+const char kFirmwareBootText[]                      = "[ CUSTOM FW V3.86 | ANALYZING SDCARD ]";
 
 const uint8_t kMinSwing                             = 50;
 const uint8_t kMaxSwing                             = 75;
@@ -7798,6 +7803,7 @@ struct Layer {
     uint8_t laneDest                                = LANE_DEST_AUTO;   // custom: 2 LANES destination
     bool laneEq                                     = false;            // custom: 2 LANES, EQ on this drum
     uint8_t revSend                                 = 0;                // custom: REVERB SEND 0-10 (x 10%), on top of the routing
+    uint8_t echoSend                                = 0;                // custom: ECHO SEND 0-10 (x 10%)
     uint8_t muteGroup                               = 0;                // custom: 0 off, 1-4: a hit cuts the other drums in its group
     uint8_t sliceCount                              = 0;                // custom: slicer drum - cue markers in its sample (0: none)
     uint32_t slicePos[16]                           = {0};              // custom: slice starts (samples)

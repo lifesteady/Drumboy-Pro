@@ -706,6 +706,16 @@ class Controller {
     void perform_knob(uint8_t k_, int8_t step_);
     void perform_drawKnobs(bool full_);
     void perform_restoreKnobs();
+    // custom: ECHO (REVERB key three times): tempo tape echo with per-drum sends
+    struct EchoSet { int8_t time, fb, tone, wobble, mix, intoRev, width; };
+    EchoSet echoSet = {3, 9, 3, 2, 6, 0, 4};   // 1/8 dotted, 45%, dark 3, a little wobble
+    int8_t echoDrum = 0;                         // drum the DRUM SEND knob changes
+    volatile bool echoCleared = false;           // echo buffer zeroed (main loop, once)
+    bool echoKnobsDrawn = false;
+    void echo_knob(uint8_t k_, int8_t step_);
+    void echo_drawKnobs(bool full_);
+    void page_drawEcho();
+    void echo_defaults();
     bool mix_key(uint8_t key_);
     void mix_change(int8_t step_);
     void mix_item(uint8_t k_, char* label_, char* value_, float* level_);
