@@ -10329,6 +10329,14 @@ void Controller::pitch_saveNotes(uint8_t fileNum_) {
     buf[pos++] = pitchRoot; buf[pos++] = pitchScale; buf[pos++] = pitchRootPad;
     buf[pos++] = (uint8_t)(pitchOctave + 16); buf[pos++] = pitchLayer;
     if (pos) f_write(&sd.file, buf, pos, &sd.byteswritten);
+    // custom: PERFORM pad settings (8 per pad)
+    if (!perfInit) perform_defaults();
+    {
+        uint8_t pf[2 + 10 * 8];
+        pf[0] = 'P'; pf[1] = 'F';
+        for (uint8_t q = 0; q < 10; q++) memcpy(&pf[2 + q * 8], &perfSet[q], 8);
+        f_write(&sd.file, pf, sizeof(pf), &sd.byteswritten);
+    }
     f_close(&sd.file);
 }
 
@@ -10389,6 +10397,22 @@ void Controller::pitch_loadNotes(uint8_t fileNum_) {
             if ((sc[5] >= 12) && (sc[5] <= 20)) pitchOctave = (int8_t)(sc[5] - 16);
             if (sc[6] < kLayerLibrarySize) pitchLayer = sc[6];
             page_markDirty(PAGE_PITCH);
+            // custom: PERFORM pad settings (songs saved before V3.85 keep the current ones)
+            uint8_t pf[2 + 10 * 8];
+            if ((f_read(&sd.file, pf, sizeof(pf), &got) == FR_OK) && (got == sizeof(pf)) && (pf[0] == 'P') && (pf[1] == 'F')) {
+                if (!perfInit) perform_defaults();
+                for (uint8_t q = 0; q < 10; q++) {
+                    PerfSet v;
+                    memcpy(&v, &pf[2 + q * 8], 8);
+                    // keep each value in its knob's range
+                    auto cl = [](int8_t x, int8_t lo, int8_t hi) { return (int8_t)((x < lo) ? lo : ((x > hi) ? hi : x)); };
+                    v.mix = cl(v.mix, 0, 10); v.atk = cl(v.atk, 0, 12); v.rel = cl(v.rel, 0, 12); v.filt = cl(v.filt, 0, 12);
+                    if (q <= 5) { v.a = cl(v.a, 0, 5); v.b = cl(v.b, -24, 24); v.c = cl(v.c, -12, 12); v.d = cl(v.d, 0, 1); }
+                    else if (q <= 8) { v.a = cl(v.a, 0, 5); v.b = cl(v.b, 0, 4); v.c = cl(v.c, 0, 5); v.d = 0; }
+                    else { v.a = cl(v.a, 0, 38); v.b = cl(v.b, 0, 8); v.c = cl(v.c, 0, 5); v.d = 0; }
+                    perfSet[q] = v;
+                }
+            }
         }
     }
     f_close(&sd.file);
