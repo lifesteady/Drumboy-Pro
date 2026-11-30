@@ -1700,14 +1700,15 @@ void Controller::keyboard_action() {
                 } else if (keyboard.keyLayer.changeState[layerNum] == KEYSTATE_RELEASE) {
                     noteRepeatPads &= (uint16_t)~(1u << layerNum);
                     if ((page == PAGE_PITCH) && pitchGate) pitch_release(layerNum);   // custom: Notes note-off
+                    if (perfHeld & (1u << layerNum)) perform_pad(layerNum, false);    // custom: PERFORM pad let go
                 }
                 switch (keyboard.keyLayer.changeState[layerNum]) {
                     case KEYSTATE_PRESS:
                         if (keyboard.muteKeyPress) {
                             layerInst_setMute(layerNum, !layerLibrary[layerNum].mute);
                         } else if (keyboard.fillKeyPress) {
-                            fillKeyUsed = true;   // custom
-                            layerInst_setFill(layerNum, !layerLibrary[layerNum].fill);
+                            fillKeyUsed = true;   // custom: FILL + pad = PERFORM effect (was: drum fill on / off)
+                            perform_pad(layerNum, true);
                         } else if (keyboard.styleKeyPress) {
                             layerInst_setStyle(layerNum, !layerLibrary[layerNum].style);
                         } else if ((keyboard.lfoKeyPress) && (!alertFlag)) {
@@ -2279,10 +2280,8 @@ void Controller::keyboard_action() {
                                         if (!layerLibrary[i].mute) layerInst_setMute(i, true);
                                     }
                                 } else if (keyboard.fillKeyPress) {
-                                    fillKeyUsed = true;   // custom
-                                    for (uint8_t i = 0; i < kLayerLibrarySize; i++) {
-                                        if (!layerLibrary[i].fill) layerInst_setFill(i, true);
-                                    }
+                                    fillKeyUsed = true;   // custom: FILL held: ADD is the PERFORM latch modifier
+                                    keyboard.shiftKeyPress = true;
                                 } else if (keyboard.styleKeyPress) {
                                     for (uint8_t i = 0; i < kLayerLibrarySize; i++) {
                                         if (!layerLibrary[i].style) layerInst_setStyle(i, true);
@@ -2576,6 +2575,7 @@ void Controller::keyboard_action() {
                             case KEY_FILL:
                                 keyboard.fillKeyPress = true;
                                 fillKeyUsed = false;   // custom
+                                perfFillTick = HAL_GetTick();   // custom: PERFORM page after a short hold
                                 encoderFastMode = true;
                                 break;
 
@@ -2732,6 +2732,7 @@ void Controller::keyboard_action() {
                                 // custom: a tap of FILL on its own (no pads) on the main screen switches the hit style
                                 if (!fillKeyUsed && (page == PAGE_MAIN) && !alertFlag) { mainStyle ^= 1; page_markDirty(PAGE_MAIN); }
                                 fillKeyUsed = false;
+                                perform_fillUp();   // custom: held effects stop, the PERFORM page closes
                                 break;
 
                             case KEY_STYLE:
@@ -9297,6 +9298,7 @@ void Controller::main_update() {
         }
     }
     if (page == PAGE_PITCH) pitch_update();   // custom: Notes / Levels playhead + counter
+    perform_update();   // custom: PERFORM page + strip
     if ((page == PAGE_BROWSE) && (selectedLayerNum >= 0)) {   // custom: the browser follows INST / SAMPLE turns
         const Layer& bl = layerLibrary[selectedLayerNum];
         const uint32_t sel = ((uint32_t)(uint16_t)bl.instSelected << 16) | (uint16_t)bl.sampleSelected;
@@ -10429,6 +10431,7 @@ void Controller::preview_play(uint8_t layerNum_) {
     /// preview buffer and plays it once on that drum's voice. The drum's real sample is untouched
     /// until you load as usual.
     if (layerNum_ >= kLayerLibrarySize) return;
+    if (perfBusy || keyboard.fillKeyPress) return;   // custom: PERFORM is using the buffer
     if (!((menu == LAYER_INST_0_MENU) || (menu == LAYER_INST_1_MENU) || (menu == LAYER_INST_2_MENU)) || (selectedLayerNum != layerNum_)) return;
     Layer& layer = layerLibrary[layerNum_];
     if ((layer.sampleSelected < 0) || layer.sampleSelectedReadError || layer.sampleSelectedTypeError || layer.sampleLoading) return;
@@ -10640,6 +10643,9 @@ void Controller::page_draw() {
             break;
         case PAGE_MIX:
             page_drawMix();
+            break;
+        case PAGE_PERFORM:
+            page_drawPerform();
             break;
         default:
             break;
@@ -20403,6 +20409,326 @@ void Controller::page_drawMix() {
     }
     prevSel = (int8_t)mixSel;
     lcd.setAlignment(LEFT);
+}
+
+// ---------------------------------------------------------------------------------------------
+// Custom: PERFORM - hold FILL and press pads for live effects on the whole mix (not recorded).
+// Pads 1-4 glitch 1/4 1/8 1/16 1/32, 5 glitch reversed, 6 glitch pitching down, 7 tape stop fast,
+// 8 tape stop slow, 9 tape stop then tape start on release, 10 lowpass. ADD + pad latches.
+// ---------------------------------------------------------------------------------------------
+static const char* const kPerfName[10] = {"GLITCH", "GLITCH", "GLITCH", "GLITCH", "GLITCH", "GLITCH", "TAPE STOP", "TAPE STOP", "STOP + START", "LOWPASS"};
+static const char* const kPerfSub[10] = {"1/4", "1/8", "1/16", "1/32", "REVERSE", "PITCH DOWN", "FAST", "SLOW", "ON RELEASE", "HIGHS OUT"};
+
+void Controller::perform_pad(uint8_t pad_, bool press_) {
+    /// @brief A pad pressed / let go with FILL held. Hold = momentary, ADD + pad = latch on / off.
+    if (pad_ >= kLayerLibrarySize) return;
+    const uint16_t bit = (uint16_t)(1u << pad_);
+    if (press_) {
+        if (keyboard.shiftKeyPress) {   // latch toggle
+            perfLatch ^= bit;
+            const bool on = (perfLatch & bit) != 0;
+            if (pad_ == 9) perfLp = on;
+            else if (on) {
+                perfLatch &= (uint16_t)(bit | (1u << 9));   // one glitch / tape effect at a time
+                perfOn = (int8_t)pad_; perfReq = (int8_t)pad_;
+            } else if (perfOn == (int8_t)pad_) { perfOn = -1; perfReq = -1; }
+        } else {
+            perfHeld |= bit;
+            if (pad_ == 9) perfLp = true;
+            else {
+                perfLatch &= (uint16_t)(1u << 9);   // a held effect replaces a latched one
+                perfOn = (int8_t)pad_; perfReq = (int8_t)pad_;
+            }
+        }
+        if (!perfBusy) { previewPending = false; preview_stopVoices(); }
+    } else {
+        perfHeld &= (uint16_t)~bit;
+        if (!(perfLatch & bit)) {
+            if (pad_ == 9) perfLp = false;
+            else if (perfOn == (int8_t)pad_) { perfOn = -1; perfReq = -1; }
+        }
+    }
+    page_markDirty(PAGE_PERFORM);
+}
+
+void Controller::perform_fillUp() {
+    /// @brief FILL let go: held (not latched) effects stop and the PERFORM page closes.
+    for (uint8_t p = 0; p < kLayerLibrarySize; p++)
+        if (perfHeld & (1u << p)) perform_pad(p, false);
+    perfHeld = 0;
+    if (page == PAGE_PERFORM) {
+        const PageView back = (perfPrevPage != PAGE_NONE) ? perfPrevPage : PAGE_MAIN;
+        perfPrevPage = PAGE_NONE;
+        page_open(back);
+    }
+}
+
+void Controller::perform_update() {
+    /// @brief Main loop: FILL held a moment (or a pad pressed) on the main screen / Notes opens the
+    /// PERFORM page; while it is open, the strip follows the effect.
+    if (keyboard.fillKeyPress && (page != PAGE_PERFORM) && !alertFlag && ((page == PAGE_MAIN) || (page == PAGE_PITCH)) &&
+        (fillKeyUsed || ((HAL_GetTick() - perfFillTick) > 250))) {
+        bool knobs = false;   // FILL held to turn knobs faster: don't take over the screen
+        if (fillKeyUsed && !perfHeld && !perfLatch) knobs = true;
+        if (!knobs) { perfPrevPage = page; page_open(PAGE_PERFORM); }
+    }
+    if (page != PAGE_PERFORM) return;
+    static uint32_t t = 0;
+    if ((HAL_GetTick() - t) < 33) return;
+    t = HAL_GetTick();
+    static int16_t drawn = -1;
+    const int16_t w = (perfOn >= 0) ? (int16_t)(perfMeter * 820.0f) : -1;
+    if (w == drawn) return;
+    drawn = w;
+    lcd.setProtect(false);
+    lcd.setBackColor(BLACK);
+    lcd.setForeColor(kThemeLine);
+    lcd.drawRect(110, 402, 820, 14);
+    lcd.setForeColor(page_mix(BLACK, kThemeLine, 0.25f));
+    lcd.fillRect(111, 403, 818, 12);
+    if (w > 0) { lcd.setForeColor(kThemeAccent); lcd.fillRect(111, 403, (uint16_t)((w > 818) ? 818 : w), 12); }
+    lcd.setProtect(true, kPageX, kPageY, kPageWidth, kPageHeight);
+}
+
+void Controller::page_drawPerform() {
+    /// @brief PERFORM page (FILL held): a box per pad in the pads' layout (1-5 over 6-10).
+    static uint16_t drawnSig[10];
+    char text[64];
+    if (pageFullRedraw) {
+        pageFullRedraw = false;
+        lcd.setBackColor(BLACK);
+        lcd.clearRect(kPageX, kPageY, kPageWidth, kPageHeight);
+        lcd.setFont(FONT_14x18);
+        lcd.setAlignment(LEFT);
+        lcd.setForeColor(kThemeAccent);
+        lcd.drawText("PERFORM", 7, 30, 133);
+        lcd.setForeColor(kThemeLine);
+        lcd.drawHLine(30, 177, 900);
+        lcd.setFont(FONT_07x09);
+        lcd.setForeColor(kThemeHeader);
+        lcd.drawText("EFFECT", 6, 30, 405);
+        static const char* const tips[] = {"FILL + PAD: PLAY EFFECT", "LET GO: BACK ON THE BEAT", "ADD + PAD: LATCH ON/OFF", "TAP FILL: GRID STYLE"};
+        page_drawTips(tips, 4, 426);
+        for (uint8_t p = 0; p < 10; p++) drawnSig[p] = 0xFFFF;
+    }
+    // summary: what is playing
+    const int8_t on = perfOn;
+    if (on >= 0) snprintf(text, sizeof(text), "%s %s%s%s", kPerfName[on], kPerfSub[on], (perfLatch & (1u << on)) ? "   LATCHED" : "   HELD", perfLp ? "   LOWPASS" : "");
+    else if (perfLp) snprintf(text, sizeof(text), "LOWPASS%s", (perfLatch & (1u << 9)) ? "   LATCHED" : "   HELD");
+    else snprintf(text, sizeof(text), "HOLD A PAD FOR ITS EFFECT");
+    page_drawSummary(text, (uint8_t)strlen((on >= 0) ? kPerfName[on] : (perfLp ? "LOWPASS" : "")), kThemeAmber);
+
+    const uint16_t bw = 172, bh = 100, gap = 10, x0 = 30, y0 = 188;
+    for (uint8_t p = 0; p < 10; p++) {
+        const bool lat = (perfLatch & (1u << p)) != 0;
+        const bool act = (p == 9) ? perfLp : (on == (int8_t)p);
+        const uint16_t sig = (uint16_t)((act ? 1 : 0) | (lat ? 2 : 0));
+        if (drawnSig[p] == sig) continue;
+        drawnSig[p] = sig;
+        const uint16_t x = (uint16_t)(x0 + (p % 5) * (bw + gap)), y = (uint16_t)(y0 + (p / 5) * (bh + gap));
+        const RGB16Color hot = lat ? kThemeAmber : kThemeAccent;
+        const RGB16Color fill = act ? page_mix(BLACK, hot, 0.16f) : BLACK;
+        const RGB16Color ink = act ? hot : kThemeInk;
+        lcd.setForeColor(fill);
+        lcd.fillRect(x, y, bw, bh);
+        lcd.setForeColor(act ? hot : kThemeLine);
+        lcd.drawRect(x, y, bw, bh);
+        if (act) lcd.drawRect(x + 1, y + 1, bw - 2, bh - 2);
+        lcd.setBackColor(fill);
+        lcd.setAlignment(LEFT);
+        lcd.setFont(FONT_07x09);
+        lcd.setForeColor(kThemeHeader);
+        snprintf(text, sizeof(text), "PAD %u", p + 1);
+        lcd.drawText(text, strlen(text), x + 10, y + 8);
+        if (lat || act) {
+            lcd.setAlignment(RIGHT);
+            lcd.setForeColor(hot);
+            const char* st = lat ? "LATCHED" : "ON";
+            lcd.drawText(st, strlen(st), x + bw - 10, y + 8);
+            lcd.setAlignment(LEFT);
+        }
+        lcd.setFont(FONT_10x14);
+        lcd.setForeColor(ink);
+        lcd.drawText(kPerfName[p], strlen(kPerfName[p]), x + 10, y + 24);
+        lcd.setFont(FONT_07x09);
+        lcd.setForeColor(act ? hot : kThemeHeader);
+        lcd.drawText(kPerfSub[p], strlen(kPerfSub[p]), x + 10, y + 44);
+        // a small picture of the effect
+        const uint16_t ix = x + 12, iy = y + 60, iw = bw - 24, ih = 30;
+        const RGB16Color ic = act ? hot : page_mix(BLACK, kThemeInk, 0.45f);
+        if (p <= 3) {
+            const uint8_t n = (uint8_t)(2u << p);
+            const uint16_t sw = iw / n;
+            for (uint8_t k = 0; k < n; k++) {
+                lcd.setForeColor(k ? page_mix(BLACK, ic, 0.6f) : ic);
+                const uint16_t hh = k ? (uint16_t)(ih * 4 / 5) : ih;
+                lcd.fillRect(ix + k * sw, iy + ih - hh, (sw > 3) ? sw - 2 : 1, hh);
+            }
+        } else if (p == 4) {
+            for (uint8_t k = 0; k < 4; k++)
+                for (uint16_t c = 0; c < iw / 4 - 3; c++) {
+                    const uint16_t hh = (uint16_t)(ih * (c + 1) / (iw / 4 - 3));
+                    lcd.setForeColor(ic);
+                    lcd.drawVLine(ix + k * (iw / 4) + (iw / 4 - 4) - c, iy + ih - hh, hh);
+                }
+        } else if (p == 5) {
+            for (uint8_t k = 0; k < 4; k++) {
+                const uint16_t hh = (uint16_t)(ih - k * 6);
+                lcd.setForeColor(ic);
+                lcd.fillRect(ix + k * (iw / 4), iy + ih - hh, iw / 4 - 4, hh);
+            }
+        } else if (p <= 8) {
+            lcd.setForeColor(ic);
+            const uint16_t L = (p == 8) ? iw / 2 : iw;
+            for (uint16_t c = 0; c < L; c++) {
+                const float u = (float)c / L;
+                const float sp = (p == 6) ? (1.0f - u) * (1.0f - u) : (1.0f - u);
+                lcd.fillRect(ix + c, iy + ih - 1 - (uint16_t)((ih - 2) * sp), 2, 2);
+            }
+            if (p == 8)
+                for (uint16_t c = 0; c < iw / 2; c++) {
+                    const float u = (float)c / (iw / 2);
+                    lcd.fillRect(ix + iw / 2 + c, iy + ih - 1 - (uint16_t)((ih - 2) * u * u), 2, 2);
+                }
+        } else {
+            lcd.setForeColor(ic);   // lowpass: flat then rolling off
+            for (uint16_t c = 0; c < iw; c++) {
+                const float u = (float)c / iw;
+                const float g = (u < 0.35f) ? 1.0f : expf(-(u - 0.35f) * 5.0f);
+                lcd.fillRect(ix + c, iy + ih - 1 - (uint16_t)((ih - 2) * g), 2, 2);
+            }
+        }
+        lcd.setBackColor(BLACK);
+    }
+    lcd.setAlignment(LEFT);
+}
+
+void Controller::processAudioPerform() {
+    /// @brief Audio interrupt: the PERFORM effects on the summed mix (audioSend_L / R).
+    /// GLITCH: the first pass plays live while it is recorded, then the slice repeats (reversed,
+    /// or pitching down a semitone each time). TAPE STOP: the mix is read back from a ring at a
+    /// falling speed. TAPE START (pad 9 let go): speeds back up, then fades into the live mix.
+    /// LOWPASS: a 2-pole filter that closes / opens in about 0.1 s. 3 ms crossfades in and out.
+    int16_t* const buf = (int16_t*)(RAM_PERFORM_ADDRESS);
+    static uint8_t mode = 0;          // 0 off, 1 glitch, 2 tape stop, 3 tape start
+    static int8_t fx = -1;            // pad of the running effect
+    static float mixG = 0.0f;         // 0 live .. 1 effect
+    static uint32_t L = 0, c = 0;     // glitch slice length / samples since start
+    static uint32_t w = 0;            // tape ring write position
+    static float r = 0.0f, spd = 1.0f;
+    static uint32_t T = 1, t = 0;     // tape stop / start length and progress
+    static bool fadeOut = false;
+    // requests from the keys
+    const int8_t req = perfReq;
+    if (req != -2) {
+        perfReq = -2;
+        if (req >= 0) {
+            fx = req; c = 0; w = 0; r = 0.0f; spd = 1.0f; t = 0; fadeOut = false;
+            const float beat = 60.0f * AUDIO_SAMPLE_RATE / (rhythm.tempo ? rhythm.tempo : 90);
+            if (fx <= 5) {
+                static const float div[6] = {1.0f, 0.5f, 0.25f, 0.125f, 0.5f, 0.5f};
+                L = (uint32_t)(beat * div[fx]);
+                if (L < 256) L = 256;
+                if (L > kPerformFrames) L = kPerformFrames;
+                mode = 1;
+            } else {
+                T = (uint32_t)((fx == 7) ? beat * 4.0f : beat);   // slow = a bar, fast / stop + start = a beat
+                if (T > (kPerformFrames * 3) / 2) T = (kPerformFrames * 3) / 2;
+                mode = 2;
+            }
+        } else if (mode) {
+            if ((mode == 2) && (fx == 8)) {   // STOP + START: let go = speed back up from here
+                mode = 3; t = 0;
+                T = (uint32_t)(30.0f * AUDIO_SAMPLE_RATE / (rhythm.tempo ? rhythm.tempo : 90));   // half a beat
+                r = (float)((w + kPerformFrames - 64) % kPerformFrames);
+                spd = 0.0f;
+            } else fadeOut = true;
+        }
+    }
+    // lowpass coefficients, once per block (cutoff glides in the log domain)
+    static float lpLog = 9.8f;   // ln(18000)
+    static float lz[2][2] = {{0, 0}, {0, 0}};
+    static float b0 = 1, b1 = 0, b2 = 0, a1 = 0, a2 = 0;
+    const float lpTarget = perfLp ? 5.94f : 9.8f;   // ln(380 Hz) / ln(18 kHz)
+    lpLog += (lpTarget - lpLog) * 0.02f;   // about 0.1 s to close / open (blocks of 0.7 ms)
+    const bool lpOn = perfLp || (lpLog < 9.7f);
+    if (lpOn) {
+        const float fc = expf(lpLog);
+        const float wc = 2.0f * 3.14159265f * fc / AUDIO_SAMPLE_RATE;
+        const float cs = cosf(wc), al = sinf(wc) / (2.0f * 0.9f);
+        const float a0 = 1.0f + al;
+        b0 = (1.0f - cs) * 0.5f / a0; b1 = (1.0f - cs) / a0; b2 = b0; a1 = -2.0f * cs / a0; a2 = (1.0f - al) / a0;
+    } else { lz[0][0] = lz[0][1] = lz[1][0] = lz[1][1] = 0.0f; }
+    perfBusy = (mode != 0) || (mixG > 0.0f);
+    if (!perfBusy && !lpOn) return;
+    auto put = [&](uint32_t i_, float l_, float r_) {
+        float a = l_ * 16383.0f, b = r_ * 16383.0f;
+        a = (a > 32767.0f) ? 32767.0f : ((a < -32768.0f) ? -32768.0f : a);
+        b = (b > 32767.0f) ? 32767.0f : ((b < -32768.0f) ? -32768.0f : b);
+        buf[i_ * 2] = (int16_t)a; buf[i_ * 2 + 1] = (int16_t)b;
+    };
+    auto get = [&](float pos_, float& l_, float& r_) {
+        uint32_t i0 = (uint32_t)pos_;
+        const float fr = pos_ - (float)i0;
+        i0 %= kPerformFrames;
+        const uint32_t i1 = (i0 + 1) % kPerformFrames;
+        l_ = ((float)buf[i0 * 2] * (1.0f - fr) + (float)buf[i1 * 2] * fr) * (1.0f / 16383.0f);
+        r_ = ((float)buf[i0 * 2 + 1] * (1.0f - fr) + (float)buf[i1 * 2 + 1] * fr) * (1.0f / 16383.0f);
+    };
+    const float kX = 1.0f / 128.0f;   // 3 ms crossfade
+    for (uint16_t i = 0; i < I2S_BLOCK_SIZE; i++) {
+        const float inL = audioSend_L[i], inR = audioSend_R[i];
+        float eL = inL, eR = inR;
+        if (mode == 1) {
+            if (c < L) { put(c, inL, inR); eL = inL; eR = inR; perfMeter = (float)c / L; }
+            else {
+                const uint32_t k = c / L, j = c % L;   // repeat k, sample j
+                float pos;
+                if (fx == 4) pos = (float)(L - 1 - j);
+                else if (fx == 5) { float rate = 1.0f; for (uint32_t q = 0; (q < k) && (q < 24); q++) rate *= 0.9439f; pos = (float)j * rate; }
+                else pos = (float)j;
+                get(pos, eL, eR);
+                // short fades at each repeat's edges: no clicks
+                const uint32_t edge = 48;
+                float g = 1.0f;
+                if (j < edge) g = (float)j / edge; else if (j > L - edge) g = (float)(L - j) / edge;
+                eL *= g; eR *= g;
+                perfMeter = (float)j / L;
+            }
+            c++;
+        } else if ((mode == 2) || (mode == 3)) {
+            put(w, inL, inR);
+            w = (w + 1) % kPerformFrames;
+            if (mode == 2) {
+                const float u = (t < T) ? (float)t / T : 1.0f;
+                spd = (fx == 6) ? (1.0f - u) * (1.0f - u) : (1.0f - u);
+            } else {
+                const float u = (t < T) ? (float)t / T : 1.0f;
+                spd = u * u;
+                if (t >= T) fadeOut = true;
+            }
+            t++;
+            if (spd > 0.0005f) { get(r, eL, eR); r += spd; if (r >= (float)kPerformFrames) r -= (float)kPerformFrames; }
+            else { eL = 0.0f; eR = 0.0f; }
+            perfMeter = spd;
+        }
+        // crossfade live <-> effect
+        if (mode && !fadeOut) { if (mixG < 1.0f) mixG += kX; if (mixG > 1.0f) mixG = 1.0f; }
+        else { mixG -= kX; if (mixG <= 0.0f) { mixG = 0.0f; if (fadeOut) { mode = 0; fx = -1; fadeOut = false; perfMeter = 0.0f; } } }
+        float oL = inL + (eL - inL) * mixG, oR = inR + (eR - inR) * mixG;
+        if (lpOn) {
+            const float yL = b0 * oL + lz[0][0];
+            lz[0][0] = b1 * oL - a1 * yL + lz[0][1];
+            lz[0][1] = b2 * oL - a2 * yL;
+            const float yR = b0 * oR + lz[1][0];
+            lz[1][0] = b1 * oR - a1 * yR + lz[1][1];
+            lz[1][1] = b2 * oR - a2 * yR;
+            oL = yL; oR = yR;
+        }
+        audioSend_L[i] = oL;
+        audioSend_R[i] = oR;
+    }
+    perfBusy = (mode != 0) || (mixG > 0.0f);
 }
 
 void Controller::page_drawBrowse() {
@@ -31355,6 +31681,8 @@ void Controller::processAudioSend(uint32_t* outputBuffer) {
             }
         }
     }
+
+    processAudioPerform();   // custom: PERFORM effects on the whole mix
 
     // 2. MASTER MUTE CHECK
     // Output silence and return when master mute is enabled.

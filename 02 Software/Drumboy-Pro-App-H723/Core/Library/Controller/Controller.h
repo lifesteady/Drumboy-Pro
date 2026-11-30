@@ -680,6 +680,21 @@ class Controller {
     // custom: Mix / Sync page
     uint8_t mixSel = 0;           // selected item 0-13
     void page_drawMix();
+    // custom: PERFORM (hold FILL + pads): glitch, tape stop, lowpass on the whole mix, live only
+    uint16_t perfHeld = 0;                  // pads held for an effect
+    uint16_t perfLatch = 0;                 // pads latched on (ADD + pad)
+    int8_t perfOn = -1;                     // glitch / tape effect running (pad 0-8), -1 none
+    volatile int8_t perfReq = -2;           // to the audio: -2 nothing, -1 stop, 0-8 start that pad's effect
+    volatile bool perfLp = false;           // pad 10: lowpass closed
+    volatile bool perfBusy = false;         // audio is using the shared buffer
+    volatile float perfMeter = 0.0f;        // 0-1: position in the slice / tape speed (for the strip)
+    uint32_t perfFillTick = 0;              // when FILL went down
+    PageView perfPrevPage = PAGE_NONE;      // page to go back to when FILL is let go
+    void perform_pad(uint8_t pad_, bool press_);
+    void perform_fillUp();
+    void perform_update();
+    void page_drawPerform();
+    void processAudioPerform();
     bool mix_key(uint8_t key_);
     void mix_change(int8_t step_);
     void mix_item(uint8_t k_, char* label_, char* value_, float* level_);

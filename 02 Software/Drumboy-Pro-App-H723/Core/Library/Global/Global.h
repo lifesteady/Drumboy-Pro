@@ -404,6 +404,9 @@ const uint32_t kPreviewMaxSamples                   = 132300;                   
 const uint32_t kPreviewDelayMs                      = 150;                      // wait this long after the knob stops
 static_assert(RAM_PREVIEW_ADDRESS >= (0xC0E77200 + 2 * 96000), "preview buffer overlaps chorus RAM");
 static_assert(RAM_PREVIEW_ADDRESS + kPreviewMaxSamples * 4 <= RAM_MAIN_ADDRESS, "preview buffer overlaps main-screen RAM");
+// Custom: PERFORM (hold FILL) shares the preview buffer while an effect runs: 16-bit stereo, 3 s.
+#define RAM_PERFORM_ADDRESS                         RAM_PREVIEW_ADDRESS
+const uint32_t kPerformFrames                       = (RAM_MAIN_ADDRESS - RAM_PREVIEW_ADDRESS) / 4;
 static_assert(RAM_MAIN_ADDRESS + 0x8000 <= 0xC0FB9640, "main-screen RAM overlaps image RAM");
 // Custom: ROOM early-reflection line of the extra reverbs (16 KB), after the main-screen tables.
 // (moved from +0x8000: the SPACE effect page uses spare SDRAM up to +0x8100, the Notes strip up to +0x8908)
@@ -2374,7 +2377,8 @@ typedef enum {
     PAGE_CHOP                                       = 0x0E,  // after sampling / ADD + REC on the Sample page: slice a take onto pads
     PAGE_NEW                                        = 0x0F,  // custom: ADD + FILE / File > NEW: clean slate, keep the sounds, save first
     PAGE_BROWSE                                     = 0x10,  // custom: turning INST / SAMPLE shows the folders and their sounds
-    PAGE_MIX                                        = 0x11   // custom: Mixer key twice: volumes as faders, metronome, sync and MIDI
+    PAGE_MIX                                        = 0x11,  // custom: Mixer key twice: volumes as faders, metronome, sync and MIDI
+    PAGE_PERFORM                                    = 0x12   // custom: hold FILL: glitch, tape stop and lowpass on the pads
 } PageView;
 
 // Custom Pitch mode: scales (semitone steps from the root). Pads 1-10 climb the scale from the root.
@@ -2441,7 +2445,7 @@ const uint16_t kPageMfpWidth                        = 61;
 const uint16_t kPageMfpHeight                       = 11;
 
 // Shown on the boot screen so it's always clear which build is running.
-const char kFirmwareBootText[]                      = "[ CUSTOM FW V3.79 | ANALYZING SDCARD ]";
+const char kFirmwareBootText[]                      = "[ CUSTOM FW V3.80 | ANALYZING SDCARD ]";
 
 const uint8_t kMinSwing                             = 50;
 const uint8_t kMaxSwing                             = 75;
