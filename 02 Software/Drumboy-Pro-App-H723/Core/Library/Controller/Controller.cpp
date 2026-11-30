@@ -3722,6 +3722,7 @@ void Controller::encoder_setGlobalFunction(uint8_t bankNum_, uint8_t encoderNum_
 }
 
 void Controller::encoder_incValue(uint8_t encoderNum_) {
+    if (page == PAGE_PERFORM) { perform_knob(encoderNum_, 1); return; }   // custom: PERFORM knobs
     if ((page == PAGE_SAMPLE) && (sampState != 0)) { sampling_knob(encoder[encoderNum_].function, 1); return; }   // custom: while sampling, the knobs are SPEED / INPUT LEVEL
     if ((menu == LAYER_INST_0_MENU || menu == LAYER_INST_1_MENU || menu == LAYER_INST_2_MENU) && (page != PAGE_BROWSE) && (page != PAGE_CHOP) && (sampState == 0) && !alertFlag &&
         ((encoder[encoderNum_].function == ENC_INST_0_INST) || (encoder[encoderNum_].function == ENC_INST_1_INST) || (encoder[encoderNum_].function == ENC_INST_2_INST) ||
@@ -4389,6 +4390,7 @@ void Controller::encoder_incValue(uint8_t encoderNum_) {
 }
 
 void Controller::encoder_decValue(uint8_t encoderNum_) {
+    if (page == PAGE_PERFORM) { perform_knob(encoderNum_, -1); return; }   // custom: PERFORM knobs
     if ((page == PAGE_SAMPLE) && (sampState != 0)) { sampling_knob(encoder[encoderNum_].function, -1); return; }   // custom: while sampling, the knobs are SPEED / INPUT LEVEL
     if ((menu == LAYER_INST_0_MENU || menu == LAYER_INST_1_MENU || menu == LAYER_INST_2_MENU) && (page != PAGE_BROWSE) && (page != PAGE_CHOP) && (sampState == 0) && !alertFlag &&
         ((encoder[encoderNum_].function == ENC_INST_0_INST) || (encoder[encoderNum_].function == ENC_INST_1_INST) || (encoder[encoderNum_].function == ENC_INST_2_INST) ||
@@ -20422,7 +20424,9 @@ static const char* const kPerfSub[10] = {"1/4", "1/8", "1/16", "1/32", "REVERSE"
 void Controller::perform_pad(uint8_t pad_, bool press_) {
     /// @brief A pad pressed / let go with FILL held. Hold = momentary, ADD + pad = latch on / off.
     if (pad_ >= kLayerLibrarySize) return;
+    if (!perfInit) perform_defaults();
     const uint16_t bit = (uint16_t)(1u << pad_);
+    if (press_ && (perfEdit != (int8_t)pad_)) { perfEdit = (int8_t)pad_; perfKnobsDrawn = false; }
     if (press_) {
         if (keyboard.shiftKeyPress) {   // latch toggle
             perfLatch ^= bit;
@@ -20460,6 +20464,7 @@ void Controller::perform_fillUp() {
         const PageView back = (perfPrevPage != PAGE_NONE) ? perfPrevPage : PAGE_MAIN;
         perfPrevPage = PAGE_NONE;
         page_open(back);
+        perform_restoreKnobs();
     }
 }
 
@@ -20468,9 +20473,8 @@ void Controller::perform_update() {
     /// PERFORM page; while it is open, the strip follows the effect.
     if (keyboard.fillKeyPress && (page != PAGE_PERFORM) && !alertFlag && ((page == PAGE_MAIN) || (page == PAGE_PITCH)) &&
         (fillKeyUsed || ((HAL_GetTick() - perfFillTick) > 250))) {
-        bool knobs = false;   // FILL held to turn knobs faster: don't take over the screen
-        if (fillKeyUsed && !perfHeld && !perfLatch) knobs = true;
-        if (!knobs) { perfPrevPage = page; page_open(PAGE_PERFORM); }
+        perfPrevPage = page;
+        page_open(PAGE_PERFORM);
     }
     if (page != PAGE_PERFORM) return;
     static uint32_t t = 0;
@@ -20488,6 +20492,131 @@ void Controller::perform_update() {
     lcd.fillRect(111, 403, 818, 12);
     if (w > 0) { lcd.setForeColor(kThemeAccent); lcd.fillRect(111, 403, (uint16_t)((w > 818) ? 818 : w), 12); }
     lcd.setProtect(true, kPageX, kPageY, kPageWidth, kPageHeight);
+}
+
+void Controller::perform_defaults() {
+    /// @brief PERFORM pad settings as the pads are labelled. Glitch a=size b=pitch c=pitch per repeat
+    /// d=reverse; tape a=time b=slope c=start time; lowpass a=cutoff b=resonance c=speed.
+    /// All: mix 0-10, attack / release 0-12 (5 ms .. 5 s), filt 0 = off .. 12.
+    static const int8_t sz[6] = {2, 3, 4, 5, 3, 3};
+    for (uint8_t p = 0; p < 6; p++) perfSet[p] = {sz[p], 0, (int8_t)((p == 5) ? -1 : 0), (int8_t)((p == 4) ? 1 : 0), 10, 0, 0, 0};
+    perfSet[6] = {2, 2, 0, 0, 10, 0, 0, 0};   // fast: a beat, curved
+    perfSet[7] = {4, 0, 0, 0, 10, 0, 0, 0};   // slow: a bar, straight
+    perfSet[8] = {2, 2, 1, 0, 10, 0, 0, 0};   // stop + start: start over half a beat
+    perfSet[9] = {6, 2, 3, 0, 10, 0, 0, 0};   // lowpass 400 Hz
+    perfInit = true;
+}
+
+static const uint16_t kPerfEnvMs[13] = {5, 10, 20, 40, 80, 150, 250, 400, 600, 1000, 1800, 3000, 5000};
+
+void Controller::perform_knob(uint8_t k_, int8_t step_) {
+    /// @brief A knob turned with the PERFORM page up: changes the last pad pressed.
+    if (!perfInit) perform_defaults();
+    const uint8_t p = (uint8_t)((perfEdit >= 0) ? perfEdit : 0);
+    PerfSet& ps = perfSet[p];
+    auto clamp = [&](int8_t& v, int8_t lo, int8_t hi) { int16_t n = v + step_; v = (int8_t)((n < lo) ? lo : ((n > hi) ? hi : n)); };
+    const bool glitch = (p <= 5), tape = (p >= 6) && (p <= 8);
+    switch (k_) {
+        case 0: if (glitch) clamp(ps.a, 0, 5); else if (tape) clamp(ps.a, 0, 5); else clamp(ps.a, 0, 38); break;
+        case 1: if (glitch) clamp(ps.b, -24, 24); else if (tape) clamp(ps.b, 0, 4); else clamp(ps.b, 0, 8); break;
+        case 2: if (glitch) clamp(ps.c, -12, 12); else if ((p == 8) || !tape) clamp(ps.c, 0, 5); break;
+        case 3: if (glitch) ps.d = (step_ > 0) ? 1 : 0; break;
+        case 4: clamp(ps.mix, 0, 10); break;
+        case 5: if (p != 9) clamp(ps.atk, 0, 12); break;
+        case 6: if (p != 9) clamp(ps.rel, 0, 12); break;
+        case 7: if (p != 9) clamp(ps.filt, 0, 12); break;
+    }
+    perform_drawKnobs(false);
+    page_markDirty(PAGE_PERFORM);
+}
+
+void Controller::perform_drawKnobs(bool full_) {
+    /// @brief The 8 knob boxes while the PERFORM page is up: the settings of the last pad pressed.
+    if (!perfInit) perform_defaults();
+    const uint8_t p = (uint8_t)((perfEdit >= 0) ? perfEdit : 0);
+    const PerfSet& ps = perfSet[p];
+    const bool glitch = (p <= 5), tape = (p >= 6) && (p <= 8);
+    lcd.setProtect(false);
+    if (full_) {
+        lcd.setBackColor(BLACK);
+        lcd.clearRect(kMenuLineX[2] + 2, kMenuLineY[2], (kMenuDataX[3] + 20) - (kMenuLineX[2] + 2), kMenuLineHeight);
+        lcd.setForeColor(kThemeLine);
+        lcd.drawVLine(kMenuLineX[3], kMenuLineY[3], kMenuLineHeight);
+        for (uint8_t k = 0; k < 8; k++) {
+            const uint16_t y0 = kMenuHeaderY[k] + kMenuHeaderHeight + 1;
+            lcd.clearRect(kMenuLineX[k] + 2, y0, 170, kMenuDataY[k] - 1 - y0);
+        }
+    }
+    static const char* const kG[8] = {"SIZE        ", "PITCH       ", "PITCH STEP  ", "REVERSE     ", "MIX         ", "ATTACK      ", "RELEASE     ", "FILTER      "};
+    static const char* const kT[8] = {"TIME        ", "SLOPE       ", "START TIME  ", "            ", "MIX         ", "ATTACK      ", "RELEASE     ", "FILTER      "};
+    static const char* const kL[8] = {"CUTOFF      ", "RESONANCE   ", "SPEED       ", "            ", "MIX         ", "            ", "            ", "            "};
+    const char* const* hdr = glitch ? kG : (tape ? kT : kL);
+    lcd_setMenuHeaderState(CYAN);
+    for (uint8_t k = 0; k < 8; k++) lcd.drawText((tape && (k == 2) && (p != 8)) ? "            " : hdr[k], 12, kMenuHeaderX[k], kMenuHeaderY[k]);
+    lcd_setMenuSignState(CYAN);
+    for (uint8_t k = 0; k < 8; k++) lcd.drawText("   ", kMenuSignTextSize, kMenuSignBoxX[k], kMenuSignBoxY[k]);
+    lcd_setMenuTextState(WHITE);
+    lcd.setAlignment(LEFT);
+    for (uint8_t k = 0; k < 8; k++) lcd.drawText("      ", 6, kMenuHeaderX[k], kMenuSignBoxY[k]);
+    lcd_setMenuDataState(WHITE);
+    char t[16], v[16];
+    auto put = [&](uint8_t k, const char* s_) { snprintf(t, sizeof(t), "%10s", s_); lcd.drawText(t, kMenuDataTextSize, kMenuDataX[k], kMenuDataY[k]); };
+    auto ms = [&](uint8_t k, int8_t i) { const uint16_t m = kPerfEnvMs[i % 13]; if (m >= 1000) snprintf(v, sizeof(v), "%u.%u S", m / 1000, (m % 1000) / 100); else snprintf(v, sizeof(v), "%u MS", m); put(k, v); };
+    auto filt = [&](uint8_t k, int8_t i) { if (!i) { put(k, "OFF"); return; } const unsigned hz = (unsigned)(12000.0f * powf(0.70f, (float)(i - 1))); if (hz >= 1000) snprintf(v, sizeof(v), "%u.%u KHZ", hz / 1000, (hz % 1000) / 100); else snprintf(v, sizeof(v), "%u HZ", hz); put(k, v); };
+    if (glitch) {
+        static const char* const kDiv[6] = {"1 BAR", "1/2", "1/4", "1/8", "1/16", "1/32"};
+        put(0, kDiv[ps.a % 6]);
+        snprintf(v, sizeof(v), "%+d", ps.b); put(1, ps.b ? v : "0");
+        snprintf(v, sizeof(v), "%+d", ps.c); put(2, ps.c ? v : "0");
+        put(3, ps.d ? "ON" : "OFF");
+    } else if (tape) {
+        static const char* const kBeats[6] = {"1/4 BEAT", "1/2 BEAT", "1 BEAT", "2 BEATS", "1 BAR", "2 BARS"};
+        static const char* const kSlope[5] = {"STRAIGHT", "SOFT", "CURVED", "STEEP", "CUBIC"};
+        put(0, kBeats[ps.a % 6]);
+        put(1, kSlope[ps.b % 5]);
+        if (p == 8) put(2, kBeats[ps.c % 6]); else put(2, "");
+        put(3, "");
+    } else {
+        snprintf(v, sizeof(v), "%u HZ", (unsigned)(100 + ps.a * 50)); put(0, v);
+        snprintf(v, sizeof(v), "%u.%u", (unsigned)(7 + ps.b * 4) / 10, (unsigned)(7 + ps.b * 4) % 10); put(1, v);
+        static const char* const kSp[6] = {"20 MS", "50 MS", "80 MS", "100 MS", "250 MS", "500 MS"};
+        put(2, kSp[ps.c % 6]);
+        put(3, "");
+    }
+    snprintf(v, sizeof(v), "%u%%", ps.mix * 10); put(4, v);
+    if (p != 9) { ms(5, ps.atk); ms(6, ps.rel); } else { put(5, ""); put(6, ""); }
+    if (p != 9) filt(7, ps.filt); else put(7, "");
+    lcd.setProtect(true, kPageX, kPageY, kPageWidth, kPageHeight);
+}
+
+void Controller::perform_restoreKnobs() {
+    /// @brief FILL let go: the knob boxes go back to the current menu's.
+    lcd.setProtect(false);
+    lcd.setBackColor(BLACK);
+    for (uint8_t k = 0; k < 8; k++) {
+        const uint16_t y0 = kMenuHeaderY[k];
+        lcd.clearRect(kMenuLineX[k] + 2, y0, 170, (kMenuDataY[k] + 16) - y0);
+    }
+    switch (menu) {
+        case GLOBAL_MENU: lcd_drawGlobalMenu(); break;
+        case FILE_MENU: lcd_drawFileMenu(); break;
+        case DRUMKIT_MENU: lcd_drawDrumkitMenu(); break;
+        case MIXER_MENU: lcd_drawMixerMenu(); break;
+        case RHYTHM_MENU: lcd_drawRhythmMenu(); break;
+        case METRO_MENU: lcd_drawMetroMenu(); break;
+        case IO_MENU: lcd_drawIoMenu(); break;
+        case EQ_MENU: lcd_drawEqMenu(); break;
+        case FILTER_0_MENU: lcd_drawFilterMenu(0); break;
+        case FILTER_1_MENU: lcd_drawFilterMenu(1); break;
+        case EFFECT_0_MENU: lcd_drawEffectMenu(0); break;
+        case EFFECT_1_MENU: lcd_drawEffectMenu(1); break;
+        case REVERB_MENU: lcd_drawReverbMenu(); break;
+        case LFO_MENU: if ((selectedLfoNum >= 0) && (selectedLfoNum < kLfoLibrarySize)) lcd_drawLfoMenu((uint8_t)selectedLfoNum); break;
+        case LAYER_SONG_MENU: if ((selectedLayerNum >= 0) && (selectedLayerNum < kLayerLibrarySize)) lcd_drawLayerSongMenu((uint8_t)selectedLayerNum); break;
+        case LAYER_INST_0_MENU: case LAYER_INST_1_MENU: case LAYER_INST_2_MENU: page_restoreInstMenu(); break;
+        default: break;
+    }
+    if (page != PAGE_NONE) lcd.setProtect(true, kPageX, kPageY, kPageWidth, kPageHeight);
 }
 
 void Controller::page_drawPerform() {
@@ -20510,7 +20639,10 @@ void Controller::page_drawPerform() {
         static const char* const tips[] = {"FILL + PAD: PLAY EFFECT", "LET GO: BACK ON THE BEAT", "ADD + PAD: LATCH ON/OFF", "TAP FILL: GRID STYLE"};
         page_drawTips(tips, 4, 426);
         for (uint8_t p = 0; p < 10; p++) drawnSig[p] = 0xFFFF;
+        perfKnobsDrawn = false;
     }
+    perform_drawKnobs(!perfKnobsDrawn);
+    perfKnobsDrawn = true;
     // summary: what is playing
     const int8_t on = perfOn;
     if (on >= 0) snprintf(text, sizeof(text), "%s %s%s%s", kPerfName[on], kPerfSub[on], (perfLatch & (1u << on)) ? "   LATCHED" : "   HELD", perfLp ? "   LOWPASS" : "");
@@ -20522,7 +20654,9 @@ void Controller::page_drawPerform() {
     for (uint8_t p = 0; p < 10; p++) {
         const bool lat = (perfLatch & (1u << p)) != 0;
         const bool act = (p == 9) ? perfLp : (on == (int8_t)p);
-        const uint16_t sig = (uint16_t)((act ? 1 : 0) | (lat ? 2 : 0));
+        const bool ed = (perfEdit == (int8_t)p);
+        const PerfSet& ps = perfSet[p];
+        const uint16_t sig = (uint16_t)((act ? 1 : 0) | (lat ? 2 : 0) | (ed ? 4 : 0) | ((uint16_t)((ps.a * 7 + ps.b * 3 + ps.c + ps.d * 5) & 0xFF) << 3));
         if (drawnSig[p] == sig) continue;
         drawnSig[p] = sig;
         const uint16_t x = (uint16_t)(x0 + (p % 5) * (bw + gap)), y = (uint16_t)(y0 + (p / 5) * (bh + gap));
@@ -20531,9 +20665,9 @@ void Controller::page_drawPerform() {
         const RGB16Color ink = act ? hot : kThemeInk;
         lcd.setForeColor(fill);
         lcd.fillRect(x, y, bw, bh);
-        lcd.setForeColor(act ? hot : kThemeLine);
+        lcd.setForeColor(act ? hot : (ed ? kThemeInk : kThemeLine));
         lcd.drawRect(x, y, bw, bh);
-        if (act) lcd.drawRect(x + 1, y + 1, bw - 2, bh - 2);
+        if (act || ed) lcd.drawRect(x + 1, y + 1, bw - 2, bh - 2);   // the knobs change this pad (white frame)
         lcd.setBackColor(fill);
         lcd.setAlignment(LEFT);
         lcd.setFont(FONT_07x09);
@@ -20550,9 +20684,19 @@ void Controller::page_drawPerform() {
         lcd.setFont(FONT_10x14);
         lcd.setForeColor(ink);
         lcd.drawText(kPerfName[p], strlen(kPerfName[p]), x + 10, y + 24);
+        lcd.setForeColor(fill);   // subtitle background (it changes with the knobs)
+        lcd.fillRect(x + 2, y + 43, bw - 4, 12);
         lcd.setFont(FONT_07x09);
         lcd.setForeColor(act ? hot : kThemeHeader);
-        lcd.drawText(kPerfSub[p], strlen(kPerfSub[p]), x + 10, y + 44);
+        {   // what the pad is set to now
+            char sub[24];
+            static const char* const kDiv[6] = {"1 BAR", "1/2", "1/4", "1/8", "1/16", "1/32"};
+            static const char* const kBeats[6] = {"1/4 BEAT", "1/2 BEAT", "1 BEAT", "2 BEATS", "1 BAR", "2 BARS"};
+            if (p <= 5) snprintf(sub, sizeof(sub), "%s%s%s", kDiv[ps.a % 6], ps.d ? " REVERSE" : "", (ps.c < 0) ? " DOWN" : ((ps.c > 0) ? " UP" : ""));
+            else if (p <= 8) snprintf(sub, sizeof(sub), "%s%s", kBeats[ps.a % 6], (p == 8) ? " + START" : "");
+            else snprintf(sub, sizeof(sub), "%u HZ", (unsigned)(100 + ps.a * 50));
+            lcd.drawText(sub, strlen(sub), x + 10, y + 44);
+        }
         // a small picture of the effect
         const uint16_t ix = x + 12, iy = y + 60, iw = bw - 24, ih = 30;
         const RGB16Color ic = act ? hot : page_mix(BLACK, kThemeInk, 0.45f);
@@ -20604,62 +20748,93 @@ void Controller::page_drawPerform() {
 }
 
 void Controller::processAudioPerform() {
-    /// @brief Audio interrupt: the PERFORM effects on the summed mix (audioSend_L / R).
-    /// GLITCH: the first pass plays live while it is recorded, then the slice repeats (reversed,
-    /// or pitching down a semitone each time). TAPE STOP: the mix is read back from a ring at a
-    /// falling speed. TAPE START (pad 9 let go): speeds back up, then fades into the live mix.
-    /// LOWPASS: a 2-pole filter that closes / opens in about 0.1 s. 3 ms crossfades in and out.
+    /// @brief Audio interrupt: the PERFORM effects on the summed mix (audioSend_L / R), set by the
+    /// pad's knobs (perfSet). GLITCH: the first pass plays live while it is recorded, then the slice
+    /// repeats (pitched, stepping in pitch each repeat, reversed). TAPE STOP: read back from a ring
+    /// at a falling speed; TAPE START (pad 9 let go) speeds back up, then fades into the live mix.
+    /// Attack / release fade the effect in and out; MIX sets how much replaces the live sound;
+    /// FILTER is a lowpass on the effect. LOWPASS (pad 10) closes / opens a 2-pole filter.
     int16_t* const buf = (int16_t*)(RAM_PERFORM_ADDRESS);
     static uint8_t mode = 0;          // 0 off, 1 glitch, 2 tape stop, 3 tape start
     static int8_t fx = -1;            // pad of the running effect
-    static float mixG = 0.0f;         // 0 live .. 1 effect
+    static float env = 0.0f;          // attack / release envelope 0..1
     static uint32_t L = 0, c = 0;     // glitch slice length / samples since start
     static uint32_t w = 0;            // tape ring write position
-    static float r = 0.0f, spd = 1.0f;
+    static float r = 0.0f, spd = 1.0f, slopeK = 1.0f;
     static uint32_t T = 1, t = 0;     // tape stop / start length and progress
     static bool fadeOut = false;
+    static float ez[2][2];            // effect filter state
+    static float eb0 = 1, eb1 = 0, eb2 = 0, ea1 = 0, ea2 = 0;
+    static int8_t eFilt = -1;
+    if (!perfInit) return;
+    const float tempo = (float)(rhythm.tempo ? rhythm.tempo : 90);
+    const float beat = 60.0f * AUDIO_SAMPLE_RATE / tempo;
+    static const float kBeatsT[6] = {0.25f, 0.5f, 1.0f, 2.0f, 4.0f, 8.0f};
     // requests from the keys
     const int8_t req = perfReq;
     if (req != -2) {
         perfReq = -2;
         if (req >= 0) {
+            const PerfSet& ps = perfSet[req];
             fx = req; c = 0; w = 0; r = 0.0f; spd = 1.0f; t = 0; fadeOut = false;
-            const float beat = 60.0f * AUDIO_SAMPLE_RATE / (rhythm.tempo ? rhythm.tempo : 90);
             if (fx <= 5) {
-                static const float div[6] = {1.0f, 0.5f, 0.25f, 0.125f, 0.5f, 0.5f};
-                L = (uint32_t)(beat * div[fx]);
+                static const float div[6] = {4.0f, 2.0f, 1.0f, 0.5f, 0.25f, 0.125f};
+                L = (uint32_t)(beat * div[ps.a % 6]);
                 if (L < 256) L = 256;
                 if (L > kPerformFrames) L = kPerformFrames;
                 mode = 1;
             } else {
-                T = (uint32_t)((fx == 7) ? beat * 4.0f : beat);   // slow = a bar, fast / stop + start = a beat
-                if (T > (kPerformFrames * 3) / 2) T = (kPerformFrames * 3) / 2;
+                T = (uint32_t)(beat * kBeatsT[ps.a % 6]);
+                if (T > (kPerformFrames * 19) / 10) T = (kPerformFrames * 19) / 10;   // the read must stay in the ring
+                static const float kSlope[5] = {1.0f, 1.5f, 2.0f, 2.5f, 3.0f};
+                slopeK = kSlope[ps.b % 5];
                 mode = 2;
             }
+            eFilt = -1; ez[0][0] = ez[0][1] = ez[1][0] = ez[1][1] = 0.0f;
         } else if (mode) {
             if ((mode == 2) && (fx == 8)) {   // STOP + START: let go = speed back up from here
                 mode = 3; t = 0;
-                T = (uint32_t)(30.0f * AUDIO_SAMPLE_RATE / (rhythm.tempo ? rhythm.tempo : 90));   // half a beat
+                T = (uint32_t)(beat * kBeatsT[perfSet[8].c % 6]);
+                if (T > kPerformFrames) T = kPerformFrames;
                 r = (float)((w + kPerformFrames - 64) % kPerformFrames);
                 spd = 0.0f;
             } else fadeOut = true;
         }
     }
-    // lowpass coefficients, once per block (cutoff glides in the log domain)
-    static float lpLog = 9.8f;   // ln(18000)
+    const PerfSet& ps = perfSet[(fx >= 0) ? fx : 0];
+    // effect filter coefficients when its knob changes
+    if (mode && (ps.filt != eFilt)) {
+        eFilt = ps.filt;
+        if (eFilt > 0) {
+            const float fc = 12000.0f * powf(0.70f, (float)(eFilt - 1));
+            const float wc = 2.0f * 3.14159265f * fc / AUDIO_SAMPLE_RATE;
+            const float cs = cosf(wc), al = sinf(wc) / (2.0f * 0.8f), a0 = 1.0f + al;
+            eb0 = (1.0f - cs) * 0.5f / a0; eb1 = (1.0f - cs) / a0; eb2 = eb0; ea1 = -2.0f * cs / a0; ea2 = (1.0f - al) / a0;
+        }
+    }
+    const float atkStep = 1.0f / (kPerfEnvMs[ps.atk % 13] * (AUDIO_SAMPLE_RATE / 1000.0f));
+    const float relStep = 1.0f / (kPerfEnvMs[ps.rel % 13] * (AUDIO_SAMPLE_RATE / 1000.0f));
+    const float wet = ps.mix / 10.0f;
+    // LOWPASS pad: cutoff glides (log domain) at its SPEED; coefficients once per block
+    const PerfSet& lp = perfSet[9];
+    static float lpLog = 9.8f;   // ln(18 kHz)
     static float lz[2][2] = {{0, 0}, {0, 0}};
     static float b0 = 1, b1 = 0, b2 = 0, a1 = 0, a2 = 0;
-    const float lpTarget = perfLp ? 5.94f : 9.8f;   // ln(380 Hz) / ln(18 kHz)
-    lpLog += (lpTarget - lpLog) * 0.02f;   // about 0.1 s to close / open (blocks of 0.7 ms)
+    static const float kSpMs[6] = {20.0f, 50.0f, 80.0f, 100.0f, 250.0f, 500.0f};
+    const float lpTarget = perfLp ? logf(100.0f + lp.a * 50.0f) : 9.8f;
+    const float k = 1.0f - expf(-((float)I2S_BLOCK_SIZE / AUDIO_SAMPLE_RATE * 1000.0f) / (kSpMs[lp.c % 6] / 3.0f));
+    lpLog += (lpTarget - lpLog) * k;
     const bool lpOn = perfLp || (lpLog < 9.7f);
     if (lpOn) {
         const float fc = expf(lpLog);
         const float wc = 2.0f * 3.14159265f * fc / AUDIO_SAMPLE_RATE;
-        const float cs = cosf(wc), al = sinf(wc) / (2.0f * 0.9f);
+        const float q = 0.7f + lp.b * 0.4f;
+        const float cs = cosf(wc), al = sinf(wc) / (2.0f * q);
         const float a0 = 1.0f + al;
         b0 = (1.0f - cs) * 0.5f / a0; b1 = (1.0f - cs) / a0; b2 = b0; a1 = -2.0f * cs / a0; a2 = (1.0f - al) / a0;
     } else { lz[0][0] = lz[0][1] = lz[1][0] = lz[1][1] = 0.0f; }
-    perfBusy = (mode != 0) || (mixG > 0.0f);
+    const float lpWet = lp.mix / 10.0f;
+    perfBusy = (mode != 0) || (env > 0.0f);
     if (!perfBusy && !lpOn) return;
     auto put = [&](uint32_t i_, float l_, float r_) {
         float a = l_ * 16383.0f, b = r_ * 16383.0f;
@@ -20675,21 +20850,21 @@ void Controller::processAudioPerform() {
         l_ = ((float)buf[i0 * 2] * (1.0f - fr) + (float)buf[i1 * 2] * fr) * (1.0f / 16383.0f);
         r_ = ((float)buf[i0 * 2 + 1] * (1.0f - fr) + (float)buf[i1 * 2 + 1] * fr) * (1.0f / 16383.0f);
     };
-    const float kX = 1.0f / 128.0f;   // 3 ms crossfade
     for (uint16_t i = 0; i < I2S_BLOCK_SIZE; i++) {
         const float inL = audioSend_L[i], inR = audioSend_R[i];
         float eL = inL, eR = inR;
         if (mode == 1) {
-            if (c < L) { put(c, inL, inR); eL = inL; eR = inR; perfMeter = (float)c / L; }
+            if (c < L) { put(c, inL, inR); perfMeter = (float)c / L; }
             else {
-                const uint32_t k = c / L, j = c % L;   // repeat k, sample j
-                float pos;
-                if (fx == 4) pos = (float)(L - 1 - j);
-                else if (fx == 5) { float rate = 1.0f; for (uint32_t q = 0; (q < k) && (q < 24); q++) rate *= 0.9439f; pos = (float)j * rate; }
-                else pos = (float)j;
+                const uint32_t rep = c / L, j = c % L;   // repeat number, sample in it
+                const float semis = (float)ps.b + (float)ps.c * (float)((rep < 48) ? rep : 48);
+                const float rate = exp2f(semis / 12.0f);
+                float pos = fmodf((float)j * rate, (float)(L - 1));
+                if (ps.d) pos = (float)(L - 1) - pos;
                 get(pos, eL, eR);
-                // short fades at each repeat's edges: no clicks
-                const uint32_t edge = 48;
+                // fades at each repeat's edges (longer when reversed: its attack lands at the end)
+                uint32_t edge = ps.d ? 256 : 96;
+                if (edge > L / 4) edge = L / 4;
                 float g = 1.0f;
                 if (j < edge) g = (float)j / edge; else if (j > L - edge) g = (float)(L - j) / edge;
                 eL *= g; eR *= g;
@@ -20699,23 +20874,34 @@ void Controller::processAudioPerform() {
         } else if ((mode == 2) || (mode == 3)) {
             put(w, inL, inR);
             w = (w + 1) % kPerformFrames;
-            if (mode == 2) {
-                const float u = (t < T) ? (float)t / T : 1.0f;
-                spd = (fx == 6) ? (1.0f - u) * (1.0f - u) : (1.0f - u);
-            } else {
-                const float u = (t < T) ? (float)t / T : 1.0f;
-                spd = u * u;
-                if (t >= T) fadeOut = true;
-            }
+            const float u = (t < T) ? (float)t / T : 1.0f;
+            if (mode == 2) spd = powf(1.0f - u, slopeK);
+            else { spd = u * u; if (t >= T) fadeOut = true; }
             t++;
-            if (spd > 0.0005f) { get(r, eL, eR); r += spd; if (r >= (float)kPerformFrames) r -= (float)kPerformFrames; }
-            else { eL = 0.0f; eR = 0.0f; }
+            if (spd > 0.0005f) {
+                get(r, eL, eR);
+                r += spd;
+                if (r >= (float)kPerformFrames) r -= (float)kPerformFrames;
+                const float g = (spd < 0.06f) ? spd / 0.06f : 1.0f;   // fade the last crawl to silence: no click
+                eL *= g; eR *= g;
+            } else { eL = 0.0f; eR = 0.0f; }
             perfMeter = spd;
         }
-        // crossfade live <-> effect
-        if (mode && !fadeOut) { if (mixG < 1.0f) mixG += kX; if (mixG > 1.0f) mixG = 1.0f; }
-        else { mixG -= kX; if (mixG <= 0.0f) { mixG = 0.0f; if (fadeOut) { mode = 0; fx = -1; fadeOut = false; perfMeter = 0.0f; } } }
-        float oL = inL + (eL - inL) * mixG, oR = inR + (eR - inR) * mixG;
+        if (mode && (eFilt > 0)) {
+            const float yL = eb0 * eL + ez[0][0];
+            ez[0][0] = eb1 * eL - ea1 * yL + ez[0][1];
+            ez[0][1] = eb2 * eL - ea2 * yL;
+            const float yR = eb0 * eR + ez[1][0];
+            ez[1][0] = eb1 * eR - ea1 * yR + ez[1][1];
+            ez[1][1] = eb2 * eR - ea2 * yR;
+            eL = yL; eR = yR;
+        }
+        // envelope: attack in, release out (the release ends the effect)
+        if (mode && !fadeOut) { env += atkStep; if (env > 1.0f) env = 1.0f; }
+        else { env -= relStep; if (env <= 0.0f) { env = 0.0f; if (mode && fadeOut) { mode = 0; fx = -1; fadeOut = false; perfMeter = 0.0f; } else if (!mode) {} } }
+        if (!mode && (env <= 0.0f)) { eL = inL; eR = inR; }
+        const float m = env * wet;
+        float oL = inL + (eL - inL) * m, oR = inR + (eR - inR) * m;
         if (lpOn) {
             const float yL = b0 * oL + lz[0][0];
             lz[0][0] = b1 * oL - a1 * yL + lz[0][1];
@@ -20723,12 +20909,12 @@ void Controller::processAudioPerform() {
             const float yR = b0 * oR + lz[1][0];
             lz[1][0] = b1 * oR - a1 * yR + lz[1][1];
             lz[1][1] = b2 * oR - a2 * yR;
-            oL = yL; oR = yR;
+            oL = oL + (yL - oL) * lpWet; oR = oR + (yR - oR) * lpWet;
         }
         audioSend_L[i] = oL;
         audioSend_R[i] = oR;
     }
-    perfBusy = (mode != 0) || (mixG > 0.0f);
+    perfBusy = (mode != 0) || (env > 0.0f);
 }
 
 void Controller::page_drawBrowse() {

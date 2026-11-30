@@ -695,6 +695,16 @@ class Controller {
     void perform_update();
     void page_drawPerform();
     void processAudioPerform();
+    // custom: PERFORM settings per pad (knobs while FILL is held change the last pad pressed)
+    struct PerfSet { int8_t a, b, c, d, mix, atk, rel, filt; };
+    PerfSet perfSet[10];
+    int8_t perfEdit = 0;                    // pad the knobs change
+    volatile bool perfInit = false;          // settings filled in
+    bool perfKnobsDrawn = false;
+    void perform_defaults();
+    void perform_knob(uint8_t k_, int8_t step_);
+    void perform_drawKnobs(bool full_);
+    void perform_restoreKnobs();
     bool mix_key(uint8_t key_);
     void mix_change(int8_t step_);
     void mix_item(uint8_t k_, char* label_, char* value_, float* level_);
