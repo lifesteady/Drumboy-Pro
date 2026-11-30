@@ -20741,15 +20741,17 @@ void Controller::page_drawPerform() {
         } else if (p <= 8) {
             lcd.setForeColor(ic);
             const uint16_t L = (p == 8) ? iw / 2 : iw;
+            static const float kSlopeK[5] = {1.0f, 1.5f, 2.0f, 2.5f, 3.0f};   // the same curve the tape uses (SLOPE knob)
+            const float sk = kSlopeK[ps.b % 5];
             for (uint16_t c = 0; c < L; c++) {
                 const float u = (float)c / L;
-                const float sp = (p == 6) ? (1.0f - u) * (1.0f - u) : (1.0f - u);
+                const float sp = powf(1.0f - u, sk);
                 lcd.fillRect(ix + c, iy + ih - 1 - (uint16_t)((ih - 2) * sp), 2, 2);
             }
             if (p == 8)
-                for (uint16_t c = 0; c < iw / 2; c++) {
-                    const float u = (float)c / (iw / 2);
-                    lcd.fillRect(ix + iw / 2 + c, iy + ih - 1 - (uint16_t)((ih - 2) * u * u), 2, 2);
+                for (uint16_t c = 0; c < iw / 2; c++) {   // start on release: the motor spin-up
+                    const float v = 1.0f - (float)c / (iw / 2);
+                    lcd.fillRect(ix + iw / 2 + c, iy + ih - 1 - (uint16_t)((ih - 2) * (1.0f - v * v * v)), 2, 2);
                 }
         } else {
             lcd.setForeColor(ic);   // lowpass: flat then rolling off
