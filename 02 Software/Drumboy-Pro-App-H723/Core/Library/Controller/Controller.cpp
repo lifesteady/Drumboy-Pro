@@ -6023,8 +6023,8 @@ void Controller::page_drawRoute() {
         snprintf(info[0][1], 24, "EFFECT 1  %s", stageType(3));
         snprintf(info[1][0], 24, "FILTER 2  %s", stageType(2));
         snprintf(info[1][1], 24, "EFFECT 2  %s", stageType(4));
-        snprintf(info[2][0], 24, "NO FILTER, NO EFFECT");
-        snprintf(info[3][0], 24, "NOTHING ADDED");
+        snprintf(info[2][0], 24, "FILTER OFF   EFFECT OFF");
+        snprintf(info[3][0], 24, "NO EFFECTS ADDED");
         const char* rv = stageType(5);
         snprintf(foot[0], 24, revA ? "> REVERB %s" : "> STRAIGHT OUT", rv);
         snprintf(foot[1], 24, revB ? "> REVERB %s" : "> STRAIGHT OUT", rv);
@@ -6060,13 +6060,9 @@ void Controller::page_drawRoute() {
             lcd.setForeColor(kThemeInk);
             lcd.drawText(colT[c], strlen(colT[c]), x + 8, top + 8);
         }
-        lcd.setBackColor(BLACK);
-        lcd.setFont(FONT_07x09);
-        lcd.setAlignment(LEFT);
-        lcd.setForeColor(kThemeHeader);
-        const char* h = lanes ? "KNOB 2 OR PADS: PICK A DRUM.  KNOB 3: MOVE IT.  KNOB 4: DRUM EQ.  KNOB 7: TO REVERB.  KNOB 8: LANE REVERB."
-                              : "KNOB 2 OR PADS: PICK A DRUM.   KNOB 3: MOVE IT.   KNOB 7: TO REVERB.   SOUND FLOWS LEFT TO RIGHT.";
-        lcd.drawText(h, strlen(h), 30, 432);
+        static const char* const kLanes[] = {"K2/PADS: SELECT DRUM", "K3: MOVE", "K4: DRUM EQ", "K7: DRUM REVERB SEND", "K8: LANE REVERB"};
+        static const char* const kChain[] = {"K2/PADS: SELECT DRUM", "K3: MOVE", "K7: DRUM REVERB SEND"};
+        if (lanes) page_drawTips(kLanes, 5, 428); else page_drawTips(kChain, 3, 428);
         pageFullRedraw = false;
     }
 
@@ -6577,9 +6573,9 @@ void Controller::sampling_drawPanel(bool full_) {
         lcd.setForeColor(kThemeAccent);
         snprintf(text, sizeof(text), "DRUM %02u  SAMPLING FROM LINE IN", sampLayer + 1);
         lcd.drawText(text, strlen(text), 30, 133);
-        const char* st = (sampState == 1) ? "READY: PRESS REC TO RECORD"
+        const char* st = (sampState == 1) ? "READY   REC: START"
                        : (sampState == 2) ? "RECORDING"
-                       : (sampState == 5) ? "RECORDED: CENTER KEEPS IT, CLEAR DISCARDS IT"
+                       : (sampState == 5) ? "RECORDED   CENTER: KEEP   CLEAR: DISCARD"
                                           : "SAVING TO THE SD CARD";
         snprintf(text, sizeof(text), "%s", st);
         page_drawSummary(text, (uint8_t)((sampState == 2) ? 9 : ((sampState == 1) ? 5 : ((sampState == 5) ? 9 : 6))), (sampState == 2) ? RED : kThemeAmber);
@@ -6593,8 +6589,8 @@ void Controller::sampling_drawPanel(bool full_) {
         lcd.drawText("TAKE", 4, x0, 290);
         {   // custom: the page's tips row says what the keys do right now
             static const char* const kReady[] = {"REC: RECORD", "CLEAR: CANCEL", "KNOB 1: SPEED", "KNOB 2: INPUT LEVEL"};
-            static const char* const kRec[] = {"REC: STOP", "CLEAR: START OVER"};
-            static const char* const kReview[] = {"CENTER: KEEP IT", "CLEAR: DISCARD IT", "REC: LISTEN AGAIN"};
+            static const char* const kRec[] = {"REC: STOP", "CLEAR: RESTART"};
+            static const char* const kReview[] = {"CENTER: KEEP", "CLEAR: DISCARD", "REC: AUDITION"};
             static const char* const kSave[] = {"SAVING..."};
             if (sampState == 1) page_drawTips(kReady, 4);
             else if (sampState == 2) page_drawTips(kRec, 2);
@@ -7117,27 +7113,22 @@ void Controller::chop_drawHints() {
     /// @brief Custom: a few tips with room between them; holding ADD shows the ADD keys instead.
     const bool sh = keyboard.shiftKeyPress;
     chopHintShift = sh;
-    static const char* const kTips[3][2][4] = {
-        {{"REC: PLAY", "LEFT / RIGHT: START OR END", "+ / -: ZOOM", "LOW / HIGH CUT GO INTO THE CHOPS"},
-         {"ADD + COPY: DELETE THE TAKE", nullptr, nullptr, nullptr}},
-        {{"REC: PLAY + TAP PADS TO MARK", "CENTER: MARK HERE", "CLEAR: REMOVE MARKER", "+ / -: ZOOM ON MARKER"},
-         {"ADD + LEFT: REMOVE ALL MARKERS", "ADD + REC: JUST PLAY", "PADS: LISTEN", nullptr}},
-        {{"EMPTY PAD: PUT THE CHOP THERE", "PAD WITH A CHOP: LISTEN", "CLEAR: TAKE IT OFF ITS PAD", "PASTE: ALL INTO EMPTY PADS"},
-         {"ADD + PASTE: ONE PAD THAT PLAYS THEM ALL", "ADD + COPY: DELETE THE TAKE", nullptr, nullptr}}};
-    lcd.setBackColor(BLACK);
-    lcd.clearRect(30, 416, 905, 32);
-    lcd.setFont(FONT_07x09);
-    lcd.setAlignment(LEFT);
-    lcd.setForeColor(sh ? kThemeAmber : kThemeHeader);
-    const uint16_t cw = (uint16_t)((lcd.getFontWidth() ? lcd.getFontWidth() : 7) + 2);   // character plus its spacing
-    uint16_t x = 30, y = 422;
-    for (uint8_t k = 0; k < 4; k++) {
-        const char* t = kTips[chopStep % 3][sh ? 1 : 0][k];
-        if (!t) break;
-        const uint16_t w = (uint16_t)(strlen(t) * cw);
-        if ((x > 30) && (x + w > 930)) { x = 30; y += 16; }
-        lcd.drawText(t, strlen(t), x, y);
-        x = (uint16_t)(x + w + 48);   // room between tips
+    static const char* const kTips[3][2][5] = {
+        {{"REC: PLAY", "LEFT / RIGHT: START OR END", "+ / -: ZOOM", "LOW / HIGH CUT GO INTO THE CHOPS", nullptr},
+         {"ADD + COPY: DELETE TAKE", nullptr, nullptr, nullptr, nullptr}},
+        {{"REC: PLAY", "TAP PADS: MARK", "CENTER: ADD MARKER", "CLEAR: DELETE MARKER", "+/-: ZOOM"},
+         {"ADD + LEFT: CLEAR MARKERS", "ADD + REC: PLAY ONLY", "PADS: AUDITION", nullptr, nullptr}},
+        {{"EMPTY PAD: ASSIGN", "ASSIGNED PAD: AUDITION", "CLEAR: UNASSIGN", "PASTE: AUTO ASSIGN", nullptr},
+         {"ADD + PASTE: ASSIGN ALL TO ONE PAD", "ADD + COPY: DELETE TAKE", nullptr, nullptr, nullptr}}};
+    const char* const* row = kTips[chopStep % 3][sh ? 1 : 0];
+    uint8_t n = 0;
+    while ((n < 5) && row[n]) n++;
+    page_drawTips(row, n);
+    if (sh) {   // holding ADD: the ADD keys in amber
+        uint16_t xs[5], ys[5];
+        page_tipsLayout(row, n, xs, ys, 422);
+        lcd.setForeColor(kThemeAmber);
+        for (uint8_t q = 0; q < n; q++) lcd.drawText(row[q], strlen(row[q]), xs[q], ys[q]);
     }
 }
 
@@ -7225,7 +7216,7 @@ void Controller::chop_pad(uint8_t pad_) {
         if (keyboard.shiftKeyPress || (onPad >= 0) || (chopPadOf[chopSel] >= 0)) {
             if (onPad >= 0) chopSel = (uint8_t)onPad;
             if (!keyboard.shiftKeyPress && (onPad < 0))
-                snprintf(chopMsg, sizeof(chopMsg), "ALL CHOPS ARE ON PADS. TO MOVE ONE: PRESS ITS PAD, CLEAR, THEN THE NEW PAD");
+                snprintf(chopMsg, sizeof(chopMsg), "ALL CHOPS ASSIGNED   TO MOVE: SELECT PAD, CLEAR, SELECT NEW PAD");
             const Layer& pl = layerLibrary[pad_];
             if ((!pl.mute) && (pl.samplePlay)) layer_playBeat(pad_, 1.0f);
             chopTarget = -1;
@@ -7237,7 +7228,7 @@ void Controller::chop_pad(uint8_t pad_) {
             chopTarget = (int8_t)pad_;
             char nm[16];
             chop_padName(pad_, nm, sizeof(nm));
-            snprintf(chopMsg, sizeof(chopMsg), "PAD %u HAS %s: PRESS IT AGAIN TO REPLACE IT", pad_ + 1, nm);
+            snprintf(chopMsg, sizeof(chopMsg), "PAD %u: %s   PRESS AGAIN TO REPLACE", pad_ + 1, nm);
             page_markDirty(PAGE_CHOP);
             return;
         }
@@ -7248,7 +7239,7 @@ void Controller::chop_pad(uint8_t pad_) {
             const Layer& pl = layerLibrary[pad_];
             if ((!pl.mute) && (pl.samplePlay)) layer_playBeat(pad_, 1.0f);
         } else {
-            snprintf(chopMsg, sizeof(chopMsg), "COULD NOT SAVE THE CHOP (SD CARD)");
+            snprintf(chopMsg, sizeof(chopMsg), "CHOP SAVE FAILED   CHECK SD CARD");
         }
         pageFullRedraw = true;
         page_markDirty(PAGE_CHOP);
@@ -7745,15 +7736,15 @@ void Controller::chop_paste() {
         }
         if (pad < 0) { left++; continue; }
         char msg[64];
-        snprintf(msg, sizeof(msg), "PUTTING CHOP %u ON PAD %u", i + 1, pad + 1);
+        snprintf(msg, sizeof(msg), "ASSIGNING CHOP %u -> PAD %u...", i + 1, pad + 1);
         lcd.setProtect(false);
-        page_drawSummary(msg, 7, kThemeAmber);
+        page_drawSummary(msg, 9, kThemeAmber);
         lcd.setProtect(true, kPageX, kPageY, kPageWidth, kPageHeight);
         if (!chop_putSlice(i, (uint8_t)pad)) allOk = false;
     }
     lcd.setFont(f);
     lcd.setAlignment(al);
-    if (left) snprintf(chopMsg, sizeof(chopMsg), "%u %s DID NOT FIT: NO EMPTY PADS LEFT", left, (left == 1) ? "CHOP" : "CHOPS");
+    if (left) snprintf(chopMsg, sizeof(chopMsg), "%u %s UNASSIGNED   NO EMPTY PADS", left, (left == 1) ? "CHOP" : "CHOPS");
     else chopMsg[0] = 0;
     undo_showText(allOk ? "DONE " : "ERROR");
     pageFullRedraw = true;
@@ -7775,9 +7766,9 @@ void Controller::lcd_drawChopKnobs(bool full_) {
         }
     }
     static const char* const kHdr[3][8] = {
-        {"START       ", "START FINE  ", "END         ", "END FINE    ", "TRIM ENDS   ", "LOW CUT     ", "HIGH CUT    ", "STEP        "},
-        {"MARKER      ", "MOVE MARKER ", "FINE        ", "            ", "FIND HITS   ", "EQUAL PARTS ", "            ", "STEP        "},
-        {"CHOP        ", "PITCH       ", "MUTE GROUP  ", "LEVEL       ", "ATTACK      ", "HOLD        ", "DECAY       ", "STEP        "}};
+        {"START       ", "START FINE  ", "END         ", "END FINE    ", "TRIM        ", "LOW CUT     ", "HIGH CUT    ", "STEP        "},
+        {"MARKER      ", "POSITION    ", "FINE        ", "            ", "AUTO CHOP   ", "EQUAL CHOPS ", "            ", "STEP        "},
+        {"CHOP        ", "PITCH       ", "CHOKE GROUP ", "LEVEL       ", "ATTACK      ", "HOLD        ", "DECAY       ", "STEP        "}};
     static const uint8_t counts[7] = {1, 2, 3, 4, 6, 8, 10};
     const uint8_t st = chopStep % 3;
     char t[16];
@@ -7804,7 +7795,7 @@ void Controller::lcd_drawChopKnobs(bool full_) {
         secs4(chopMark[0], t, sizeof(t)); lcd.drawText(t, kMenuDataTextSize, kMenuDataX[1], kMenuDataY[1]);
         secs(chopEnd, t, sizeof(t)); lcd.drawText(t, kMenuDataTextSize, kMenuDataX[2], kMenuDataY[2]);
         secs4(chopEnd, t, sizeof(t)); lcd.drawText(t, kMenuDataTextSize, kMenuDataX[3], kMenuDataY[3]);
-        put(4, ((chopMark[0] > 0) || (chopEnd < chopLen)) ? "TURN RIGHT" : "DONE");
+        if ((chopMark[0] > 0) || (chopEnd < chopLen)) { lcd.drawText("TURN RIGHT TO TRIM", 18, kMenuDataX[4], kMenuDataY[4]); } else lcd.drawText("              DONE", 18, kMenuDataX[4], kMenuDataY[4]);
         auto hz = [&](uint8_t k, uint16_t f) {
             if (!f) { put(k, "OFF"); return; }
             char v[12];
@@ -7820,8 +7811,9 @@ void Controller::lcd_drawChopKnobs(bool full_) {
         secs(chopMark[chopSel], t, sizeof(t)); lcd.drawText(t, kMenuDataTextSize, kMenuDataX[1], kMenuDataY[1]);
         secs4(chopMark[chopSel], t, sizeof(t)); lcd.drawText(t, kMenuDataTextSize, kMenuDataX[2], kMenuDataY[2]);
         put(3, "");
-        if (chopAutoSens) { snprintf(t, sizeof(t), "%10u", chopAutoSens); lcd.drawText(t, kMenuDataTextSize, kMenuDataX[4], kMenuDataY[4]); } else put(4, "TURN");
-        if (chopEqualIdx) { snprintf(t, sizeof(t), "%10u", counts[chopEqualIdx]); lcd.drawText(t, kMenuDataTextSize, kMenuDataX[5], kMenuDataY[5]); } else put(5, "TURN");
+        // custom: before use "TURN TO APPLY"; after, the number of chops it made
+        if (chopAutoSens) { snprintf(t, sizeof(t), "%7u CHOPS", chopN); lcd.drawText(t, 13, kMenuDataX[4], kMenuDataY[4]); } else lcd.drawText("TURN TO APPLY", 13, kMenuDataX[4], kMenuDataY[4]);
+        if (chopEqualIdx) { snprintf(t, sizeof(t), "%7u CHOPS", counts[chopEqualIdx]); lcd.drawText(t, 13, kMenuDataX[5], kMenuDataY[5]); } else lcd.drawText("TURN TO APPLY", 13, kMenuDataX[5], kMenuDataY[5]);
         put(6, "");
     } else {
         const int8_t pad = chopPadOf[chopSel];
@@ -8045,8 +8037,8 @@ void Controller::page_drawChop() {
         const uint16_t ex = 490, ew = 440, ey = 262, eh = 120;
         lcd.setForeColor(kThemeHeader);
         const int8_t pad = chopPadOf[chopSel];
-        if (pad >= 0) snprintf(text, sizeof(text), "CHOP %u ON PAD %u%-20s", chopSel + 1, pad + 1, "");
-        else snprintf(text, sizeof(text), "CHOP %u IS NOT ON A PAD YET%-8s", chopSel + 1, "");
+        if (pad >= 0) snprintf(text, sizeof(text), "CHOP %u -> PAD %u%-24s", chopSel + 1, pad + 1, "");
+        else snprintf(text, sizeof(text), "CHOP %u UNASSIGNED%-18s", chopSel + 1, "");
         lcd.drawText(text, 36, ex, 246);
         const uint32_t s0 = chopMark[chopSel], s1 = chop_sliceEnd(chopSel);
         const uint32_t slen = (s1 > s0) ? (s1 - s0) : 1;
@@ -8139,7 +8131,7 @@ void Controller::page_drawChop() {
         const float loopSec = (float)loop / 44100.0f;
         const uint8_t beats = chop_beats(loop);
         const unsigned bpm10 = (unsigned)((float)beats * 600.0f / loopSec + 0.5f);
-        snprintf(text, sizeof(text), "%u %s     %u.%03u S     %u %s = %u.%u BPM", chopN, (chopN == 1) ? "CHOP" : "CHOPS", keepMs / 1000, keepMs % 1000, beats, (beats == 1) ? "BEAT" : "BEATS", bpm10 / 10, bpm10 % 10);
+        snprintf(text, sizeof(text), "%u %s     %u.%03u S     %u %s     %u.%u BPM", chopN, (chopN == 1) ? "CHOP" : "CHOPS", keepMs / 1000, keepMs % 1000, beats, (beats == 1) ? "BEAT" : "BEATS", bpm10 / 10, bpm10 % 10);
     }
     if (chopZoom) snprintf(text + strlen(text), sizeof(text) - strlen(text), "     ZOOM %uX", 1u << chopZoom);
     lcd.setFont(FONT_07x09);
@@ -8364,16 +8356,9 @@ void Controller::page_drawGroove() {
         lcd.clearRect(kPageX, kPageY, kPageWidth, kPageHeight);
         lcd.setForeColor(kThemeLine);
         lcd.drawHLine(30, 177, 900);
-        lcd.setFont(FONT_07x09);
-        lcd.setAlignment(LEFT);
-        lcd.setForeColor(label);
-        const char h1[] = "PAD: PICK DRUM    BOTTOM KNOB 3: DRUM SWING    BOTTOM KNOB 4: CORRECT %";
-        lcd.drawText(h1, strlen(h1), 30, 420);
-        const char h2[] = "ADD + PAD: TIMING CORRECT    LEFT / RIGHT: SHIFT DRUM EARLIER / LATER, ADD + LEFT / RIGHT: BIG STEPS";
-        lcd.drawText(h2, strlen(h2), 30, 438);
-        lcd.setAlignment(RIGHT);
-        const char h3[] = "RHYTHM: BACK";
-        lcd.drawText(h3, strlen(h3), 930, 420);
+        static const char* const tips[] = {"PAD: SELECT DRUM", "BOTTOM K3: SWING", "BOTTOM K4: TIMING CORRECTION %", "ADD + PAD: TIMING CORRECT",
+                                           "LEFT/RIGHT: NUDGE", "ADD + LEFT/RIGHT: COARSE NUDGE", "RHYTHM: BACK"};
+        page_drawTips(tips, 7);
         pageFullRedraw = false;
     }
 
@@ -8546,7 +8531,7 @@ void Controller::page_drawSampleKnobs() {
     lcd.drawText(kHeaderStart, kMenuHeaderTextSize, kMenuHeaderX[4], kMenuHeaderY[4]);
     lcd.drawText(kHeaderEnd, kMenuHeaderTextSize, kMenuHeaderX[5], kMenuHeaderY[5]);
     lcd.drawText("DECAY     ", kMenuHeaderTextSize, kMenuHeaderX[6], kMenuHeaderY[6]);
-    lcd.drawText("MUTE GROUP", kMenuHeaderTextSize, kMenuHeaderX[7], kMenuHeaderY[7]);
+    lcd.drawText("CHOKE GROUP", 11, kMenuHeaderX[7], kMenuHeaderY[7]);
 
     lcd_setMenuSignState(CYAN);
     lcd.drawText(" MS", kMenuSignTextSize, kMenuSignBoxX[2], kMenuSignBoxY[2]);
@@ -8628,7 +8613,7 @@ void Controller::page_drawSample() {
         lcd.clearRect(kPageX, kPageY, kPageWidth, kPageHeight);
         lcd.setForeColor(kThemeLine);
         lcd.drawHLine(30, 177, 900);
-        static const char* const tips[] = {"REC: SAMPLE FROM LINE IN", "LAYER INST: EDIT AND CHOP THIS SAMPLE", "HOLD AT FULL: NO DECAY"};
+        static const char* const tips[] = {"REC: RECORD LINE IN", "LAYER INST: EDIT/CHOP SAMPLE", "HOLD AT FULL: NO DECAY"};
         page_drawTips(tips, 3);   // custom: a few tips with room between them
         pageFullRedraw = false;
         sampShown = 0xFF;
@@ -9930,16 +9915,9 @@ void Controller::page_drawSong() {
         lcd.clearRect(kPageX, kPageY, kPageWidth, kPageHeight);
         lcd.setForeColor(kThemeLine);
         lcd.drawHLine(30, 177, 900);
-        lcd.setFont(FONT_07x09);
-        lcd.setAlignment(LEFT);
-        lcd.setForeColor(kThemeHeader);
-        const char h1[] = "PADS: SEQUENCE FOR THIS STEP   PADS 1-2: 1, 3-4: 2 ... 9-10: 5   THEN ON TO THE NEXT STEP";
-        lcd.drawText(h1, strlen(h1), 30, 420);
-        const char h2[] = "LEFT / RIGHT: STEP   + / -: SEQUENCE   HOLD ADD WITH + / -: REPEATS";
-        lcd.drawText(h2, strlen(h2), 30, 438);
-        lcd.setAlignment(RIGHT);
-        const char h3[] = "SONG KEY: BACK";
-        lcd.drawText(h3, strlen(h3), 930, 438);
+        static const char* const tips[] = {"PADS 1-2: SEQ 1", "3-4: SEQ 2", "5-6: SEQ 3", "7-8: SEQ 4", "9-10: SEQ 5", "AUTO ADVANCE",
+                                           "LEFT/RIGHT: STEP", "+/-: SELECT SEQUENCE", "ADD + +/-: REPEATS", "SONG: BACK"};
+        page_drawTips(tips, 10);
         pageFullRedraw = false;
     }
     lcd_drawSongKnobs();
@@ -9956,7 +9934,7 @@ void Controller::page_drawSong() {
     for (uint8_t k = 0; k < songCount; k++) { bars += (uint32_t)((songSteps[k] >> 4) + 1) * rhythm.bar; loops += (songSteps[k] >> 4) + 1; }
     const uint32_t bpm = rhythm.tempo ? rhythm.tempo : 90;
     const uint32_t totalMs = (uint32_t)(((uint64_t)loops * songInterval * 60000ULL) / ((uint64_t)bpm * kMeasureInterval));
-    if (songCount == 0) snprintf(text, sizeof(text), "NO STEPS YET: PRESS PADS TO ADD THEM");
+    if (songCount == 0) snprintf(text, sizeof(text), "NO STEPS   PRESS A PAD TO ADD");
     else if (songMode && playActive)
         snprintf(text, sizeof(text), "STEP %u OF %u: SEQUENCE %u, %u MORE TIME%s   %lu BARS, %lu:%02lu LONG", songPlayStep + 1, songCount,
                  (songSteps[songPlayStep] & 0x0F) + 1, songRepLeft, (songRepLeft == 1) ? " " : "S", (unsigned long)bars,
@@ -10028,21 +10006,37 @@ void Controller::page_drawSong() {
     }
 }
 
-void Controller::page_drawTips(const char* const* tips_, uint8_t n_) {
-    /// @brief Custom: a page's tips along the bottom, with room between them (wraps to a second row).
+uint16_t Controller::page_tipsLayout(const char* const* tips_, uint8_t n_, uint16_t* xs_, uint16_t* ys_, uint16_t y_) {
+    /// @brief Custom: places tips left to right with wide gaps, wrapping to a second row; the gap
+    /// shrinks (56 down to 32 px) only if that is what it takes to stay within two rows. Returns rows.
+    lcd.setFont(FONT_07x09);
+    const uint16_t cw = (uint16_t)((lcd.getFontWidth() ? lcd.getFontWidth() : 7) + 2);   // character plus its spacing
+    uint16_t rows = 1;
+    for (uint16_t gap = 56; gap >= 32; gap = (uint16_t)(gap - 8)) {
+        uint16_t x = 30, y = y_;
+        rows = 1;
+        for (uint8_t k = 0; k < n_; k++) {
+            const uint16_t w = (uint16_t)(strlen(tips_[k]) * cw);
+            if ((x > 30) && (x + w > 930)) { x = 30; y = (uint16_t)(y + 16); rows++; }
+            xs_[k] = x; ys_[k] = y;
+            x = (uint16_t)(x + w + gap);
+        }
+        if (rows <= 2) break;
+    }
+    return rows;
+}
+
+void Controller::page_drawTips(const char* const* tips_, uint8_t n_, uint16_t y_) {
+    /// @brief Custom: a page's tips along the bottom in yellow, with room between them (two rows at most).
+    if (n_ > 12) n_ = 12;
+    uint16_t xs[12], ys[12];
+    page_tipsLayout(tips_, n_, xs, ys, y_);
     lcd.setBackColor(BLACK);
-    lcd.clearRect(30, 416, 905, 32);
+    lcd.clearRect(30, (uint16_t)(y_ - 4), 905, (uint16_t)(kPageY + kPageHeight - (y_ - 4)));
     lcd.setFont(FONT_07x09);
     lcd.setAlignment(LEFT);
-    lcd.setForeColor(kThemeHeader);
-    const uint16_t cw = (uint16_t)((lcd.getFontWidth() ? lcd.getFontWidth() : 7) + 2);   // character plus its spacing
-    uint16_t x = 30, y = 422;
-    for (uint8_t k = 0; k < n_; k++) {
-        const uint16_t w = (uint16_t)(strlen(tips_[k]) * cw);
-        if ((x > 30) && (x + w > 930)) { x = 30; y += 16; }
-        lcd.drawText(tips_[k], strlen(tips_[k]), x, y);
-        x = (uint16_t)(x + w + 48);
-    }
+    lcd.setForeColor(kThemeTip);
+    for (uint8_t k = 0; k < n_; k++) lcd.drawText(tips_[k], strlen(tips_[k]), xs[k], ys[k]);
 }
 
 void Controller::page_drawLevels() {
@@ -10054,7 +10048,7 @@ void Controller::page_drawLevels() {
         lcd.clearRect(kPageX, kPageY, kPageWidth, kPageHeight);
         lcd.setForeColor(kThemeLine);
         lcd.drawHLine(30, 177, 900);
-        static const char* const tips[] = {"PADS: LOUD TO SOFT", "NOTE REPEAT + PAD: ROLL AT THAT LEVEL", "SYNC: BACK"};
+        static const char* const tips[] = {"PADS: VELOCITY (LOUD -> SOFT)", "NOTE REPEAT + PAD: ROLL", "SYNC: BACK"};
         page_drawTips(tips, 3);   // custom: a few tips with room between them
         pageFullRedraw = false;
     }
@@ -10116,7 +10110,7 @@ void Controller::page_drawPitch() {
         lcd.clearRect(kPageX, kPageY, kPageWidth, kPageHeight);
         lcd.setForeColor(kThemeLine);
         lcd.drawHLine(30, 177, 900);
-        static const char* const tips[] = {"PADS: PLAY NOTES", "NOTE REPEAT + PADS: ROLLS", "ADD + PAD: ROOT ON THAT PAD", "SYNC: BACK"};
+        static const char* const tips[] = {"PADS: PLAY NOTES", "NOTE REPEAT + PADS: ROLLS", "ADD + PAD: SET ROOT", "SYNC: BACK"};
         page_drawTips(tips, 4);   // custom: a few tips with room between them
         pageFullRedraw = false;
     }
@@ -10600,13 +10594,8 @@ void Controller::page_drawReverb() {
         lcd.setAlignment(CENTER);
         const char* ticks[] = {"0", "1s", "2s", "3s", "4s"};
         for (uint8_t q = 0; q <= 4; q++) lcd.drawText(ticks[q], strlen(ticks[q]), gx + (gw * q) / 4, base + hh + 8);
-        lcd.setAlignment(LEFT);
-        lcd.setForeColor(kThemeLine);
-        const char hint[] = "PRESS REVERB AGAIN: BACK TO MAIN SCREEN";
-        lcd.drawText(hint, strlen(hint), 30, 436);
-        lcd.setAlignment(RIGHT);
-        const char hint2[] = "KNOBS: BOXES ABOVE / BELOW";
-        lcd.drawText(hint2, strlen(hint2), 930, 436);
+        static const char* const tips[] = {"REVERB: BACK TO MAIN", "KNOBS: MATCH ON-SCREEN LABELS"};
+        page_drawTips(tips, 2, 428);
         pageFullRedraw = false;
     }
 
@@ -10798,13 +10787,8 @@ void Controller::page_drawFilter(uint8_t filterNum_) {
         const char* hzl[] = {"20", "100", "1K", "10K", "20K"};
         const float hzv[] = {20, 100, 1000, 10000, 20000};
         for (uint8_t i = 0; i < 5; i++) lcd.drawText(hzl[i], strlen(hzl[i]), (i == 4) ? gx + gw : freqToX(hzv[i]), gBot + 8);
-        lcd.setAlignment(LEFT);
-        lcd.setForeColor(kThemeLine);
-        const char hint[] = "PRESS FILTER AGAIN: BACK TO MAIN SCREEN";
-        lcd.drawText(hint, strlen(hint), 30, 436);
-        lcd.setAlignment(RIGHT);
-        const char hint2[] = "KNOBS: BOXES ABOVE / BELOW";
-        lcd.drawText(hint2, strlen(hint2), 930, 436);
+        static const char* const tips[] = {"FILTER: BACK TO MAIN", "KNOBS: MATCH ON-SCREEN LABELS"};
+        page_drawTips(tips, 2, 428);
         pageFullRedraw = false;
     }
 
@@ -10953,13 +10937,8 @@ void Controller::page_drawEq() {
         const char* hzl[] = {"20", "100", "1K", "10K", "20K"};
         const float hzv[] = {20, 100, 1000, 10000, 20000};
         for (uint8_t i = 0; i < 5; i++) lcd.drawText(hzl[i], strlen(hzl[i]), (i == 4) ? gx + gw : freqToX(hzv[i]), gBot + 8);
-        lcd.setAlignment(LEFT);
-        lcd.setForeColor(kThemeLine);
-        const char hint[] = "KNOB 1: PRESET    BAND KNOBS: GAIN    HOLD ADD + BAND KNOB: FREQUENCY";
-        lcd.drawText(hint, strlen(hint), 30, 436);
-        lcd.setAlignment(RIGHT);
-        const char hint2[] = "EQ: BACK";
-        lcd.drawText(hint2, strlen(hint2), 930, 436);
+        static const char* const tips[] = {"K1: PRESET", "BAND KNOBS: GAIN", "ADD + BAND KNOB: FREQUENCY", "EQ: BACK"};
+        page_drawTips(tips, 4, 428);
         pageFullRedraw = false;
     }
 
@@ -11404,12 +11383,8 @@ void Controller::page_drawEffect(uint8_t effectNum_) {
         lcd.setForeColor(kThemeLine);
         lcd.drawHLine(30, 177, 900);
         lcd.setFont(FONT_07x09);
-        lcd.setAlignment(LEFT);
-        const char hint[] = "PRESS EFFECT AGAIN: BACK TO MAIN SCREEN";
-        lcd.drawText(hint, strlen(hint), 30, 436);
-        lcd.setAlignment(RIGHT);
-        const char hint2[] = "KNOBS: BOXES ABOVE / BELOW";
-        lcd.drawText(hint2, strlen(hint2), 930, 436);
+        static const char* const tips[] = {"EFFECT: BACK TO MAIN", "KNOBS: MATCH ON-SCREEN LABELS"};
+        page_drawTips(tips, 2, 428);
         pageFullRedraw = false;
     }
 
@@ -11493,12 +11468,9 @@ void Controller::page_drawLfo() {
         lcd.setForeColor(kThemeLine);
         lcd.drawHLine(30, 177, 900);
         lcd.setFont(FONT_07x09);
-        lcd.setAlignment(LEFT);
-        const char hint[] = "TOP KNOB 3: ROW    TOP KNOB 4: LFO 1-10    PAD: ADD / REMOVE";
-        lcd.drawText(hint, strlen(hint), 30, 438);
+        static const char* const tips[] = {"TOP K3: ROW", "TOP K4: LFO 1-10", "PAD: ADD/REMOVE", "LFO: BACK TO MAIN"};
+        page_drawTips(tips, 4);
         lcd.setAlignment(RIGHT);
-        const char hint2[] = "TAP LFO ALONE: BACK TO MAIN SCREEN";
-        lcd.drawText(hint2, strlen(hint2), 930, 438);
         lcd.setForeColor(label);
         lcd.drawText("+", 1, gx - 8, gTop);
         lcd.drawText("0", 1, gx - 8, mid - 4);
@@ -20308,7 +20280,7 @@ void Controller::newSong_key(uint8_t key_) {
                     file_saveAction();   // (its alert closes this page)
                     newSongSel = 0;
                     page_open(PAGE_NEW);
-                    snprintf(newSongMsg, sizeof(newSongMsg), "SAVED. NOW CHOOSE HOW TO START");
+                    snprintf(newSongMsg, sizeof(newSongMsg), "SAVED   CHOOSE NEW SONG TYPE");
                     pageFullRedraw = true;
                     page_markDirty(PAGE_NEW);
                     return;
@@ -20366,9 +20338,9 @@ void Controller::page_drawNew() {
     }
     static const char* const kHead[3] = {"CLEAN SLATE", "KEEP THE SOUNDS", "SAVE FIRST"};
     static const char* const kLines[3][3] = {
-        {"EMPTY PADS IN EVERY BANK", "NO HITS", "TEMPO, EFFECTS, MIXER RESET"},
-        {"SAME KIT IN BANKS A TO D", "PAD SETTINGS KEPT", "NO HITS, TEMPO KEPT"},
-        {"SAVES THIS SONG", "THEN ASKS AGAIN", ""}};
+        {"EMPTY PROJECT", "CLEAR ALL BANKS & HITS", "RESET TEMPO, FX & MIXER"},
+        {"KEEP KITS A -> D,", "PAD SETTINGS & TEMPO", "CLEAR HITS"},
+        {"SAVE CURRENT SONG", "RETURN TO NEW SONG OPTIONS", ""}};
     const uint8_t n = projectDirty ? 3 : 2;
     const uint16_t bw = 280, bh = 150, gap = 30, y0 = 200;
     for (uint8_t k = 0; k < n; k++) {
@@ -20391,7 +20363,7 @@ void Controller::page_drawNew() {
         for (uint8_t q = 0; q < 3; q++) if (kLines[k][q][0]) lcd.drawText(kLines[k][q], strlen(kLines[k][q]), x + 14, y0 + 54 + q * 20);
         lcd.setBackColor(BLACK);
     }
-    static const char* const tips[] = {"LEFT / RIGHT: CHOOSE", "CENTER: DO IT", "CLEAR: CANCEL", "ADD + FILE: OPENS THIS FROM ANYWHERE"};
+    static const char* const tips[] = {"LEFT/RIGHT: SELECT", "CENTER: CONFIRM", "CLEAR: CANCEL", "ADD + FILE: NEW SONG MENU"};
     page_drawTips(tips, 4);
 }
 

@@ -689,7 +689,8 @@ class Controller {
     void page_drawNew();
     uint8_t newSongSel = 0;
     char newSongMsg[48] = "";
-    void page_drawTips(const char* const* tips_, uint8_t n_);
+    void page_drawTips(const char* const* tips_, uint8_t n_, uint16_t y_ = 422);
+    uint16_t page_tipsLayout(const char* const* tips_, uint8_t n_, uint16_t* xs_, uint16_t* ys_, uint16_t y_);
     void chop_cutAt(uint32_t at_);
     bool chopHintShift = false;
     uint8_t chopStep = 0;        // custom editor: 0 TRIM, 1 CHOP, 2 PADS
