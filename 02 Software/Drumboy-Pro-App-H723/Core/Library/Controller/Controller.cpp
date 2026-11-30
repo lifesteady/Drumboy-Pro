@@ -1823,6 +1823,7 @@ void Controller::keyboard_action() {
                         if ((page == PAGE_CHOP) && !alertFlag && chop_key(i)) break;   // custom: Chop page keys
                         if ((page == PAGE_NEW) && !alertFlag) { newSong_key(i); break; }   // custom: New song choices
                         if ((page == PAGE_BROWSE) && !alertFlag && browse_key(i)) break;   // custom: sound browser
+                        if ((page == PAGE_MIX) && !alertFlag && mix_key(i)) break;   // custom: Mix / Sync page
                         if ((page == PAGE_SAMPLE) && (sampState == 2) && (i == KEY_CLEAR) && !alertFlag) { sampling_restart(); break; }   // custom
                         if ((page == PAGE_SAMPLE) && (sampState == 1) && (i == KEY_CLEAR) && !alertFlag) { sampState = 0; page_markDirty(PAGE_SAMPLE); pageFullRedraw = true; break; }   // custom: cancel READY
                         if ((page == PAGE_SAMPLE) && (sampState == 5) && (i == KEY_CENTER) && !alertFlag) { chopPlay = false; sampState = 6; break; }   // custom: KEEP
@@ -1922,6 +1923,7 @@ void Controller::keyboard_action() {
                                     }
                                     // custom: Song page: + / - = this step's sequence (ADD held: its repeats)
                                     if (page == PAGE_SONG) { song_knob(keyboard.shiftKeyPress ? 2 : 1, 1); break; }
+                                    if (page == PAGE_MIX) { mix_change(1); break; }   // custom
                                     switch (menu) {
                                         case FILE_MENU:
                                             file_menuUp();
@@ -1994,6 +1996,7 @@ void Controller::keyboard_action() {
                                         startDownKeyTimer();
                                     }
                                     if (page == PAGE_SONG) { song_knob(keyboard.shiftKeyPress ? 2 : 1, -1); break; }   // custom
+                                    if (page == PAGE_MIX) { mix_change(-1); break; }   // custom
                                     switch (menu) {
                                         case FILE_MENU:
                                             file_menuDown();
@@ -2829,8 +2832,8 @@ void Controller::keyboard_action() {
                                 // Custom: Mixer key cycles MIX -> METRO -> SYNC -> MIX, so the Metronome
                                 // and I/O keys can be given new jobs.
                                 if (!alertFlag) {
-                                    if (menu == MIXER_MENU) metro_select();
-                                    else if (menu == METRO_MENU) io_select();
+                                    // custom: ROUTE -> MIX / SYNC page -> ROUTE (Sync settings live on the Mix / Sync page)
+                                    if (menu == MIXER_MENU) { metro_select(); if (kMainView) { mixSel = 0; page_open(PAGE_MIX); } }
                                     else mixer_select();
                                 }
                                 break;
@@ -3060,6 +3063,7 @@ void Controller::keyboard_upLong() {
     /// @brief Handles long-press UP navigation with menu-specific guard conditions.
     /// Skips non-scrollable tabs and dispatches to the active menu handler.
     if (page == PAGE_SONG) { song_knob(keyboard.shiftKeyPress ? 2 : 1, 1); return; }   // custom
+    if (page == PAGE_MIX) { mix_change(1); return; }   // custom
 
     // 1. MENU DISPATCH
     switch (menu) {
@@ -3138,6 +3142,7 @@ void Controller::keyboard_downLong() {
 
     // 1. MENU DISPATCH
     if (page == PAGE_SONG) { song_knob(keyboard.shiftKeyPress ? 2 : 1, -1); return; }   // custom
+    if (page == PAGE_MIX) { mix_change(-1); return; }   // custom
     switch (menu) {
         case FILE_MENU:
             file_menuDown();
@@ -10527,6 +10532,9 @@ void Controller::page_draw() {
             break;
         case PAGE_BROWSE:
             page_drawBrowse();
+            break;
+        case PAGE_MIX:
+            page_drawMix();
             break;
         default:
             break;
@@ -20101,6 +20109,175 @@ bool Controller::browse_readName(const char* lib_, uint16_t idx_, char* out_) {
     return ok;
 }
 
+static void mix_trim(char* d_, const char* s_, size_t n_) {
+    while (*s_ == ' ') s_++;
+    snprintf(d_, n_, "%s", s_);
+}
+
+void Controller::mix_item(uint8_t k_, char* label_, char* value_, float* level_) {
+    /// @brief Custom Mix / Sync page: item k_'s name, value text and (faders) its level 0-1.
+    /// 0-4 faders, 5-9 the switch panel, 10-13 the Sync and MIDI row.
+    char t[24];
+    *level_ = -1.0f;
+    switch (k_) {
+        case 0: strcpy(label_, "MASTER"); snprintf(value_, 16, "%u", mixer.masterVolume); *level_ = mixer.masterVolume / 100.0f; if (mixer.masterMute) strcpy(value_, "MUTE"); break;
+        case 1: strcpy(label_, "PHONES"); mix_trim(t, kMixerHpVolumeDataLibrary[mixer.hpVolume].nameLongR, sizeof(t)); snprintf(value_, 16, "%s", t); *level_ = mixer.hpVolume / 20.0f; if (mixer.hpMute) strcpy(value_, "MUTE"); break;
+        case 2: strcpy(label_, "LINE OUT"); mix_trim(t, kMixerLoVolumeDataLibrary[mixer.loVolume].nameLongR, sizeof(t)); snprintf(value_, 16, "%s", t); *level_ = mixer.loVolume / 20.0f; if (mixer.loMute) strcpy(value_, "MUTE"); break;
+        case 3: strcpy(label_, "LINE IN"); mix_trim(t, kMixerLiVolumeDataLibrary[mixer.liVolume].nameLongR, sizeof(t)); snprintf(value_, 16, "%s", t); *level_ = mixer.liVolume / 20.0f; if (mixer.liMute) strcpy(value_, "MUTE"); break;
+        case 4: strcpy(label_, "METRONOME"); snprintf(value_, 16, "%u%%", metronome.volume); *level_ = metronome.volume / 100.0f; break;
+        case 5: strcpy(label_, "LIMITER"); mix_trim(t, kMixerLimiterDataLibrary[mixer.limiter].nameLongR, sizeof(t)); snprintf(value_, 16, "%s DB", t); break;
+        case 6: strcpy(label_, "LINE IN GOES TO"); mix_trim(value_, kMixerLiMixerInDataLibrary[mixer.liMixerIn].nameLongR, 16); break;
+        case 7: strcpy(label_, "METRONOME"); strcpy(value_, metronome.active ? "ON" : "OFF"); break;
+        case 8: strcpy(label_, "PRECOUNT"); strcpy(value_, metronome.precount ? "ON" : "OFF"); break;
+        case 9: strcpy(label_, "METRONOME SOUND"); mix_trim(value_, kMetroSampleDataLibrary[metronome.sample].nameLongR, 16); break;
+        case 10: case 11: {
+            const bool in = (k_ == 10);
+            strcpy(label_, in ? "SYNC IN" : "SYNC OUT");
+            const uint8_t m = in ? io.syncIn : io.syncOut;
+            mix_trim(t, in ? kIoSyncInDataLibrary[m].nameLongR : kIoSyncOutDataLibrary[m].nameLongR, sizeof(t));
+            const uint8_t pq = in ? io.syncInPpqn : io.syncOutPpqn;
+            if (m) snprintf(value_, 20, "%s %u PPQN", t, kIoSyncPpqnDataLibrary[(pq <= kMaxIoSyncPpqn) ? pq : 0].ppqn); else snprintf(value_, 20, "%s", t);
+            break;
+        }
+        default: {
+            const bool in = (k_ == 12);
+            strcpy(label_, in ? "MIDI IN" : "MIDI OUT");
+            const uint8_t m = in ? io.midiIn : io.midiOut;
+            mix_trim(t, kIoMidiModeDataLibrary[m].nameLongR, sizeof(t));
+            if (m) snprintf(value_, 20, "%s CH %02u", t, (in ? io.midiInChannel : io.midiOutChannel) + 1); else snprintf(value_, 20, "%s", t);
+            break;
+        }
+    }
+}
+
+void Controller::mix_change(int8_t step_) {
+    /// @brief Custom Mix / Sync page: + / - changes the selected item (ADD held: PPQN or MIDI channel).
+    auto clampStep = [&](int16_t v, int16_t lo, int16_t hi) -> int16_t { v += step_; return (v < lo) ? lo : ((v > hi) ? hi : v); };
+    const bool sh = keyboard.shiftKeyPress;
+    switch (mixSel) {
+        case 0: mixer_setMasterVolume((uint8_t)clampStep(mixer.masterVolume, kMinMixerMasterVolume, kMaxMixerMasterVolume)); break;
+        case 1: mixer_setHpVolume((uint8_t)clampStep(mixer.hpVolume, kMinMixerHpVolume, kMaxMixerHpVolume)); break;
+        case 2: mixer_setLoVolume((uint8_t)clampStep(mixer.loVolume, kMinMixerLoVolume, kMaxMixerLoVolume)); break;
+        case 3: mixer_setLiVolume((uint8_t)clampStep(mixer.liVolume, kMinMixerLiVolume, kMaxMixerLiVolume)); break;
+        case 4: metro_setVolume((uint8_t)clampStep(metronome.volume, kMinMetroVolume, kMaxMetroVolume)); break;
+        case 5: mixer_setLimiter((uint8_t)clampStep(mixer.limiter, kMinMixerLimiter, kMaxMixerLimiter)); break;
+        case 6: mixer_setLiIn((uint8_t)clampStep(mixer.liMixerIn, kMinMixerLiMixerIn, kMaxMixerLiMixerIn)); break;
+        case 7: metro_setActive(step_ > 0); break;
+        case 8: metro_setPrecount(step_ > 0); break;
+        case 9: metro_setSample((uint8_t)clampStep(metronome.sample, kMinMetroSample, kMaxMetroSample)); break;
+        case 10: if (sh) io_setSyncInPpqn((uint8_t)clampStep(io.syncInPpqn, kMinIoSyncPpqn, kMaxIoSyncPpqn)); else io_setSyncIn((uint8_t)clampStep(io.syncIn, kMinIoSyncIn, kMaxIoSyncIn)); break;
+        case 11: if (sh) io_setSyncOutPpqn((uint8_t)clampStep(io.syncOutPpqn, kMinIoSyncPpqn, kMaxIoSyncPpqn)); else io_setSyncOut((uint8_t)clampStep(io.syncOut, kMinIoSyncOut, kMaxIoSyncOut)); break;
+        case 12: if (sh) io_setMidiInChannel((uint8_t)clampStep(io.midiInChannel, kMinIoMidiChannel, kMaxIoMidiChannel)); else io_setMidiIn((uint8_t)clampStep(io.midiIn, kMinIoMidiIn, kMaxIoMidiIn)); break;
+        default: if (sh) io_setMidiOutChannel((uint8_t)clampStep(io.midiOutChannel, kMinIoMidiChannel, kMaxIoMidiChannel)); else io_setMidiOut((uint8_t)clampStep(io.midiOut, kMinIoMidiOut, kMaxIoMidiOut)); break;
+    }
+    page_markDirty(PAGE_MIX);
+}
+
+bool Controller::mix_key(uint8_t key_) {
+    /// @brief Custom Mix / Sync page keys: LEFT / RIGHT select, CENTER switches ON / OFF items.
+    /// (+ / - are handled with the other up / down keys so holding them repeats.)
+    switch (key_) {
+        case KEY_LEFT: mixSel = (uint8_t)((mixSel + 13) % 14); break;
+        case KEY_RIGHT: mixSel = (uint8_t)((mixSel + 1) % 14); break;
+        case KEY_CENTER:
+            if (mixSel == 7) metro_setActive(!metronome.active);
+            else if (mixSel == 8) metro_setPrecount(!metronome.precount);
+            else return false;
+            break;
+        default: return false;
+    }
+    page_markDirty(PAGE_MIX);
+    return true;
+}
+
+void Controller::page_drawMix() {
+    /// @brief Custom Mix / Sync page (Mixer key twice): five faders, a panel of switches, and the
+    /// Sync and MIDI row. The selected item is framed in amber; its name and value are on the summary line.
+    static const uint16_t fx0 = 30, fw = 108, fgap = 10, top = 186, fbot = 362;     // fader strips
+    static const uint16_t px = 630, pw = 300, rowH = 35;                             // switch panel
+    static const uint16_t sy = 372, sh = 34, sw = 217, sgap = 11;                    // sync row
+    char lab[24], val[24], text[64];
+    float lv;
+    static char prevVal[14][24];
+    static int8_t prevSel = -1;
+    lcd.setBackColor(BLACK);
+    if (pageFullRedraw) {
+        pageFullRedraw = false;
+        memset(prevVal, 0, sizeof(prevVal));
+        prevSel = -1;
+        lcd.clearRect(kPageX, kPageY, kPageWidth, kPageHeight);
+        lcd.setFont(FONT_14x18);
+        lcd.setAlignment(LEFT);
+        lcd.setForeColor(kThemeAccent);
+        lcd.drawText("MIX / SYNC", 10, 30, 133);
+        lcd.setForeColor(kThemeLine);
+        lcd.drawHLine(30, 177, 900);
+        static const char* const tips[] = {"LEFT/RIGHT: SELECT", "+/-: CHANGE", "ADD + +/-: PPQN / MIDI CHANNEL", "CENTER: ON/OFF", "MIXER: BACK TO ROUTE"};
+        page_drawTips(tips, 5, 422);
+    }
+    mix_item(mixSel, lab, val, &lv);
+    snprintf(text, sizeof(text), "%s   %s", lab, val);
+    page_drawSummary(text, (uint8_t)strlen(lab), kThemeAmber);
+
+    for (uint8_t k = 0; k < 14; k++) {
+        const bool sel = (k == mixSel);
+        const RGB16Color frame = sel ? kThemeAmber : kThemeLine;
+        const RGB16Color fill = sel ? page_mix(BLACK, kThemeAmber, 0.12f) : BLACK;
+        mix_item(k, lab, val, &lv);
+        // only what changed: its value, or it gained / lost the selection
+        const bool selChanged = (prevSel < 0) || (k == mixSel) != ((int8_t)k == prevSel);
+        if (!selChanged && (strcmp(prevVal[k], val) == 0)) continue;
+        snprintf(prevVal[k], sizeof(prevVal[k]), "%s", val);
+        uint16_t x, y, w, h;
+        if (k < 5) { x = (uint16_t)(fx0 + k * (fw + fgap)); y = top; w = fw; h = (uint16_t)(fbot - top); }
+        else if (k < 10) { x = px; y = (uint16_t)(top + (k - 5) * rowH); w = pw; h = (uint16_t)(rowH - 2); }
+        else { x = (uint16_t)(30 + (k - 10) * (sw + sgap)); y = sy; w = sw; h = sh; }
+        lcd.setForeColor(fill);
+        lcd.fillRect(x + 1, y + 1, w - 2, h - 2);
+        lcd.setForeColor(frame);
+        lcd.drawRect(x, y, w, h);
+        lcd.setBackColor(fill);
+        if (k < 5) {
+            // label, track, level, fader cap, value
+            lcd.setFont(FONT_07x09);
+            lcd.setAlignment(CENTER);
+            lcd.setForeColor(sel ? kThemeAmber : kThemeHeader);
+            lcd.drawText(lab, strlen(lab), x + w / 2, y + 8);
+            const uint16_t tx = (uint16_t)(x + w / 2 - 5), ty = (uint16_t)(y + 26), th = 110;
+            const uint16_t lh = (uint16_t)(th * ((lv < 0.0f) ? 0.0f : ((lv > 1.0f) ? 1.0f : lv)));
+            lcd.setForeColor(page_mix(BLACK, kThemeLine, 0.6f));
+            lcd.fillRect(tx, ty, 10, th);
+            lcd.setForeColor(sel ? kThemeAccent : kThemeMid);
+            if (lh) lcd.fillRect(tx, (uint16_t)(ty + th - lh), 10, lh);
+            lcd.setForeColor(kThemePale);
+            lcd.fillRect((uint16_t)(tx - 9), (uint16_t)(ty + th - lh - 3), 28, 6);
+            lcd.setFont(FONT_10x14);
+            lcd.setForeColor(sel ? WHITE : kThemeInk);
+            lcd.drawText(val, strlen(val), x + w / 2, y + h - 24);
+        } else if (k < 10) {
+            lcd.setFont(FONT_07x09);
+            lcd.setAlignment(LEFT);
+            lcd.setForeColor(sel ? kThemeAmber : kThemeHeader);
+            lcd.drawText(lab, strlen(lab), x + 12, y + 12);
+            lcd.setFont(FONT_10x14);
+            lcd.setAlignment(RIGHT);
+            lcd.setForeColor(sel ? WHITE : kThemeInk);
+            lcd.drawText(val, strlen(val), x + w - 12, y + 9);
+        } else {
+            lcd.setFont(FONT_07x09);
+            lcd.setAlignment(LEFT);
+            lcd.setForeColor(sel ? kThemeAmber : kThemeHeader);
+            lcd.drawText(lab, strlen(lab), x + 10, y + 4);
+            lcd.setFont(FONT_10x14);
+            lcd.setForeColor(sel ? WHITE : kThemeInk);
+            lcd.drawText(val, strlen(val), x + 10, y + 15);
+        }
+        lcd.setBackColor(BLACK);
+    }
+    prevSel = (int8_t)mixSel;
+    lcd.setAlignment(LEFT);
+}
+
 void Controller::page_drawBrowse() {
     /// @brief Custom sound browser: the folder list and the selected folder's sounds, 9 rows each,
     /// the highlighted row lit, the drum's current sound in amber. Names are read only when a list scrolls.
@@ -21077,6 +21254,7 @@ void Controller::mixer_menuDown() {
 }
 
 void Controller::mixer_setMasterVolume(uint8_t volume_) {
+    page_markDirty(PAGE_MIX);   // custom: Mix / Sync page follows the knobs
     /// @brief Applies master volume change and starts smooth gain transition.
 
     // 1. INPUT VALIDATION
@@ -21103,6 +21281,7 @@ void Controller::mixer_setMasterVolume(uint8_t volume_) {
 }
 
 void Controller::mixer_setHpVolume(uint8_t volume_) {
+    page_markDirty(PAGE_MIX);   // custom: Mix / Sync page follows the knobs
     /// @brief Sets headphone output volume and propagates update to DAC/UI state.
 
     // 1. INPUT VALIDATION
@@ -21128,6 +21307,7 @@ void Controller::mixer_setHpVolume(uint8_t volume_) {
 }
 
 void Controller::mixer_setLoVolume(uint8_t volume_) {
+    page_markDirty(PAGE_MIX);   // custom: Mix / Sync page follows the knobs
     /// @brief Sets line-out volume and propagates update to DAC/UI state.
 
     // 1. INPUT VALIDATION
@@ -21153,6 +21333,7 @@ void Controller::mixer_setLoVolume(uint8_t volume_) {
 }
 
 void Controller::mixer_setLiVolume(uint8_t volume_) {
+    page_markDirty(PAGE_MIX);   // custom: Mix / Sync page follows the knobs
     /// @brief Sets line-in return volume for mixer path and refreshes UI state.
 
     // 1. INPUT VALIDATION
@@ -21177,6 +21358,7 @@ void Controller::mixer_setLiVolume(uint8_t volume_) {
 }
 
 void Controller::mixer_setLiIn(uint8_t mode_) {
+    page_markDirty(PAGE_MIX);   // custom: Mix / Sync page follows the knobs
     /// @brief Sets line-in routing destination in mixer signal chain.
 
     // 1. INPUT VALIDATION
@@ -21262,6 +21444,7 @@ void Controller::mixer_setPan(uint8_t pan_) {
 }
 
 void Controller::mixer_setLimiter(uint8_t limiter_) {
+    page_markDirty(PAGE_MIX);   // custom: Mix / Sync page follows the knobs
     /// @brief Sets limiter threshold/index and refreshes dependent UI/global state.
 
     // 1. INPUT VALIDATION
@@ -21308,6 +21491,7 @@ void Controller::mixer_setNormalize(bool active_) {
 }
 
 void Controller::mixer_setMasterMute(bool mute_) {
+    page_markDirty(PAGE_MIX);   // custom: Mix / Sync page follows the knobs
     /// @brief Updates master mute state only when value changes.
 
     // 1. CHANGE DETECTION
@@ -21332,6 +21516,7 @@ void Controller::mixer_setMasterMute(bool mute_) {
 }
 
 void Controller::mixer_setHpMute(bool mute_) {
+    page_markDirty(PAGE_MIX);   // custom: Mix / Sync page follows the knobs
     /// @brief Updates headphone mute state and synchronizes DAC mute gate.
 
     // 1. CHANGE DETECTION
@@ -21363,6 +21548,7 @@ void Controller::mixer_setHpMute(bool mute_) {
 }
 
 void Controller::mixer_setLoMute(bool mute_) {
+    page_markDirty(PAGE_MIX);   // custom: Mix / Sync page follows the knobs
     /// @brief Updates line-out mute state and synchronizes DAC mute gate.
 
     // 1. CHANGE DETECTION
@@ -21394,6 +21580,7 @@ void Controller::mixer_setLoMute(bool mute_) {
 }
 
 void Controller::mixer_setLiMute(bool mute_) {
+    page_markDirty(PAGE_MIX);   // custom: Mix / Sync page follows the knobs
     /// @brief Updates line-in mute state and toggles DAC input path accordingly.
 
     // 1. CHANGE DETECTION
@@ -21995,6 +22182,7 @@ void Controller::metro_menuDown() {
 }
 
 void Controller::metro_setActive(bool active_) {
+    page_markDirty(PAGE_MIX);   // custom: Mix / Sync page follows the knobs
     /// @brief Sets metronome active state and refreshes dependent UI/global state.
 
     // 1. DATA UPDATE
@@ -22015,6 +22203,7 @@ void Controller::metro_setActive(bool active_) {
 }
 
 void Controller::metro_setPrecount(bool precount_) {
+    page_markDirty(PAGE_MIX);   // custom: Mix / Sync page follows the knobs
     /// @brief Sets metronome precount state and recalculates song interval timing.
 
     // 1. DATA & TIMING UPDATE
@@ -22036,6 +22225,7 @@ void Controller::metro_setPrecount(bool precount_) {
 }
 
 void Controller::metro_setSample(uint8_t sample_) {
+    page_markDirty(PAGE_MIX);   // custom: Mix / Sync page follows the knobs
     /// @brief Sets metronome sample index and refreshes dependent UI/global state.
 
     // 1. INPUT VALIDATION
@@ -22060,6 +22250,7 @@ void Controller::metro_setSample(uint8_t sample_) {
 }
 
 void Controller::metro_setVolume(uint8_t volume_) {
+    page_markDirty(PAGE_MIX);   // custom: Mix / Sync page follows the knobs
     /// @brief Sets metronome volume index and starts smooth gain transition.
 
     // 1. INPUT VALIDATION
@@ -22318,6 +22509,7 @@ void Controller::io_menuDown() {
 }
 
 void Controller::io_setSyncIn(uint8_t mode_) {
+    page_markDirty(PAGE_MIX);   // custom: Mix / Sync page follows the knobs
     /// @brief Sets Sync-In mode and recomputes master/slave clock role.
 
     if (mode_ > kMaxIoSyncIn) mode_ = kMaxIoSyncIn;
@@ -22400,6 +22592,7 @@ void Controller::io_setSyncIn(uint8_t mode_) {
 }
 
 void Controller::io_setSyncInPpqn(uint8_t ppqnIdx_) {
+    page_markDirty(PAGE_MIX);   // custom: Mix / Sync page follows the knobs
     /// @brief Sets Sync-In PPQN index and refreshes the display.
     if ((ppqnIdx_ >= kMinIoSyncPpqn) && (ppqnIdx_ <= kMaxIoSyncPpqn)) {
         io.syncInPpqn = ppqnIdx_;
@@ -22416,6 +22609,7 @@ void Controller::io_setSyncInPpqn(uint8_t ppqnIdx_) {
 }
 
 void Controller::io_setSyncOut(uint8_t mode_) {
+    page_markDirty(PAGE_MIX);   // custom: Mix / Sync page follows the knobs
     /// @brief Sets Sync-Out mode, updates hardware line state, and recomputes clock role.
 
     if (mode_ > kMaxIoSyncOut) mode_ = kMaxIoSyncOut;
@@ -22501,6 +22695,7 @@ void Controller::io_setSyncOut(uint8_t mode_) {
 }
 
 void Controller::io_setSyncOutPpqn(uint8_t ppqnIdx_) {
+    page_markDirty(PAGE_MIX);   // custom: Mix / Sync page follows the knobs
     /// @brief Sets Sync-Out PPQN index and refreshes the display.
     if ((ppqnIdx_ >= kMinIoSyncPpqn) && (ppqnIdx_ <= kMaxIoSyncPpqn)) {
         uint8_t effectivePpqnIdx = ppqnIdx_;
@@ -22527,6 +22722,7 @@ void Controller::io_setSyncOutPpqn(uint8_t ppqnIdx_) {
 }
 
 void Controller::io_setMidiIn(uint8_t mode_) {
+    page_markDirty(PAGE_MIX);   // custom: Mix / Sync page follows the knobs
     /// @brief Sets MIDI input mode and derives clock/transport/notes receive flags.
 
     // 1. INPUT VALIDATION
@@ -22594,6 +22790,7 @@ void Controller::io_setMidiIn(uint8_t mode_) {
 }
 
 void Controller::io_setMidiOut(uint8_t mode_) {
+    page_markDirty(PAGE_MIX);   // custom: Mix / Sync page follows the knobs
     /// @brief Sets MIDI output mode and derives clock/transport/notes transmit flags.
 
     // 1. INPUT VALIDATION
@@ -22623,6 +22820,7 @@ void Controller::io_setMidiOut(uint8_t mode_) {
 }
 
 void Controller::io_setMidiInChannel(uint8_t channel_) {
+    page_markDirty(PAGE_MIX);   // custom: Mix / Sync page follows the knobs
     /// @brief Sets MIDI input channel (0-based internally, 1-16 displayed).
 
     // 1. INPUT VALIDATION
@@ -22644,6 +22842,7 @@ void Controller::io_setMidiInChannel(uint8_t channel_) {
 }
 
 void Controller::io_setMidiOutChannel(uint8_t channel_) {
+    page_markDirty(PAGE_MIX);   // custom: Mix / Sync page follows the knobs
     /// @brief Sets MIDI output channel (0-based internally, 1-16 displayed).
 
     // 1. INPUT VALIDATION

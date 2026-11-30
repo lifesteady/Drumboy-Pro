@@ -677,6 +677,12 @@ class Controller {
     void browse_open();
     void browse_close(bool keep_);
     bool browse_key(uint8_t key_);
+    // custom: Mix / Sync page
+    uint8_t mixSel = 0;           // selected item 0-13
+    void page_drawMix();
+    bool mix_key(uint8_t key_);
+    void mix_change(int8_t step_);
+    void mix_item(uint8_t k_, char* label_, char* value_, float* level_);
     bool browse_readName(const char* lib_, uint16_t idx_, char* out_);
     void page_drawBrowse();
     PageView browsePrev = PAGE_NONE;

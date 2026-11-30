@@ -2370,7 +2370,8 @@ typedef enum {
     PAGE_SONG                                       = 0x0D,  // Song key tapped alone: chain the 5 song banks into a song
     PAGE_CHOP                                       = 0x0E,  // after sampling / ADD + REC on the Sample page: slice a take onto pads
     PAGE_NEW                                        = 0x0F,  // custom: ADD + FILE / File > NEW: clean slate, keep the sounds, save first
-    PAGE_BROWSE                                     = 0x10   // custom: turning INST / SAMPLE shows the folders and their sounds
+    PAGE_BROWSE                                     = 0x10,  // custom: turning INST / SAMPLE shows the folders and their sounds
+    PAGE_MIX                                        = 0x11   // custom: Mixer key twice: volumes as faders, metronome, sync and MIDI
 } PageView;
 
 // Custom Pitch mode: scales (semitone steps from the root). Pads 1-10 climb the scale from the root.
@@ -2429,7 +2430,7 @@ const uint16_t kPageMfpWidth                        = 61;
 const uint16_t kPageMfpHeight                       = 11;
 
 // Shown on the boot screen so it's always clear which build is running.
-const char kFirmwareBootText[]                      = "[ CUSTOM FW V3.72 | ANALYZING SDCARD ]";
+const char kFirmwareBootText[]                      = "[ CUSTOM FW V3.73 | ANALYZING SDCARD ]";
 
 const uint8_t kMinSwing                             = 50;
 const uint8_t kMaxSwing                             = 75;
