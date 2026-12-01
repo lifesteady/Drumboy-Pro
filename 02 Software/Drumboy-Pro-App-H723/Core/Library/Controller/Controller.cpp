@@ -6483,6 +6483,13 @@ void Controller::sampling_knob(uint8_t function_, int8_t step_) {
         if (v < kMinMixerLiVolume) v = kMinMixerLiVolume;
         if (v > kMaxMixerLiVolume) v = kMaxMixerLiVolume;
         if (v != mixer.liVolume) { mixer_setLiVolume((uint8_t)v); sampling_drawKnobs(false); }
+        return;
+    }
+    if (function_ == kSamplePageFunctions[2]) {   // custom: knob 3 INPUT - L + R / LEFT / RIGHT
+        int8_t v = (int8_t)liSide + step_;
+        if (v < 0) v = 0;
+        if (v > 2) v = 2;
+        if (v != (int8_t)liSide) { liSide = (uint8_t)v; sampling_drawKnobs(false); }
     }
 }
 
@@ -6503,7 +6510,7 @@ void Controller::sampling_drawKnobs(bool full_) {
         }
     }
     lcd_setMenuHeaderState(CYAN);
-    for (uint8_t k = 0; k < 8; k++) lcd.drawText((k == 0) ? "SPEED       " : ((k == 1) ? "INPUT LEVEL " : "            "), 12, kMenuHeaderX[k], kMenuHeaderY[k]);
+    for (uint8_t k = 0; k < 8; k++) lcd.drawText((k == 0) ? "SPEED       " : ((k == 1) ? "INPUT LEVEL " : ((k == 2) ? "INPUT       " : "            ")), 12, kMenuHeaderX[k], kMenuHeaderY[k]);
     lcd_setMenuSignState(CYAN);
     for (uint8_t k = 0; k < 8; k++) lcd.drawText("   ", kMenuSignTextSize, kMenuSignBoxX[k], kMenuSignBoxY[k]);
     lcd_setMenuTextState(WHITE);
@@ -6513,7 +6520,11 @@ void Controller::sampling_drawKnobs(bool full_) {
     lcd.drawText(kSpeed[sampSpeed % 3], kMenuDataTextSize, kMenuDataX[0], kMenuDataY[0]);
     lcd_setMenuDataState(WHITE);
     lcd.drawText(kMixerLiVolumeDataLibrary[mixer.liVolume].nameLongR, kMenuDataTextSize, kMenuDataX[1], kMenuDataY[1]);
-    for (uint8_t k = 2; k < 8; k++) lcd.drawText("          ", kMenuDataTextSize, kMenuDataX[k], kMenuDataY[k]);
+    {
+        static const char* const kSide[3] = {"     L + R", "      LEFT", "     RIGHT"};
+        lcd.drawText(kSide[liSide % 3], kMenuDataTextSize, kMenuDataX[2], kMenuDataY[2]);
+    }
+    for (uint8_t k = 3; k < 8; k++) lcd.drawText("          ", kMenuDataTextSize, kMenuDataX[k], kMenuDataY[k]);
     sampKnobsShown = true;
     lcd.setProtect(true, kPageX, kPageY, kPageWidth, kPageHeight);
     lcd.setFont(f);
@@ -31230,7 +31241,12 @@ void Controller::processAudioReceive(uint32_t* inputBuffer_) {
     for (uint16_t i = 0; i < I2S_BLOCK_SIZE; i++) {
         int32_t rawL = static_cast<int32_t>(inputBuffer_[i * 2]);
         int32_t rawR = static_cast<int32_t>(inputBuffer_[i * 2 + 1]);
-        float rawSignal = (static_cast<float>(rawL) + static_cast<float>(rawR)) * LINE_IN_INPUT_SCALE;
+        // custom: INPUT - both sides summed (mono sources), or one side only (twice as loud, so a
+        // mono source on one side comes in at the same level)
+        const uint8_t side = liSide;
+        float rawSignal = (side == 1) ? (2.0f * static_cast<float>(rawL) * LINE_IN_INPUT_SCALE)
+                        : ((side == 2) ? (2.0f * static_cast<float>(rawR) * LINE_IN_INPUT_SCALE)
+                                       : ((static_cast<float>(rawL) + static_cast<float>(rawR)) * LINE_IN_INPUT_SCALE));
 
         // stage 0: dc blocker (high-pass filter at ~5hz)
         float signal = rawSignal - dcX1 + (0.995f * dcY1);

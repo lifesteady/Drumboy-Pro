@@ -712,6 +712,7 @@ class Controller {
     int8_t echoDrum = 0;                         // drum the DRUM SEND knob changes
     volatile bool echoCleared = false;           // echo buffer zeroed (main loop, once)
     bool echoKnobsDrawn = false;
+    volatile uint8_t liSide = 0;                 // custom: Line In - 0 L + R (mono), 1 LEFT only, 2 RIGHT only
     void echo_knob(uint8_t k_, int8_t step_);
     void echo_drawKnobs(bool full_);
     void page_drawEcho();
