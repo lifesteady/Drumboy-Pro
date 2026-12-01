@@ -3749,6 +3749,7 @@ void Controller::encoder_setGlobalFunction(uint8_t bankNum_, uint8_t encoderNum_
 void Controller::encoder_incValue(uint8_t encoderNum_) {
     if (page == PAGE_PERFORM) { perform_knob(encoderNum_, 1); return; }   // custom: PERFORM knobs
     if (page == PAGE_ECHO) { echo_knob(encoderNum_, 1); return; }         // custom: ECHO knobs
+    if (page == PAGE_GROOVE) { groove_pageKnob(encoderNum_, 1); return; } // custom: GROOVE knobs
     if ((page == PAGE_SAMPLE) && (sampState != 0)) { sampling_knob(encoder[encoderNum_].function, 1); return; }   // custom: while sampling, the knobs are SPEED / INPUT LEVEL
     if ((menu == LAYER_INST_0_MENU || menu == LAYER_INST_1_MENU || menu == LAYER_INST_2_MENU) && (page != PAGE_BROWSE) && (page != PAGE_CHOP) && (sampState == 0) && !alertFlag &&
         ((encoder[encoderNum_].function == ENC_INST_0_INST) || (encoder[encoderNum_].function == ENC_INST_1_INST) || (encoder[encoderNum_].function == ENC_INST_2_INST) ||
@@ -4418,6 +4419,7 @@ void Controller::encoder_incValue(uint8_t encoderNum_) {
 void Controller::encoder_decValue(uint8_t encoderNum_) {
     if (page == PAGE_PERFORM) { perform_knob(encoderNum_, -1); return; }   // custom: PERFORM knobs
     if (page == PAGE_ECHO) { echo_knob(encoderNum_, -1); return; }         // custom: ECHO knobs
+    if (page == PAGE_GROOVE) { groove_pageKnob(encoderNum_, -1); return; } // custom: GROOVE knobs
     if ((page == PAGE_SAMPLE) && (sampState != 0)) { sampling_knob(encoder[encoderNum_].function, -1); return; }   // custom: while sampling, the knobs are SPEED / INPUT LEVEL
     if ((menu == LAYER_INST_0_MENU || menu == LAYER_INST_1_MENU || menu == LAYER_INST_2_MENU) && (page != PAGE_BROWSE) && (page != PAGE_CHOP) && (sampState == 0) && !alertFlag &&
         ((encoder[encoderNum_].function == ENC_INST_0_INST) || (encoder[encoderNum_].function == ENC_INST_1_INST) || (encoder[encoderNum_].function == ENC_INST_2_INST) ||
@@ -8307,11 +8309,10 @@ void Controller::groove_timingCorrect(uint8_t layerNum_) {
     /// @brief Moves every hit of one drum (current song bank) toward the nearest QUANTIZE grid
     /// line by grooveCorrect %. 100 % = fully on the grid. One undo step.
     if (layerNum_ >= kLayerLibrarySize) return;
-    if (rhythm.quantize == kQuantizeOff) {
-        snprintf(grooveMessage, sizeof(grooveMessage), "QUANTIZE IS OFF: SET IT TO A GRID FIRST");
-        page_markDirty(PAGE_GROOVE);
-        return;
-    }
+    // custom: its own grid (CORRECT GRID) and only the bars FROM BAR - TO BAR
+    const uint8_t bars = rhythm.bar ? rhythm.bar : 1;
+    const uint8_t fromB = (grooveFrom >= 1) ? grooveFrom : 1;
+    const uint8_t toB = (grooveTo == 0 || grooveTo > bars) ? bars : grooveTo;
     Bank& bank = layerLibrary[layerNum_].bankLibrary[activeSongBank];
     if (bank.lastActiveBeatNum == -1) {
         snprintf(grooveMessage, sizeof(grooveMessage), "DRUM %02u HAS NO HITS IN THIS SEQUENCE", layerNum_ + 1);
@@ -8325,7 +8326,9 @@ void Controller::groove_timingCorrect(uint8_t layerNum_) {
         Beat& beat = bank.beatLibrary[j];
         if (!beat.getActive()) continue;
         const int32_t start = beat.getStartInterval();
-        int32_t target = rhythm_snapToGrid((uint16_t)start);
+        const uint8_t barOf = (uint8_t)(start / (barInterval ? barInterval : 1)) + 1;
+        if ((barOf < fromB) || (barOf > toB)) continue;   // custom: outside the chosen bars
+        int32_t target = groove_snap((uint16_t)start);
         if (target >= (int32_t)songInterval) target = (int32_t)songInterval - 1;   // never past the loop end
         const int32_t delta = target - start;
         int32_t moveBy = (delta * (int32_t)grooveCorrect) / 100;
@@ -8340,9 +8343,9 @@ void Controller::groove_timingCorrect(uint8_t layerNum_) {
     HAL_NVIC_EnableIRQ(TIM15_IRQn);
 
     lcd_drawSong(layerNum_, activeSongBank);
-    const char* q = kQuantizeDataLibrary[rhythm.quantize].nameLongR;
+    const char* q = kQuantizeDataLibrary[grooveGrid].nameLongR;
     while (*q == ' ') q++;
-    snprintf(grooveMessage, sizeof(grooveMessage), "DRUM %02u: %u HITS MOVED %u%% TOWARD %s", layerNum_ + 1, moved, grooveCorrect, q);
+    snprintf(grooveMessage, sizeof(grooveMessage), "DRUM %02u: %u HITS IN BARS %u-%u MOVED %u%% TOWARD %s", layerNum_ + 1, moved, fromB, toB, grooveCorrect, q);
     undo_showText("FIX  ");
     page_markDirty(PAGE_GROOVE);
 }
@@ -8398,6 +8401,176 @@ void Controller::groove_shift(uint8_t layerNum_, bool later_, bool big_) {
     page_markDirty(PAGE_GROOVE);
 }
 
+uint16_t Controller::groove_snap(uint16_t interval_) {
+    /// @brief Custom: nearest point of the CORRECT GRID (straight or triplet).
+    const uint8_t q = (grooveGrid < kQuantizeOff) ? grooveGrid : 2;
+    const float step = kQuantizeInterval[q];
+    int32_t index = (int32_t)(((float)interval_ / step) + 0.5f);
+    if (index < 0) index = 0;
+    float snapped = ((float)index * step) + 0.5f;
+    if (snapped > 65535.0f) snapped = 65535.0f;
+    return (uint16_t)snapped;
+}
+
+void Controller::groove_pageKnob(uint8_t k_, int8_t step_) {
+    /// @brief Custom: knobs with the Groove page up. Top: SWING, SWING GRID, DRUM SWING, QUANTIZE.
+    /// Bottom: CORRECT GRID, FROM BAR, TO BAR, STRENGTH.
+    const uint8_t bars = rhythm.bar ? rhythm.bar : 1;
+    if ((grooveTo == 0) || (grooveTo > bars)) grooveTo = bars;
+    if (grooveFrom < 1) grooveFrom = 1;
+    if (grooveFrom > grooveTo) grooveFrom = grooveTo;
+    auto cl = [&](int16_t v, int16_t lo, int16_t hi) { return (v < lo) ? lo : ((v > hi) ? hi : v); };
+    switch (k_) {
+        case 0: rhythm_setSwing((uint8_t)cl((int16_t)rhythm.swing + step_, kMinSwing, kMaxSwing)); break;
+        case 1: rhythm_setSwingGrid((uint8_t)cl((int16_t)rhythm.swingGrid + step_, 0, kMaxSwingGrid)); break;
+        case 2: groove_setDrumSwing(grooveLayer, (int16_t)layerLibrary[grooveLayer].swingExtra + step_); break;
+        case 3: rhythm_setQuantize((uint8_t)cl((int16_t)rhythm.quantize + step_, kMinQuantize, kMaxQuantize)); break;
+        case 4: grooveGrid = (uint8_t)cl((int16_t)grooveGrid + step_, 0, kQuantizeOff - 1); break;
+        case 5: grooveFrom = (uint8_t)cl((int16_t)grooveFrom + step_, 1, grooveTo); break;
+        case 6: grooveTo = (uint8_t)cl((int16_t)grooveTo + step_, grooveFrom, bars); break;
+        case 7: grooveCorrect = (uint8_t)cl((int16_t)grooveCorrect + step_ * kCorrectStep, kCorrectStep, 100); break;
+    }
+    lcd.setProtect(false);
+    groove_drawKnobs(false);   // (the stock Rhythm setters may have drawn their own box values)
+    lcd.setProtect(true, kPageX, kPageY, kPageWidth, kPageHeight);
+    page_markDirty(PAGE_GROOVE);
+}
+
+void Controller::groove_drawKnobs(bool full_) {
+    /// @brief Custom: the 8 knob boxes while the Groove page is up.
+    if (page != PAGE_GROOVE) return;
+    lcd.setBackColor(BLACK);
+    if (full_) for (uint8_t k = 0; k < 8; k++) lcd.clearRect(kMenuLineX[k] + 2, kMenuHeaderY[k], 170, (kMenuDataY[k] + 16) - kMenuHeaderY[k]);
+    static const char* const kH[8] = {"SWING       ", "SWING GRID  ", "DRUM SWING  ", "QUANTIZE    ", "CORRECT GRID", "FROM BAR    ", "TO BAR      ", "STRENGTH    "};
+    lcd_setMenuHeaderState(CYAN);
+    for (uint8_t k = 0; k < 8; k++) lcd.drawText(kH[k], 12, kMenuHeaderX[k], kMenuHeaderY[k]);
+    lcd_setMenuSignState(CYAN);
+    for (uint8_t k = 0; k < 8; k++) lcd.drawText("   ", kMenuSignTextSize, kMenuSignBoxX[k], kMenuSignBoxY[k]);
+    lcd_setMenuTextState(WHITE);
+    lcd.setAlignment(LEFT);
+    for (uint8_t k = 0; k < 8; k++) lcd.drawText("      ", 6, kMenuHeaderX[k], kMenuSignBoxY[k]);
+    lcd_setMenuDataState(WHITE);
+    char t[24], v[24];
+    auto put = [&](uint8_t k, const char* s_) { snprintf(t, sizeof(t), "%13s", s_); lcd.drawText(t, 13, kMenuDataX[k], kMenuDataY[k]); };
+    auto trim = [](const char* s_) { while (*s_ == ' ') s_++; return s_; };
+    const uint8_t bars = rhythm.bar ? rhythm.bar : 1;
+    const uint8_t toB = (grooveTo == 0 || grooveTo > bars) ? bars : grooveTo;
+    snprintf(v, sizeof(v), "%u%%", (rhythm.swing >= kMinSwing) ? rhythm.swing : kMinSwing); put(0, v);
+    put(1, trim(kSwingGridName[(rhythm.swingGrid <= kMaxSwingGrid) ? rhythm.swingGrid : 0]));
+    snprintf(v, sizeof(v), "%02u  +%u", grooveLayer + 1, layerLibrary[grooveLayer].swingExtra); put(2, v);
+    put(3, trim(kQuantizeDataLibrary[(rhythm.quantize <= kMaxQuantize) ? rhythm.quantize : kInitialQuantize].nameLongR));
+    put(4, trim(kQuantizeDataLibrary[(grooveGrid < kQuantizeOff) ? grooveGrid : 2].nameLongR));
+    snprintf(v, sizeof(v), "%u", (grooveFrom >= 1) ? grooveFrom : 1); put(5, v);
+    snprintf(v, sizeof(v), "%u", toB); put(6, v);
+    snprintf(v, sizeof(v), "%u%%", grooveCorrect); put(7, v);
+    grooveKnobsShown = true;
+}
+
+void Controller::groove_drawLane(bool force_) {
+    /// @brief Custom: the selected drum across the whole sequence. Inside the chosen bars (amber
+    /// frame) each hit shows where it is now (grey) and where Timing Correct will put it (orange),
+    /// with a yellow line between; outside them the hits stay amber and don't move.
+    const uint16_t lx = 90, ly = 300, lw = 840, lh = 72;
+    if (songInterval == 0) return;
+    Bank& bank = layerLibrary[grooveLayer].bankLibrary[activeSongBank];
+    const uint8_t bars = rhythm.bar ? rhythm.bar : 1;
+    const uint8_t fromB = (grooveFrom >= 1) ? grooveFrom : 1;
+    const uint8_t toB = (grooveTo == 0 || grooveTo > bars) ? bars : grooveTo;
+    // fingerprint: redraw only when something it shows changes
+    uint32_t sig = 2166136261u;
+    auto mix = [&](uint32_t v) { sig = (sig ^ v) * 16777619u; };
+    mix(grooveLayer); mix(activeSongBank); mix(fromB); mix(toB); mix(grooveGrid); mix(grooveCorrect); mix(songInterval); mix(barInterval);
+    for (int16_t j = 0; j <= bank.lastActiveBeatNum; j++) {
+        const Beat& b = bank.beatLibrary[j];
+        if (b.getActive()) { mix(b.getStartInterval()); mix(b.getVel()); }
+    }
+    static uint32_t drawn = 0;
+    if (!force_ && (sig == drawn)) return;
+    drawn = sig;
+    static uint8_t now[840], to[840], out[840];   // velocity 1-16 per column (0 = none)
+    static uint8_t span[840];                      // 0 = no move, else 1 + the column where it's going (low byte)
+    memset(now, 0, sizeof(now)); memset(to, 0, sizeof(to)); memset(out, 0, sizeof(out));
+    static int16_t moveTo[840];
+    for (uint16_t c = 0; c < lw; c++) moveTo[c] = -1;
+    (void)span;
+    for (int16_t j = 0; j <= bank.lastActiveBeatNum; j++) {
+        const Beat& b = bank.beatLibrary[j];
+        if (!b.getActive()) continue;
+        const uint16_t st = b.getStartInterval();
+        const uint16_t x = (uint16_t)(((uint32_t)st * lw) / songInterval);
+        if (x >= lw) continue;
+        const uint8_t v = b.getVel();
+        const uint8_t barOf = (uint8_t)(st / (barInterval ? barInterval : 1)) + 1;
+        if ((barOf >= fromB) && (barOf <= toB)) {
+            int32_t tgt = groove_snap(st);
+            if (tgt >= (int32_t)songInterval) tgt = (int32_t)songInterval - 1;
+            const int32_t delta = tgt - (int32_t)st;
+            int32_t mv = (delta * (int32_t)grooveCorrect) / 100;
+            if ((mv == 0) && (delta != 0) && (grooveCorrect == 100)) mv = delta;
+            const uint16_t xt = (uint16_t)(((uint32_t)(st + mv) * lw) / songInterval);
+            if (v > now[x]) now[x] = v;
+            if ((xt < lw) && (v > to[xt])) to[xt] = v;
+            if ((xt < lw) && (xt != x)) moveTo[x] = (int16_t)xt;
+        } else if (v > out[x]) out[x] = v;
+    }
+    // the yellow move lines, as a per-column flag
+    static uint8_t mvLine[840];
+    memset(mvLine, 0, sizeof(mvLine));
+    for (uint16_t c = 0; c < lw; c++) if (moveTo[c] >= 0) {
+        const uint16_t a = (c < (uint16_t)moveTo[c]) ? c : (uint16_t)moveTo[c], z = (c < (uint16_t)moveTo[c]) ? (uint16_t)moveTo[c] : c;
+        for (uint16_t q = a; q <= z; q++) mvLine[q] = 1;
+    }
+    const uint32_t six = kMeasureInterval / 4;
+    const RGB16Color cBand = page_mix(BLACK, kThemeAmber, 0.10f), cEdge = kThemeAmber;
+    const RGB16Color cBeat = page_mix(BLACK, kThemeLine, 0.75f), cSix = page_mix(BLACK, kThemeLine, 0.40f);
+    const RGB16Color cOut = page_mix(BLACK, kThemeAmber, 0.55f), cNow = page_mix(BLACK, kThemeInk, 0.45f);
+    static RGB16Color col[80];
+    for (uint16_t c = 0; c < lw; c++) {
+        const uint32_t t0 = ((uint32_t)c * songInterval) / lw, t1 = ((uint32_t)(c + 1) * songInterval) / lw;
+        auto crosses = [&](uint32_t g) { return (t0 % g == 0) || ((t0 / g) != ((t1 - 1) / g)); };
+        const uint8_t barOf = (uint8_t)(t0 / (barInterval ? barInterval : 1)) + 1;
+        const bool inR = (barOf >= fromB) && (barOf <= toB);
+        const bool barLine = crosses(barInterval ? barInterval : kMeasureInterval);
+        const bool edge = inR && ((c == 0) || (((uint8_t)(((uint32_t)(c - 1) * songInterval / lw) / (barInterval ? barInterval : 1)) + 1) < fromB)
+                                  || (c == lw - 1) || (((uint8_t)(((uint32_t)(c + 1) * songInterval / lw) / (barInterval ? barInterval : 1)) + 1) > toB));
+        const RGB16Color bg = inR ? cBand : BLACK;
+        for (uint16_t r = 0; r < lh; r++) {
+            RGB16Color cc = bg;
+            if (barLine) cc = kThemeLine;
+            else if (crosses(kMeasureInterval) && ((r % 3) == 0)) cc = cBeat;
+            else if (crosses(six) && ((r % 6) == 0)) cc = cSix;
+            if (edge || (inR && ((r == 0) || (r == lh - 1)))) cc = cEdge;
+            col[r] = cc;
+        }
+        const uint16_t room = lh - 12;
+        auto bar = [&](uint8_t v, RGB16Color cc) { const uint16_t hh = (uint16_t)((room * v) / 16); for (uint16_t r = 0; r < hh; r++) col[lh - 3 - r] = cc; };
+        if (out[c]) bar(out[c], cOut);
+        if (now[c]) bar(now[c], cNow);
+        if (to[c]) bar(to[c], kThemeAccent);
+        if (mvLine[c]) { col[5] = kThemeTip; col[6] = kThemeTip; }
+        lcd.drawColumn(lx + c, ly, lh, col);
+    }
+    // labels: the drum on the left, bar numbers underneath
+    char text[16];
+    lcd.setFont(FONT_07x09);
+    lcd.setAlignment(LEFT);
+    lcd.setBackColor(BLACK);
+    lcd.setForeColor(kThemeAccent);
+    snprintf(text, sizeof(text), "DRUM %02u", grooveLayer + 1);
+    lcd.drawText(text, strlen(text), 30, ly + 4);
+    lcd.setForeColor(kThemeHeader);
+    lcd.drawText("NOW", 3, 30, ly + 24);
+    lcd.setForeColor(kThemeAccent);
+    lcd.drawText("AFTER", 5, 30, ly + 40);
+    lcd.clearRect(lx, ly + lh + 2, lw, 11);
+    for (uint8_t b = 0; b < bars; b++) {
+        const uint16_t x = (uint16_t)(lx + ((uint32_t)b * barInterval * lw) / songInterval) + 3;
+        snprintf(text, sizeof(text), "%u", b + 1);
+        lcd.setForeColor(((b + 1 >= fromB) && (b + 1 <= toB)) ? kThemeAmber : kThemeHeader);
+        lcd.drawText(text, strlen(text), x, ly + lh + 3);
+    }
+}
+
 void Controller::page_drawGroove() {
     /// @brief Groove page: swing of each drum (master + its own extra) and Timing Correct controls.
     const uint8_t master = (rhythm.swing >= kMinSwing) ? rhythm.swing : kMinSwing;
@@ -8409,10 +8582,15 @@ void Controller::page_drawGroove() {
         lcd.clearRect(kPageX, kPageY, kPageWidth, kPageHeight);
         lcd.setForeColor(kThemeLine);
         lcd.drawHLine(30, 177, 900);
-        static const char* const tips[] = {"PAD: SELECT DRUM", "BOTTOM K3: SWING", "BOTTOM K4: TIMING CORRECTION %", "ADD + PAD: TIMING CORRECT",
-                                           "LEFT/RIGHT: NUDGE", "ADD + LEFT/RIGHT: COARSE NUDGE", "RHYTHM: BACK"};
-        page_drawTips(tips, 7);
+        static const char* const tips[] = {"PAD: SELECT DRUM", "ADD + PAD: CORRECT THE CHOSEN BARS", "LEFT/RIGHT: NUDGE",
+                                           "ADD + LEFT/RIGHT: COARSE NUDGE", "UNDO: TAKE IT BACK", "RHYTHM: BACK"};
+        page_drawTips(tips, 6);
         pageFullRedraw = false;
+        groove_drawKnobs(true);
+        groove_drawLane(true);
+    } else {
+        groove_drawKnobs(false);   // the selected drum may have changed (DRUM SWING box)
+        groove_drawLane(false);
     }
 
     // ---- title + summary
@@ -8426,12 +8604,18 @@ void Controller::page_drawGroove() {
     const char* g = kSwingGridName[(rhythm.swingGrid <= kMaxSwingGrid) ? rhythm.swingGrid : kInitialSwingGrid];
     while (*g == ' ') g++;
     // Fixed-width fields so nothing jumps sideways when a value gets shorter or longer.
-    snprintf(text, sizeof(text), "MASTER SWING %2u%% ON %-5s  QUANTIZE %-5s   CORRECT %3u%%", master, g,
-             (rhythm.quantize == kQuantizeOff) ? "OFF" : q, grooveCorrect);
+    {
+        const char* cg = kQuantizeDataLibrary[grooveGrid].nameLongR;
+        while (*cg == ' ') cg++;
+        const uint8_t bars = rhythm.bar ? rhythm.bar : 1;
+        const uint8_t toB = (grooveTo == 0 || grooveTo > bars) ? bars : grooveTo;
+        snprintf(text, sizeof(text), "SWING %2u%% ON %-5s  QUANTIZE %-4s  CORRECT %3u%% TO %-5s BARS %u-%u", master, g,
+                 (rhythm.quantize == kQuantizeOff) ? "OFF" : q, grooveCorrect, cg, (grooveFrom >= 1) ? grooveFrom : 1, toB);
+    }
     page_drawSummary(text);
 
     // ---- one column per drum: bar = total swing (master part dim, drum's extra part orange)
-    const uint16_t colW = 90, x0 = 30, barTop = 212, barBot = 360, barW = 44;
+    const uint16_t colW = 90, x0 = 30, barTop = 204, barBot = 258, barW = 44;   // custom: shorter, the lane sits below
     const float span = (float)(kMaxTotalSwing - kMinSwing);   // 50..80 % fills the bar
     for (uint8_t l = 0; l < kLayerLibrarySize; l++) {
         const uint16_t cx = x0 + l * colW + colW / 2;
@@ -8471,11 +8655,11 @@ void Controller::page_drawGroove() {
         lcd.setFont(FONT_10x14);
         lcd.setForeColor(sel ? kThemeAccent : kThemeInk);
         snprintf(text, sizeof(text), " %u%% ", total);
-        lcd.drawText(text, strlen(text), cx, 368);
+        lcd.drawText(text, strlen(text), cx, 264);
         lcd.setFont(FONT_07x09);
         lcd.setForeColor(extra ? kThemeAmber : kThemeLine);
         if (extra) snprintf(text, sizeof(text), " +%u ", extra); else snprintf(text, sizeof(text), "  -  ");
-        lcd.drawText(text, strlen(text), cx, 386);
+        lcd.drawText(text, strlen(text), cx, 281);
     }
 
     // ---- status line (last Timing Correct result)
@@ -9340,6 +9524,16 @@ void Controller::main_update() {
     if (page == PAGE_PITCH) pitch_update();   // custom: Notes / Levels playhead + counter
     perform_update();   // custom: PERFORM page + strip
     if (!echoCleared) { memset((void*)(RAM_ECHO_ADDRESS), 0, kEchoFrames * 2); echoCleared = true; }   // custom: once, before the echo runs
+    if (grooveKnobsShown && (page != PAGE_GROOVE)) {   // custom: Groove page closed - the Rhythm knob boxes come back
+        grooveKnobsShown = false;
+        if ((menu == RHYTHM_MENU) && !alertFlag) {
+            lcd.setProtect(false);
+            lcd.setBackColor(BLACK);
+            for (uint8_t k = 0; k < 8; k++) lcd.clearRect(kMenuLineX[k] + 2, kMenuHeaderY[k], 170, (kMenuDataY[k] + 16) - kMenuHeaderY[k]);
+            lcd_drawRhythmMenu();
+            if (page != PAGE_NONE) lcd.setProtect(true, kPageX, kPageY, kPageWidth, kPageHeight);
+        }
+    }
     if ((page == PAGE_BROWSE) && (selectedLayerNum >= 0)) {   // custom: the browser follows INST / SAMPLE turns
         const Layer& bl = layerLibrary[selectedLayerNum];
         const uint32_t sel = ((uint32_t)(uint16_t)bl.instSelected << 16) | (uint16_t)bl.sampleSelected;

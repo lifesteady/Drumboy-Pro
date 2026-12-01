@@ -863,6 +863,13 @@ class Controller {
     uint8_t grooveLayer = 0;                                            // Groove page: selected drum
     int32_t grooveShiftTotal[kLayerLibrarySize] = {0};                  // Groove page: net shift per drum this session (ticks)
     uint8_t grooveCorrect = kInitialCorrect;                            // Timing Correct strength %
+    uint8_t grooveGrid = 2;                                             // custom: Timing Correct grid (its own, 1:16), not QUANTIZE
+    uint8_t grooveFrom = 1, grooveTo = 0;                               // custom: bars it corrects (0 = to the last bar)
+    bool grooveKnobsShown = false;                                      // custom: knob boxes are the Groove page's
+    void groove_pageKnob(uint8_t k_, int8_t step_);
+    void groove_drawKnobs(bool full_);
+    void groove_drawLane(bool force_);
+    uint16_t groove_snap(uint16_t interval_);
     char grooveMessage[48] = "";                                        // Groove page status line
     volatile uint16_t swingDelayTicks[kLayerLibrarySize] = {0};         // per-drum swing delay for the hit being triggered
     bool previewPending = false;                                        // sample preview waiting for the knob to settle
