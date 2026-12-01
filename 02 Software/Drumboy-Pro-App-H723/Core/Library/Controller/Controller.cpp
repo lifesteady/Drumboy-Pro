@@ -22400,7 +22400,10 @@ void Controller::mixer_setNormalize(bool active_) {
 
     // 1. DATA UPDATE
     // Store normalization enable state.
-    mixer.normalize = active_;
+    // custom: normalising is off for good - every sample plays at the level it was recorded
+    // (the stock setting raised each sample, and so each chop, to full level on load)
+    (void)active_;
+    mixer.normalize = false;
 
     // 2. UI & GLOBAL REFRESH
     // Refresh Mixer tab data (if visible) and global summary field.

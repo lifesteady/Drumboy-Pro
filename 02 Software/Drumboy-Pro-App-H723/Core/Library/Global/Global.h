@@ -2061,7 +2061,7 @@ const uint8_t kInitialMixerLiVolume                 = 20;
 const uint8_t kInitialMixerLiMixerIn                = 0;
 const uint8_t kInitialMixerPan                      = 20;
 const uint8_t kInitialMixerLimiter                  = 10;
-const bool kInitialMixerNormalize                   = true;
+const bool kInitialMixerNormalize                   = false;   // custom: never normalise
 
 typedef enum {
     MIXER_IN_EQ                                     = 0x00,
@@ -2450,7 +2450,7 @@ const uint16_t kPageMfpWidth                        = 61;
 const uint16_t kPageMfpHeight                       = 11;
 
 // Shown on the boot screen so it's always clear which build is running.
-const char kFirmwareBootText[]                      = "[ CUSTOM FW V3.88 | ANALYZING SDCARD ]";
+const char kFirmwareBootText[]                      = "[ CUSTOM FW V3.89 | ANALYZING SDCARD ]";
 
 const uint8_t kMinSwing                             = 50;
 const uint8_t kMaxSwing                             = 75;
