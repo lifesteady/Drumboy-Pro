@@ -31223,6 +31223,7 @@ void Controller::processAudioBlock(uint32_t* inputBuffer_, uint32_t* outputBuffe
 
 void Controller::processAudioReceive(uint32_t* inputBuffer_) {
     static float dcX1 = 0, dcY1 = 0;              // dc blocker state
+    static float sdX[2] = {0, 0}, sdY[2] = {0, 0};   // custom: dc blockers for the stereo monitor
     static float lpfState1 = 0, lpfState2 = 0;    // low-pass state (stage 2 used only at LINE_IN_LPF_ENABLE == 2)
     static float env = 0.0f, gateGain = 0.0f;     // expander state
     static uint32_t holdCounter = 0;
@@ -31231,6 +31232,9 @@ void Controller::processAudioReceive(uint32_t* inputBuffer_) {
         // Clear the filter and expander state too. Leaving it stale means the next enable
         // rings the dc blocker and can start with the expander already open.
         memset(audioReceive, 0, I2S_BLOCK_SIZE * sizeof(float));
+        memset(audioReceiveL, 0, I2S_BLOCK_SIZE * sizeof(float));
+        memset(audioReceiveR, 0, I2S_BLOCK_SIZE * sizeof(float));
+        sdX[0] = sdX[1] = sdY[0] = sdY[1] = 0.0f;
         dcX1 = 0.0f;
         dcY1 = 0.0f;
         lpfState1 = 0.0f;
@@ -31298,6 +31302,16 @@ void Controller::processAudioReceive(uint32_t* inputBuffer_) {
 
         float out = signal * gateGain * currentVol;
         audioReceive[i] = clamp(out, -1.0f, 1.0f);
+        // custom: the same input kept in stereo for monitoring (each side doubled, so a centred
+        // sound is as loud as in the L + R sum)
+        {
+            const float sL = 2.0f * static_cast<float>(rawL) * LINE_IN_INPUT_SCALE;
+            const float sR = 2.0f * static_cast<float>(rawR) * LINE_IN_INPUT_SCALE;
+            const float yL = sL - sdX[0] + 0.995f * sdY[0]; sdX[0] = sL; sdY[0] = yL;
+            const float yR = sR - sdX[1] + 0.995f * sdY[1]; sdX[1] = sR; sdY[1] = yR;
+            audioReceiveL[i] = clamp(yL * gateGain * currentVol, -1.0f, 1.0f);
+            audioReceiveR[i] = clamp(yR * gateGain * currentVol, -1.0f, 1.0f);
+        }
         // custom: sampling takes Line In after its own volume knob, before the master volume
         if (sampState == 1 || sampState == 2) sampling_put(signal * gateGain * kMixerLiVolumeDataLibrary[mixer.liVolume].data);
     }
@@ -32193,10 +32207,10 @@ void Controller::processAudioSend(uint32_t* outputBuffer) {
     }
 
     // Accumulate line-in signal
-    if (mixer.liMixerInMode == MIXER_IN_SEND) {
+    if (mixer.liMixerInMode == MIXER_IN_SEND) {   // custom: DRY STEREO - Line In straight out in stereo
         for (uint16_t i = 0; i < I2S_BLOCK_SIZE; i++) {
-            audioSend_L[i] += audioReceive[i];
-            audioSend_R[i] += audioReceive[i];
+            audioSend_L[i] += audioReceiveL[i];
+            audioSend_R[i] += audioReceiveR[i];
         }
     }
 

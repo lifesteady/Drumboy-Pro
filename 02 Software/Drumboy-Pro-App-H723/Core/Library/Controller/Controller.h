@@ -101,6 +101,8 @@ class Controller {
     /* Audio Buffers (I2s Block Processing) ---------------------- */
 
     float audioReceive[I2S_BLOCK_SIZE];                                 // Incoming audio from Line-In
+    float audioReceiveL[I2S_BLOCK_SIZE] = {0};                          // custom: Line In in stereo (monitoring, DRY STEREO)
+    float audioReceiveR[I2S_BLOCK_SIZE] = {0};
     float audioMetronome[I2S_BLOCK_SIZE];                               // Metronome click buffer
     bool spOn[kLayerLibrarySize] = {false};                             // custom: SP-1200 character this block
     float audioLayer[kLayerLibrarySize][I2S_BLOCK_SIZE];                // Individual layer audio buffers

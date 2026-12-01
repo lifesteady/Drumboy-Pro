@@ -2058,7 +2058,7 @@ const uint8_t kInitialMixerMasterVolume             = 75;
 const uint8_t kInitialMixerHpVolume                 = 20;
 const uint8_t kInitialMixerLoVolume                 = 20;
 const uint8_t kInitialMixerLiVolume                 = 20;
-const uint8_t kInitialMixerLiMixerIn                = 0;
+const uint8_t kInitialMixerLiMixerIn                = 6;   // custom: DRY STEREO (was EQ: mono)
 const uint8_t kInitialMixerPan                      = 20;
 const uint8_t kInitialMixerLimiter                  = 10;
 const bool kInitialMixerNormalize                   = false;   // custom: never normalise
@@ -2201,7 +2201,7 @@ const struct MixerLiMixerIn kMixerLiMixerInDataLibrary[] = {
     {"  EFFECT-1"},
     {"  EFFECT-2"},
     {"    REVERB"},
-    {"      SEND"}};
+    {"DRY STEREO"}};   // custom: straight out, in stereo (was SEND)
 
 struct MixerPanData {
     char nameLongR[11];
@@ -2450,7 +2450,7 @@ const uint16_t kPageMfpWidth                        = 61;
 const uint16_t kPageMfpHeight                       = 11;
 
 // Shown on the boot screen so it's always clear which build is running.
-const char kFirmwareBootText[]                      = "[ CUSTOM FW V3.89 | ANALYZING SDCARD ]";
+const char kFirmwareBootText[]                      = "[ CUSTOM FW V3.90 | ANALYZING SDCARD ]";
 
 const uint8_t kMinSwing                             = 50;
 const uint8_t kMaxSwing                             = 75;
