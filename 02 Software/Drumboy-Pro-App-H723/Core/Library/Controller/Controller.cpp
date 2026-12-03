@@ -384,6 +384,9 @@ void Controller::update() {
         // Push buffered graphical changes to the LCD.
         lcd_update();
 
+        // Custom: the SP page follows RESOLUTION (opens on SP-1200, closes when it's turned away).
+        sp_watch();
+
         // Custom: redraw an open full-screen page when its settings changed (rate limited).
         page_update();
 
@@ -2942,6 +2945,7 @@ void Controller::keyboard_action() {
                                 keyboard.layerInstKeyPress = false;
                                 // Custom: tapping Layer Inst on its own (no pad) in an INST menu toggles the Sample page.
                                 if ((!instKeyUsed) && (!alertFlag) && (page == PAGE_CHOP)) page_close();   // custom: editor -> closed
+                                else if ((!instKeyUsed) && (!alertFlag) && (page == PAGE_SP)) page_close();   // custom: SP page -> closed
                                 else if ((!instKeyUsed) && (!alertFlag) && (page == PAGE_SAMPLE) && (sampState == 0) && (selectedLayerNum >= 0)) {   // custom: Sample page -> editor
                                     if (chop_loadLayer((uint8_t)selectedLayerNum)) page_open(PAGE_CHOP);
                                     else page_close();   // no sample on this drum: just close
@@ -3747,6 +3751,7 @@ void Controller::encoder_setGlobalFunction(uint8_t bankNum_, uint8_t encoderNum_
 }
 
 void Controller::encoder_incValue(uint8_t encoderNum_) {
+    if ((page == PAGE_SP) && ((encoderNum_ == 2) || (encoderNum_ == 3))) { sp_knob(encoderNum_, 1); return; }   // custom: SP FILTER / SWEEP
     if (page == PAGE_PERFORM) { perform_knob(encoderNum_, 1); return; }   // custom: PERFORM knobs
     if (page == PAGE_ECHO) { echo_knob(encoderNum_, 1); return; }         // custom: ECHO knobs
     if (page == PAGE_GROOVE) { groove_pageKnob(encoderNum_, 1); return; } // custom: GROOVE knobs
@@ -4292,8 +4297,8 @@ void Controller::encoder_incValue(uint8_t encoderNum_) {
             sample_setEnv(2, (int16_t)layerLibrary[selectedLayerNum].envDecay + env_step());
             break;
 
-        case ENC_SMP_GROUP:   // custom
-            if (layerLibrary[selectedLayerNum].muteGroup < 4) { layerLibrary[selectedLayerNum].muteGroup++; page_markDirty(PAGE_SAMPLE); }
+        case ENC_SMP_GROUP:   // custom: VOICES - MONO / POLY / CHOKE 1-4
+            voices_step(1);
             break;
 
             // Layer inst functions
@@ -4417,6 +4422,7 @@ void Controller::encoder_incValue(uint8_t encoderNum_) {
 }
 
 void Controller::encoder_decValue(uint8_t encoderNum_) {
+    if ((page == PAGE_SP) && ((encoderNum_ == 2) || (encoderNum_ == 3))) { sp_knob(encoderNum_, -1); return; }   // custom: SP FILTER / SWEEP
     if (page == PAGE_PERFORM) { perform_knob(encoderNum_, -1); return; }   // custom: PERFORM knobs
     if (page == PAGE_ECHO) { echo_knob(encoderNum_, -1); return; }         // custom: ECHO knobs
     if (page == PAGE_GROOVE) { groove_pageKnob(encoderNum_, -1); return; } // custom: GROOVE knobs
@@ -4932,8 +4938,8 @@ void Controller::encoder_decValue(uint8_t encoderNum_) {
             sample_setEnv(2, (int16_t)layerLibrary[selectedLayerNum].envDecay - env_step());
             break;
 
-        case ENC_SMP_GROUP:   // custom
-            if (layerLibrary[selectedLayerNum].muteGroup > 0) { layerLibrary[selectedLayerNum].muteGroup--; page_markDirty(PAGE_SAMPLE); }
+        case ENC_SMP_GROUP:   // custom: VOICES - MONO / POLY / CHOKE 1-4
+            voices_step(-1);
             break;
 
             // Layer inst functions
@@ -5734,8 +5740,10 @@ void Controller::page_close(bool toStock_) {
     const bool wasSong = (page == PAGE_SONG);
     const bool wasMain = (page == PAGE_MAIN);
     const bool wasChop = (page == PAGE_CHOP);
+    const bool wasSp = (page == PAGE_SP);
     if (wasChop) { chopActive = false; chopPlay = false; }   // custom: leaving Chop frees the undo region
     page = PAGE_NONE;
+    if (wasSp && ((menu == LAYER_INST_0_MENU) || (menu == LAYER_INST_1_MENU) || (menu == LAYER_INST_2_MENU))) page_restoreInstMenu();   // custom: the small waveform comes back
     if (wasChop) {
         encoder_update();
         if ((menu == LAYER_INST_0_MENU) || (menu == LAYER_INST_1_MENU) || (menu == LAYER_INST_2_MENU)) page_restoreInstMenu();
@@ -8741,6 +8749,21 @@ void Controller::sample_setEnv(uint8_t which_, int16_t value_) {
     page_markDirty(PAGE_SAMPLE);
 }
 
+void Controller::voices_step(int8_t dir_) {
+    /// @brief Custom: Sample page knob 8 VOICES. MONO: a new hit cuts the last one (as before).
+    /// POLY: the last hit rings on under the new one. CHOKE 1-4: mute groups (MONO, and a hit cuts
+    /// the other drums in its group - a closed hat stopping the open one).
+    if ((selectedLayerNum < 0) || (selectedLayerNum >= kLayerLibrarySize)) return;
+    Layer& L = layerLibrary[selectedLayerNum];
+    int16_t idx = L.muteGroup ? (1 + L.muteGroup) : (L.poly ? 1 : 0);
+    idx += dir_;
+    if (idx < 0) idx = 0;
+    if (idx > 5) idx = 5;
+    L.poly = (idx == 1);
+    L.muteGroup = (idx >= 2) ? (uint8_t)(idx - 1) : 0;
+    page_markDirty(PAGE_SAMPLE);
+}
+
 uint8_t Controller::env_step() {
     /// @brief Custom: envelope knob step - holding ADD turns in the finest steps (about 1 ms at short times).
     return keyboard.shiftKeyPress ? 1 : 10;
@@ -8768,7 +8791,7 @@ void Controller::page_drawSampleKnobs() {
     lcd.drawText(kHeaderStart, kMenuHeaderTextSize, kMenuHeaderX[4], kMenuHeaderY[4]);
     lcd.drawText(kHeaderEnd, kMenuHeaderTextSize, kMenuHeaderX[5], kMenuHeaderY[5]);
     lcd.drawText("DECAY     ", kMenuHeaderTextSize, kMenuHeaderX[6], kMenuHeaderY[6]);
-    lcd.drawText("CHOKE GROUP", 11, kMenuHeaderX[7], kMenuHeaderY[7]);
+    lcd.drawText("VOICES    ", kMenuHeaderTextSize, kMenuHeaderX[7], kMenuHeaderY[7]);   // custom: MONO / POLY / CHOKE 1-4
 
     lcd_setMenuSignState(CYAN);
     lcd.drawText(" MS", kMenuSignTextSize, kMenuSignBoxX[2], kMenuSignBoxY[2]);
@@ -8785,7 +8808,7 @@ void Controller::page_drawSampleKnobs() {
     if (layer.envHold >= kEnvFull) snprintf(text, sizeof(text), "         -");
     else snprintf(text, sizeof(text), "%10u", (unsigned)(sample_envMs(layer.envDecay, kEnvDecayMaxMs) + 0.5f));
     lcd.drawText(text, kMenuDataTextSize, kMenuDataX[6], kMenuDataY[6]);
-    if (layer.muteGroup) snprintf(text, sizeof(text), "%10u", layer.muteGroup); else snprintf(text, sizeof(text), "%10s", "OFF");
+    if (layer.muteGroup) snprintf(text, sizeof(text), "   CHOKE %u", layer.muteGroup); else snprintf(text, sizeof(text), "%10s", layer.poly ? "POLY" : "MONO");
     lcd.drawText(text, kMenuDataTextSize, kMenuDataX[7], kMenuDataY[7]);
     lcd_drawLayerInst_StartData(selectedLayerNum);
     lcd_drawLayerInst_EndData(selectedLayerNum);
@@ -9008,6 +9031,7 @@ uint32_t Controller::main_laneKey(uint8_t lane_) {
     mix(L.mute | (L.fill << 1) | (L.style << 2) | (L.samplePlay << 3));
     mix(L.playSampleSector); mix(L.start); mix(L.end);
     mix(L.envAttack | ((uint32_t)L.envHold << 16)); mix(L.envDecay); mix(L.swingExtra);
+    mix((uint32_t)(L.resolution == kLayerResolutionSp1200) | ((uint32_t)L.poly << 1));   // custom: SP tag, POLY
     mix(L.lfoLevel | (L.lfoPitch << 4) | (L.lfoStart << 8) | (L.lfoTiming << 12));
     for (uint8_t k = 0; k < 12; k++) mix((uint8_t)L.instLoadedData.nameShortL[k]);
     if ((L.playSampleSector >= 0) && (L.playSampleSector < kSampleSectorLibrarySize)) mix(sampleSectorLibrary[L.playSampleSector].size);
@@ -9296,7 +9320,7 @@ void Controller::main_drawLabels(uint8_t lane_) {
         lcd.drawText(line, strlen(line), 28, y + 34);
         lcd.setForeColor(kThemeHeader);
         uint8_t sw = rhythm.swing + L.swingExtra; if (sw > kMaxTotalSwing) sw = kMaxTotalSwing;
-        snprintf(line, sizeof(line), "SWING %u", sw);
+        snprintf(line, sizeof(line), "SWING %u%s%s", sw, (L.resolution == kLayerResolutionSp1200) ? "  SP-1200" : "", L.poly ? "  POLY" : "");   // custom
         lcd.drawText(line, strlen(line), 28, y + 50);
         uint8_t lfo = L.lfoLevel ? L.lfoLevel : (L.lfoPitch ? L.lfoPitch : (L.lfoStart ? L.lfoStart : (L.lfoTiming ? L.lfoTiming : (L.lfoProbability ? L.lfoProbability : (L.lfoDirection ? L.lfoDirection : (L.lfoResolution ? L.lfoResolution : L.lfoEnd))))));
         if (lfo) snprintf(line, sizeof(line), "LFO %u", lfo); else snprintf(line, sizeof(line), "NO LFO");
@@ -9311,7 +9335,19 @@ void Controller::main_drawLabels(uint8_t lane_) {
         lcd.setSpacing(1);
         lcd.setForeColor(empty ? kThemeLine : (L.mute ? kThemeMid : kThemeInk));
         const char* shown = empty ? "------" : nm;
-        lcd.drawText(shown, strlen(shown) > 10 ? 10 : strlen(shown), 62, ty);
+        const bool spTag = !empty && (L.resolution == kLayerResolutionSp1200);   // custom: SP tag after a shorter name
+        const uint8_t maxCh = spTag ? 7 : 10;
+        lcd.drawText(shown, strlen(shown) > maxCh ? maxCh : strlen(shown), 62, ty);
+        if (spTag) {
+            lcd.setForeColor(L.mute ? kThemeMid : kThemeAccent);
+            lcd.fillRect(143, ty - 1, 24, 16);
+            lcd.setFont(FONT_07x09);
+            lcd.setSpacing(1);
+            lcd.setForeColor(BLACK);
+            lcd.setBackColor(L.mute ? kThemeMid : kThemeAccent);
+            lcd.drawText("SP", 2, 148, ty + 3);
+            lcd.setBackColor(bg);
+        }
         mfp(y + (h - 9) / 2);
     }
     lcd.setBackColor(BLACK);
@@ -9784,7 +9820,9 @@ void Controller::pitch_pad(uint8_t pad_) {
     const uint8_t vel = levelsMode ? levels_padVel(pad_) : vel_pad();
     Layer& layer = layerLibrary[pitchLayer];
     pendingNote[pitchLayer] = note;
+    playNoteTag = (uint8_t)(pad_ + 1);   // custom: POLY - this pad's note can be let go on its own
     if ((!layer.mute) && (layer.samplePlay)) layer_playBeat(pitchLayer, vel_gain(vel));
+    playNoteTag = 0;
     pendingNote[pitchLayer] = 0;
     recordVel = vel;
     pitchHeldPad = (int8_t)pad_;
@@ -9845,14 +9883,20 @@ void Controller::voice_release(uint8_t layer_) {
             lD.relGain = 1.0f;
         }
     }
+    for (uint8_t t = 0; t < kPolyTails; t++) {   // custom: POLY ring-out voices let go too
+        LayerPlayData& v = polyTail[t];
+        if (v.activeBeatPlayData.active && (polyTailLayer[t] == layer_) && !v.relActive) { v.relActive = true; v.relGain = 1.0f; }
+    }
     __set_PRIMASK(primask);
 }
 
 void Controller::pitch_release(uint8_t pad_) {
     /// @brief Notes gate: letting go of the sounding pad ends the note, and a recorded note keeps that length.
+    const bool poly = (pitchLayer < kLayerLibrarySize) && layerLibrary[pitchLayer].poly;
+    if (poly) poly_release(pitchLayer, (uint8_t)(pad_ + 1));   // custom: POLY - only this pad's note ends (chords)
     if ((int8_t)pad_ != pitchHeldPad) return;   // another pad took over: leave it ringing
     pitchHeldPad = -1;
-    voice_release(pitchLayer);
+    if (!poly) voice_release(pitchLayer);
     if ((pitchRecTick >= 0) && (pitchRecStart >= 0) && songInterval) {
         int32_t len = (int32_t)playInterval - pitchRecTick;
         if (len < 0) len += songInterval;
@@ -10929,6 +10973,9 @@ void Controller::page_draw() {
             break;
         case PAGE_ECHO:
             page_drawEcho();
+            break;
+        case PAGE_SP:
+            page_drawSp();
             break;
         default:
             break;
@@ -12615,16 +12662,14 @@ SdResult Controller::sd_loadFile(uint8_t fileNum_) {
                         }
                     }
 
-                    // custom: VINYL SIM settings (only in files that have them)
-                    if (data[kVinylFileAddr + 12] == kVinylFileMark) {
-                        for (uint8_t i = 0; i < kEffectLibrarySize; i++) {
-                            effect_setAData(i, EF_VINYL, data[kVinylFileAddr + i * 6 + 0]);
-                            effect_setBData(i, EF_VINYL, data[kVinylFileAddr + i * 6 + 1]);
-                            effect_setCData(i, EF_VINYL, data[kVinylFileAddr + i * 6 + 2]);
-                            effect_setDData(i, EF_VINYL, data[kVinylFileAddr + i * 6 + 3]);
-                            effect_setEData(i, EF_VINYL, data[kVinylFileAddr + i * 6 + 4]);
-                            effect_setFData(i, EF_VINYL, data[kVinylFileAddr + i * 6 + 5]);
-                        }
+                    // custom: VINYL SIM settings (only in files that have them). Newer files keep them in
+                    // the extension area; in older ones drum 8's envelope sat on effect 1's first four.
+                    if ((uint8_t)data[extAddr(0)] == kExtFileMark) ext_decodeVinyl((const uint8_t*)data);
+                    else if ((uint8_t)data[kVinylFileAddr + 12] == kVinylFileMark) {
+                        const bool clash = (data[500 + 700 + kEnvFileMarkerOffset] == 'E');
+                        for (uint8_t i = 0; i < kEffectLibrarySize; i++)
+                            for (uint8_t k = 0; k < 6; k++)
+                                if (!(clash && (i == 0) && (k < 4))) vinyl_set(i, k, (uint8_t)data[kVinylFileAddr + i * 6 + k]);
                     }
                     // custom: SPACE settings (only in files that have them)
                     if (data[177] == 'S') {
@@ -12646,11 +12691,14 @@ SdResult Controller::sd_loadFile(uint8_t fileNum_) {
                     {   // custom: reverb sends (older files: none)
                         const bool has = (data[kRevSendFileAddr + kLayerLibrarySize] == kRevSendFileMark);
                         for (uint8_t l = 0; l < kLayerLibrarySize; l++) {
-                            const uint8_t v = has ? data[kRevSendFileAddr + l] : 0;
+                            // custom: in older files drum 6's envelope sat on drums 1-4's bytes (and drum 7's on their slicer bytes)
+                            const bool clashR = (l < 4) && (data[500 + 500 + kEnvFileMarkerOffset] == 'E');
+                            const bool clashS = (l < 4) && (data[500 + 600 + kEnvFileMarkerOffset] == 'E');
+                            const uint8_t v = (has && !clashR) ? data[kRevSendFileAddr + l] : 0;
                             layerLibrary[l].revSend = ((v & 0x0F) <= 10) ? (v & 0x0F) : 0;
                             layerLibrary[l].muteGroup = (((v >> 4) & 0x07) <= 4) ? ((v >> 4) & 0x07) : 0;   // custom: mute group
                             layerLibrary[l].sliceOff = (v & 0x80) != 0;                                  // custom: slices off
-                            const uint8_t w = (data[kSliceFileAddr + kLayerLibrarySize] == kSliceFileMark) ? data[kSliceFileAddr + l] : 0;
+                            const uint8_t w = (((uint8_t)data[kSliceFileAddr + kLayerLibrarySize] == kSliceFileMark) && !clashS) ? data[kSliceFileAddr + l] : 0;
                             layerLibrary[l].sliceSync = (w & 0x80) != 0;                                 // custom: slicer SYNC + BEATS
                             layerLibrary[l].sliceBeats = ((w & 0x3F) <= 32) ? (w & 0x3F) : 0;
                         }
@@ -12681,6 +12729,7 @@ SdResult Controller::sd_loadFile(uint8_t fileNum_) {
                         const uint8_t mr = data[500 + kMetroRouteFileOffset] & 0x0F;
                         metronome.mixerInMode = (MixerInMode)((mr <= MIXER_IN_SEND) ? mr : MIXER_IN_REVERB);
                     }
+                    ext_decode((const uint8_t*)data, true);   // custom: extension area (SP filter, VOICES, and the moved settings)
 
                     // Reverb processor parameters
                     reverb_setActive(data[167]);
@@ -13181,7 +13230,92 @@ void Controller::sd_encodeProject(uint8_t* data) {
         data[offset + kEnvFileMarkerOffset + 6] = (uint8_t)(layer.envHold % 10);
         data[offset + kEnvFileMarkerOffset + 7] = (uint8_t)(layer.envDecay % 10);
     }
+    ext_encode(data, true);   // custom: after the envelopes, in bytes nothing else uses
+}
 
+void Controller::vinyl_set(uint8_t effect_, uint8_t k_, uint8_t v_) {
+    /// @brief Custom: one VINYL SIM setting by number (0-5 = A-F).
+    switch (k_) {
+        case 0: effect_setAData(effect_, EF_VINYL, v_); break;
+        case 1: effect_setBData(effect_, EF_VINYL, v_); break;
+        case 2: effect_setCData(effect_, EF_VINYL, v_); break;
+        case 3: effect_setDData(effect_, EF_VINYL, v_); break;
+        case 4: effect_setEData(effect_, EF_VINYL, v_); break;
+        default: effect_setFData(effect_, EF_VINYL, v_); break;
+    }
+}
+
+void Controller::ext_encode(uint8_t* d_, bool project_) {
+    /// @brief Custom: the extension area (bytes 34-49 of each drum's asset block, see extAddr).
+    /// Holds the per-drum SP filter / VOICES and the settings that used to sit under the envelopes.
+    for (uint8_t k = 0; k < kExtUsed; k++) d_[extAddr(k)] = 0;
+    d_[extAddr(0)] = kExtFileMark;
+    for (uint8_t l = 0; l < kLayerLibrarySize; l++) {
+        const Layer& L = layerLibrary[l];
+        d_[extAddr(kExtRevSend + l)] = (uint8_t)((L.revSend & 0x0F) | ((L.muteGroup & 0x07) << 4) | (L.sliceOff ? 0x80 : 0));
+        d_[extAddr(kExtSlice + l)] = (uint8_t)((L.sliceBeats & 0x3F) | (L.sliceSync ? 0x80 : 0));
+        d_[extAddr(kExtVoice + l)] = (uint8_t)((L.spFilter & 0x03) | (L.poly ? 0x04 : 0));
+        d_[extAddr(kExtSweep + l)] = L.spSweep;
+    }
+    for (uint8_t i = 0; i < kEffectLibrarySize; i++) {
+        const Vinyl& vv = effect[i].vinyl;
+        const uint8_t vals[6] = {vv.aNoise, vv.bCrackle, vv.cWow, vv.dAge, vv.eDry, vv.fWet};
+        for (uint8_t k = 0; k < 6; k++) d_[extAddr(kExtVinyl + i * 6 + k)] = vals[k];
+    }
+    d_[extAddr(kExtMetro)] = kMetroRouteFileMark | ((uint8_t)metronome.mixerInMode & 0x0F);
+    if (project_) {
+        d_[extAddr(kExtSong)] = (uint8_t)((songCount & 0x3F) | (songLoop ? 0x40 : 0) | (songMode ? 0x80 : 0));
+        for (uint8_t k = 0; k < kSongMaxSteps; k++) d_[extAddr(kExtSong + 1 + k)] = songSteps[k];
+        d_[extAddr(kExtVelocity + 0)] = padVelocity;
+        d_[extAddr(kExtVelocity + 1)] = humanize;
+        d_[extAddr(kExtVelocity + 2)] = levelsSoftest;
+    }
+}
+
+void Controller::ext_decodeVinyl(const uint8_t* d_) {
+    /// @brief Custom: VINYL SIM settings from the extension area.
+    for (uint8_t i = 0; i < kEffectLibrarySize; i++)
+        for (uint8_t k = 0; k < 6; k++) vinyl_set(i, k, d_[extAddr(kExtVinyl + i * 6 + k)]);
+}
+
+void Controller::ext_decode(const uint8_t* d_, bool project_) {
+    /// @brief Custom: reads the extension area. Files without one get the defaults for the new
+    /// settings and keep what the older places gave for the rest.
+    if (d_[extAddr(0)] != kExtFileMark) {
+        for (uint8_t l = 0; l < kLayerLibrarySize; l++) { layerLibrary[l].spFilter = kSpFilterDefault; layerLibrary[l].spSweep = kSpSweepDefault; layerLibrary[l].poly = false; }
+        return;
+    }
+    for (uint8_t l = 0; l < kLayerLibrarySize; l++) {
+        Layer& L = layerLibrary[l];
+        const uint8_t v = d_[extAddr(kExtRevSend + l)];
+        L.revSend = ((v & 0x0F) <= 10) ? (v & 0x0F) : 0;
+        L.muteGroup = (((v >> 4) & 0x07) <= 4) ? ((v >> 4) & 0x07) : 0;
+        L.sliceOff = (v & 0x80) != 0;
+        const uint8_t w = d_[extAddr(kExtSlice + l)];
+        L.sliceSync = (w & 0x80) != 0;
+        L.sliceBeats = ((w & 0x3F) <= 32) ? (w & 0x3F) : 0;
+        const uint8_t x = d_[extAddr(kExtVoice + l)];
+        L.spFilter = ((x & 0x03) < kSpFilterCount) ? (x & 0x03) : kSpFilterDefault;
+        L.poly = (x & 0x04) != 0;
+        const uint8_t sw = d_[extAddr(kExtSweep + l)];
+        L.spSweep = (sw <= 100) ? sw : kSpSweepDefault;
+    }
+    const uint8_t mr = d_[extAddr(kExtMetro)];
+    if ((mr & 0xF0) == kMetroRouteFileMark) metronome.mixerInMode = (MixerInMode)(((mr & 0x0F) <= MIXER_IN_SEND) ? (mr & 0x0F) : MIXER_IN_REVERB);
+    if (project_) {
+        const uint8_t sc = d_[extAddr(kExtSong)];
+        songCount = sc & 0x3F;
+        if (songCount > kSongMaxSteps) songCount = kSongMaxSteps;
+        songLoop = (sc & 0x40) != 0;
+        songMode = (sc & 0x80) != 0;
+        for (uint8_t k = 0; k < kSongMaxSteps; k++) songSteps[k] = d_[extAddr(kExtSong + 1 + k)];
+        songCursor = 0;
+        songPlayStep = 0;
+        const uint8_t pv = d_[extAddr(kExtVelocity + 0)], hu = d_[extAddr(kExtVelocity + 1)], ls = d_[extAddr(kExtVelocity + 2)];
+        padVelocity = (pv >= 1 && pv <= 16) ? pv : 16;
+        humanize = (hu <= 6) ? hu : 0;
+        levelsSoftest = (ls >= 1 && ls <= 15) ? ls : 4;
+    }
 }
 
 SdResult Controller::sd_saveFile(uint8_t fileNum_) {
@@ -13565,16 +13699,14 @@ SdResult Controller::sd_loadDrumkit(uint8_t kitNum_) {
                         }
                     }
 
-                    // custom: VINYL SIM settings (only in files that have them)
-                    if (data[kVinylFileAddr + 12] == kVinylFileMark) {
-                        for (uint8_t i = 0; i < kEffectLibrarySize; i++) {
-                            effect_setAData(i, EF_VINYL, data[kVinylFileAddr + i * 6 + 0]);
-                            effect_setBData(i, EF_VINYL, data[kVinylFileAddr + i * 6 + 1]);
-                            effect_setCData(i, EF_VINYL, data[kVinylFileAddr + i * 6 + 2]);
-                            effect_setDData(i, EF_VINYL, data[kVinylFileAddr + i * 6 + 3]);
-                            effect_setEData(i, EF_VINYL, data[kVinylFileAddr + i * 6 + 4]);
-                            effect_setFData(i, EF_VINYL, data[kVinylFileAddr + i * 6 + 5]);
-                        }
+                    // custom: VINYL SIM settings (only in files that have them). Newer files keep them in
+                    // the extension area; in older ones drum 8's envelope sat on effect 1's first four.
+                    if ((uint8_t)data[extAddr(0)] == kExtFileMark) ext_decodeVinyl((const uint8_t*)data);
+                    else if ((uint8_t)data[kVinylFileAddr + 12] == kVinylFileMark) {
+                        const bool clash = (data[500 + 700 + kEnvFileMarkerOffset] == 'E');
+                        for (uint8_t i = 0; i < kEffectLibrarySize; i++)
+                            for (uint8_t k = 0; k < 6; k++)
+                                if (!(clash && (i == 0) && (k < 4))) vinyl_set(i, k, (uint8_t)data[kVinylFileAddr + i * 6 + k]);
                     }
                     // custom: SPACE settings (only in files that have them)
                     if (data[177] == 'S') {
@@ -13596,11 +13728,14 @@ SdResult Controller::sd_loadDrumkit(uint8_t kitNum_) {
                     {   // custom: reverb sends (older files: none)
                         const bool has = (data[kRevSendFileAddr + kLayerLibrarySize] == kRevSendFileMark);
                         for (uint8_t l = 0; l < kLayerLibrarySize; l++) {
-                            const uint8_t v = has ? data[kRevSendFileAddr + l] : 0;
+                            // custom: in older files drum 6's envelope sat on drums 1-4's bytes (and drum 7's on their slicer bytes)
+                            const bool clashR = (l < 4) && (data[500 + 500 + kEnvFileMarkerOffset] == 'E');
+                            const bool clashS = (l < 4) && (data[500 + 600 + kEnvFileMarkerOffset] == 'E');
+                            const uint8_t v = (has && !clashR) ? data[kRevSendFileAddr + l] : 0;
                             layerLibrary[l].revSend = ((v & 0x0F) <= 10) ? (v & 0x0F) : 0;
                             layerLibrary[l].muteGroup = (((v >> 4) & 0x07) <= 4) ? ((v >> 4) & 0x07) : 0;   // custom: mute group
                             layerLibrary[l].sliceOff = (v & 0x80) != 0;                                  // custom: slices off
-                            const uint8_t w = (data[kSliceFileAddr + kLayerLibrarySize] == kSliceFileMark) ? data[kSliceFileAddr + l] : 0;
+                            const uint8_t w = (((uint8_t)data[kSliceFileAddr + kLayerLibrarySize] == kSliceFileMark) && !clashS) ? data[kSliceFileAddr + l] : 0;
                             layerLibrary[l].sliceSync = (w & 0x80) != 0;                                 // custom: slicer SYNC + BEATS
                             layerLibrary[l].sliceBeats = ((w & 0x3F) <= 32) ? (w & 0x3F) : 0;
                         }
@@ -13609,6 +13744,7 @@ SdResult Controller::sd_loadDrumkit(uint8_t kitNum_) {
                         const uint8_t mr = data[500 + kMetroRouteFileOffset] & 0x0F;
                         metronome.mixerInMode = (MixerInMode)((mr <= MIXER_IN_SEND) ? mr : MIXER_IN_REVERB);
                     }
+                    ext_decode((const uint8_t*)data, false);   // custom: extension area (SP filter, VOICES, and the moved settings)
 
                     // Reverb processor parameters
                     reverb_setActive(data[167]);
@@ -14031,6 +14167,7 @@ SdResult Controller::sd_saveDrumkit(uint8_t kitNum_) {
         data[offset + kEnvFileMarkerOffset + 6] = (uint8_t)(layer.envHold % 10);
         data[offset + kEnvFileMarkerOffset + 7] = (uint8_t)(layer.envDecay % 10);
     }
+    ext_encode(data, false);   // custom: after the envelopes, in bytes nothing else uses
 
     // 3. INPUT PROTECTION
     // Disable keyboard interrupts during SD write operations.
@@ -18857,7 +18994,7 @@ void Controller::lcd_drawLayerInst_SampleData(uint8_t layerNum_) {
 }
 
 void Controller::lcd_drawLayerInst_GraphData(uint8_t layerNum_) {
-    if ((page == PAGE_SAMPLE) || (page == PAGE_CHOP)) return;   // custom: those pages use this corner for their knobs
+    if ((page == PAGE_SAMPLE) || (page == PAGE_CHOP) || (page == PAGE_SP)) return;   // custom: those pages use this corner for their knobs
     /// @brief Draws sample waveform graph plus bit-depth and duration metadata.
 
     // 1. CONTEXT LOAD
@@ -21273,6 +21410,242 @@ void Controller::echo_drawKnobs(bool full_) {
     snprintf(v, sizeof(v), "%u%%", e.width * 10); put(7, v);
 }
 
+void Controller::sp_watch() {
+    /// @brief Custom: opens the SP page when a drum's RESOLUTION is turned to SP-1200 on INST page 1,
+    /// or when such a drum is picked (INST + pad); closes it when RESOLUTION leaves SP-1200 or the
+    /// menu changes. Tapping INST closes it without it popping back up.
+    static int8_t lastSel = -2;
+    static uint8_t lastRes = 0xFF;
+    static Menu lastMenu = INIT_MENU;
+    const int8_t s = selectedLayerNum;
+    const bool inst0 = (menu == LAYER_INST_0_MENU) && (s >= 0) && (s < kLayerLibrarySize);
+    if ((page == PAGE_SP) && (!inst0 || (layerLibrary[s].resolution != kLayerResolutionSp1200))) page_close();
+    if (inst0) {
+        const uint8_t r = layerLibrary[s].resolution;
+        const bool isSp = (r == kLayerResolutionSp1200);
+        const bool turnedTo = (s == lastSel) && (lastMenu == LAYER_INST_0_MENU) && (r != lastRes);
+        const bool entered = (s != lastSel) || (lastMenu != LAYER_INST_0_MENU);
+        if (isSp && (turnedTo || entered) && ((page == PAGE_NONE) || (page == PAGE_MAIN)) && (sampState == 0) && !alertFlag) {
+            spKnobsDrawn = false;
+            page_open(PAGE_SP);
+        }
+        lastRes = r;
+    }
+    if ((page == PAGE_SP) && (s != spShownDrum)) { spShownDrum = s; pageFullRedraw = true; page_markDirty(PAGE_SP); }
+    if ((page == PAGE_SP) && (s >= 0) && (s < kLayerLibrarySize)) {   // TUNE / start / filter / sound changed: redraw
+        static uint32_t sig = 0;
+        const Layer& L = layerLibrary[s];
+        const uint32_t g = (uint32_t)L.pitch | ((uint32_t)L.start << 8) | ((uint32_t)L.spFilter << 16) | ((uint32_t)L.spSweep << 18) | ((uint32_t)(uint8_t)L.playSampleSector << 25);
+        if (g != sig) { sig = g; page_markDirty(PAGE_SP); }
+    }
+    lastSel = s;
+    lastMenu = menu;
+}
+
+void Controller::sp_knob(uint8_t enc_, int8_t dir_) {
+    /// @brief Custom: knob 3 = SP FILTER (CH 1-2 / 3-6 / 7-8), knob 4 = FILTER SWEEP (CH 1-2 only).
+    if ((selectedLayerNum < 0) || (selectedLayerNum >= kLayerLibrarySize)) return;
+    Layer& L = layerLibrary[selectedLayerNum];
+    if (enc_ == 2) {
+        int16_t v = (int16_t)L.spFilter + dir_;
+        if (v < 0) v = 0;
+        if (v >= kSpFilterCount) v = kSpFilterCount - 1;
+        if ((uint8_t)v == L.spFilter) return;
+        L.spFilter = (uint8_t)v;
+    } else {
+        const int16_t step = keyboard.shiftKeyPress ? 1 : 5;   // ADD + turn: finest steps
+        int16_t v = (int16_t)L.spSweep + dir_ * step;
+        if (v < 0) v = 0;
+        if (v > 100) v = 100;
+        if ((uint8_t)v == L.spSweep) return;
+        L.spSweep = (uint8_t)v;
+    }
+    sp_drawKnobs();
+    page_markDirty(PAGE_SP);
+}
+
+void Controller::sp_drawKnobs() {
+    /// @brief Custom: the two top knob boxes (3-4) while the SP page is up; the bottom row stays
+    /// LEVEL / TUNE / DIRECTION / RESOLUTION.
+    if ((page != PAGE_SP) || (selectedLayerNum < 0) || (selectedLayerNum >= kLayerLibrarySize)) return;
+    const Layer& L = layerLibrary[selectedLayerNum];
+    char t[24];
+    lcd.setBackColor(BLACK);
+    lcd.clearRect(kMenuLineX[2] + 2, kMenuLineY[2], (kMenuDataX[3] + 20) - (kMenuLineX[2] + 2), kMenuLineHeight);
+    lcd.setForeColor(kThemeLine);
+    lcd.drawVLine(kMenuLineX[3], kMenuLineY[3], kMenuLineHeight);
+    lcd_setMenuHeaderState(CYAN);
+    lcd.drawText("SP FILTER   ", 12, kMenuHeaderX[2], kMenuHeaderY[2]);
+    lcd.drawText("FILTER SWEEP", 12, kMenuHeaderX[3], kMenuHeaderY[3]);
+    lcd_setMenuDataState(WHITE);
+    snprintf(t, sizeof(t), "%13s", kSpFilterName[(L.spFilter < kSpFilterCount) ? L.spFilter : kSpFilterDefault]);
+    lcd.drawText(t, 13, kMenuDataX[2], kMenuDataY[2]);
+    if (L.spFilter == SP_CH12) snprintf(t, sizeof(t), "%12u%%", L.spSweep); else snprintf(t, sizeof(t), "%13s", "-");
+    lcd.drawText(t, 13, kMenuDataX[3], kMenuDataY[3]);
+}
+
+void Controller::page_drawSp() {
+    /// @brief Custom SP page: a real slice of the drum's sound as it is stored (dim) and as the SP plays
+    /// it at the current TUNE (orange: 12-bit, held at 26.04 kHz, no smoothing between samples),
+    /// and the three SP output filters with the chosen one picked out.
+    if ((selectedLayerNum < 0) || (selectedLayerNum >= kLayerLibrarySize)) return;
+    const Layer& L = layerLibrary[selectedLayerNum];
+    const bool full = pageFullRedraw;
+    char text[96];
+    if (pageFullRedraw) {
+        pageFullRedraw = false;
+        lcd.setBackColor(BLACK);
+        lcd.clearRect(kPageX, kPageY, kPageWidth, kPageHeight);
+        lcd.setFont(FONT_14x18);
+        lcd.setAlignment(LEFT);
+        lcd.setForeColor(kThemeAccent);
+        lcd.drawText("SP-1200", 7, 30, 133);
+        lcd.setForeColor(kThemeLine);
+        lcd.drawHLine(30, 177, 900);
+        lcd.drawRect(30, 190, 510, 214);
+        lcd.setFont(FONT_07x09);
+        lcd.setForeColor(kThemeHeader);
+        lcd.drawText("ONE HIT, ZOOMED IN", 18, 38, 196);
+        lcd.drawText("SP FILTER  (LIKE THE SP-1200 OUTPUTS)", 37, 566, 196);
+        lcd.setForeColor(kThemeMid);
+        lcd.drawText("AS STORED", 9, 400, 196);
+        lcd.setForeColor(kThemeAccent);
+        lcd.drawText("AS IT PLAYS", 11, 400, 208);
+        static const char* const tips[] = {"KNOB 3: SP FILTER", "KNOB 4: FILTER SWEEP (CH 1-2)", "KNOB 8 DOWN / INST: CLOSE"};
+        page_drawTips(tips, 3);
+        spKnobsDrawn = false;
+    }
+    if (!spKnobsDrawn) { sp_drawKnobs(); spKnobsDrawn = true; }
+
+    // ---- summary
+    const uint8_t f = (L.spFilter < kSpFilterCount) ? L.spFilter : kSpFilterDefault;
+    const float inc = kLayerPitchDataLibrary[L.pitch].data;
+    const float st = 12.0f * log2f((inc > 0.01f) ? inc : 1.0f);
+    const int16_t st10 = (int16_t)((st >= 0.0f) ? (st * 10.0f + 0.5f) : (st * 10.0f - 0.5f));   // no float printf here
+    const uint16_t a10 = (uint16_t)((st10 < 0) ? -st10 : st10);
+    snprintf(text, sizeof(text), "%02u %s FILTER   12-BIT   26.04 KHZ   TUNE %c%u.%u ST   NO SMOOTHING", selectedLayerNum + 1, kSpFilterName[f],
+             (st10 < 0) ? '-' : '+', a10 / 10, a10 % 10);
+    page_drawSummary(text, (uint8_t)(3 + strlen(kSpFilterName[f]) + 7), kThemeAmber);
+
+    // ---- waveform: only when the sound, its start, TUNE or the drum change
+    static int32_t waveSig = -1;
+    const bool hasSample = L.samplePlay && (L.playSampleSector >= 0) && (L.playSampleSector < kSampleSectorLibrarySize) &&
+                           sampleSectorLibrary[L.playSampleSector].playMode && (sampleSectorLibrary[L.playSampleSector].size > 400);
+    const int32_t ws = (int32_t)((hasSample ? (L.playSampleSector + 1) : 0) | (L.pitch << 6) | (L.start << 14) | ((uint32_t)selectedLayerNum << 22));
+    if (full || (ws != waveSig)) {
+        waveSig = ws;
+        const uint16_t gx = 34, gw = 502, gTop = 220, gBot = 398, h = gBot - gTop;
+        static RGB16Color col[200];
+        const RGB16Color dim = page_mix(BLACK, kThemeInk, 0.35f), mid = page_mix(BLACK, kThemeLine, 0.5f);
+        if (!hasSample) {
+            for (uint16_t c = 0; c < gw; c++) {
+                for (uint16_t r = 0; r < h; r++) col[r] = BLACK;
+                col[h / 2] = mid;
+                lcd.drawColumn(gx + c, gTop, h, col);
+            }
+            lcd.setFont(FONT_07x09);
+            lcd.setForeColor(kThemeHeader);
+            lcd.drawText("NO SAMPLE ON THIS DRUM", 22, 200, 300);
+        } else {
+            const volatile int16_t* d = (const volatile int16_t*)sectorAddr((uint8_t)L.playSampleSector);
+            const uint32_t size = sampleSectorLibrary[L.playSampleSector].size;
+            uint32_t s0 = (uint32_t)(((uint64_t)size * L.start) / 100);
+            // the loudest moment in the first 50 ms from the start point: that's where the steps show
+            uint32_t best = s0; int32_t bestA = 0;
+            for (uint32_t k = s0; (k < s0 + 2205) && (k < size); k++) { int32_t a = d[k]; if (a < 0) a = -a; if (a > bestA) { bestA = a; best = k; } }
+            uint32_t w0 = (best > s0 + 40) ? (best - 40) : s0;
+            const uint16_t nOut = 240;   // output samples across the panel (about 5 ms)
+            float peak = 1.0f;
+            for (uint16_t n = 0; n < nOut; n++) { const uint32_t k = w0 + (uint32_t)(n * inc); if (k < size) { const float a = fabsf((float)d[k]); if (a > peak) peak = a; } }
+            const float scale = (h / 2 - 4) / peak;
+            // the SP's version: drop-sample read, 12-bit, held at 26.04 kHz
+            static int16_t spY[nOut], clY[nOut];
+            float ph = 0.0f; int16_t held = 0;
+            for (uint16_t n = 0; n < nOut; n++) {
+                const float pos = n * inc;
+                const uint32_t k = w0 + (uint32_t)pos;
+                const float fr = pos - floorf(pos);
+                const float a = (k < size) ? (float)d[k] : 0.0f, b = (k + 1 < size) ? (float)d[k + 1] : a;
+                clY[n] = (int16_t)((a + (b - a) * fr) * scale);
+                ph += 26040.0f / 44100.0f;
+                if (ph >= 1.0f || n == 0) { if (ph >= 1.0f) ph -= 1.0f; held = (int16_t)((float)(((int32_t)a) & ~0x000F) * scale); }
+                spY[n] = held;
+            }
+            int16_t prevSp = spY[0];
+            for (uint16_t c = 0; c < gw; c++) {
+                for (uint16_t r = 0; r < h; r++) col[r] = BLACK;
+                col[h / 2] = mid;
+                const float fx = (float)c * (nOut - 1) / (gw - 1);
+                const uint16_t n = (uint16_t)fx;
+                const float fr = fx - n;
+                const int16_t yc = (n + 1 < nOut) ? (int16_t)(clY[n] + (clY[n + 1] - clY[n]) * fr) : clY[n];
+                int16_t rc = (int16_t)(h / 2) - yc;
+                if (rc < 0) rc = 0;
+                if (rc >= (int16_t)h) rc = h - 1;
+                col[rc] = dim;
+                const int16_t ys = spY[n];
+                int16_t r0 = (int16_t)(h / 2) - prevSp, r1 = (int16_t)(h / 2) - ys;   // vertical edge where it steps
+                if (r0 > r1) { const int16_t q = r0; r0 = r1; r1 = q; }
+                if (r0 < 0) r0 = 0;
+                if (r1 >= (int16_t)h) r1 = h - 1;
+                for (int16_t r = r0; r <= r1; r++) col[r] = kThemeAccent;
+                if (c + 1 < gw) { int16_t r = (int16_t)(h / 2) - ys; if (r >= 0 && r < (int16_t)h) { col[r] = kThemeAccent; if (r + 1 < (int16_t)h) col[r + 1] = kThemeAccent; } }
+                prevSp = ys;
+                lcd.drawColumn(gx + c, gTop, h, col);
+            }
+        }
+    }
+
+    // ---- the three output filters
+    static int16_t cardSig = -1;
+    const int16_t cs = (int16_t)(f | (L.spSweep << 2));
+    if (full || (cs != cardSig)) {
+        cardSig = cs;
+        for (uint8_t k = 0; k < kSpFilterCount; k++) {
+            const bool sel = (k == f);
+            const uint16_t x = 566, y = (uint16_t)(212 + k * 64), w = 364, hh = 56;
+            lcd.setForeColor(sel ? page_mix(BLACK, kThemeAmber, 0.12f) : BLACK);
+            lcd.fillRect(x, y, w, hh);
+            lcd.setForeColor(sel ? kThemeAmber : kThemeLine);
+            lcd.drawRect(x, y, w, hh);
+            if (sel) lcd.drawRect(x + 1, y + 1, w - 2, hh - 2);
+            lcd.setBackColor(sel ? page_mix(BLACK, kThemeAmber, 0.12f) : BLACK);
+            lcd.setFont(FONT_10x14);
+            lcd.setForeColor(sel ? kThemeAmber : kThemeInk);
+            lcd.drawText(kSpFilterName[k], strlen(kSpFilterName[k]), x + 10, y + 10);
+            lcd.setFont(FONT_07x09);
+            lcd.setForeColor(kThemeHeader);
+            lcd.drawText(kSpFilterText[k], strlen(kSpFilterText[k]), x + 10, y + 34);
+            // its curve: level against frequency
+            const uint16_t cx = x + 210, cw = 140, cy = y + 8, ch = 38;
+            lcd.setForeColor(kThemeLine);
+            lcd.drawHLine(cx, cy + ch, cw);
+            auto curve = [&](float fcN, float res, RGB16Color c) {
+                lcd.setForeColor(c);
+                int16_t prev = -1;
+                for (uint16_t i = 0; i < cw; i++) {
+                    const float fN = (float)i / cw;
+                    float v = 1.0f;
+                    if (fcN < 1.5f) { const float q = fN / fcN; v = 1.0f / sqrtf(1.0f + q * q * q * q * q * q * q * q); v += res * expf(-((fN - fcN) / 0.05f) * ((fN - fcN) / 0.05f)); }
+                    if (v > 1.2f) v = 1.2f;
+                    const int16_t yy = (int16_t)(cy + ch - v * ch * 0.8f);
+                    if (prev < 0) lcd.drawPixel(cx + i, yy);
+                    else lcd.drawLine(cx + i - 1, prev, cx + i, yy);
+                    prev = yy;
+                }
+            };
+            if (k == SP_CH12) {
+                const float sweep = L.spSweep * 0.01f, floorR = expf(sweep * -3.9f);
+                curve(0.85f, 0.25f, page_mix(BLACK, sel ? kThemeAmber : kThemeInk, 0.35f));
+                curve(0.85f * (0.5f + 0.5f * floorR), 0.25f, page_mix(BLACK, sel ? kThemeAmber : kThemeInk, 0.6f));
+                curve(0.85f * floorR < 0.04f ? 0.04f : 0.85f * floorR, 0.25f, sel ? kThemeAmber : kThemeInk);
+            } else if (k == SP_CH36) curve(0.55f, 0.0f, sel ? kThemeAmber : kThemeInk);
+            else curve(9.0f, 0.0f, sel ? kThemeAmber : kThemeInk);
+            lcd.setBackColor(BLACK);
+        }
+    }
+}
+
 void Controller::page_drawEcho() {
     /// @brief ECHO page: the repeats (spaced by TIME, shrinking with FEEDBACK, smeared by WOBBLE)
     /// and a box per drum with its send.
@@ -22294,7 +22667,7 @@ void Controller::mixer_reset() {
     memset(songSteps, 0, sizeof(songSteps));
     routeLaneRev = 0;
     echo_defaults();   // custom
-    for (uint8_t l = 0; l < kLayerLibrarySize; l++) { layerLibrary[l].revSend = 0; layerLibrary[l].echoSend = 0; layerLibrary[l].muteGroup = 0; layerLibrary[l].sliceSync = false; layerLibrary[l].sliceBeats = 0; }   // custom
+    for (uint8_t l = 0; l < kLayerLibrarySize; l++) { layerLibrary[l].revSend = 0; layerLibrary[l].echoSend = 0; layerLibrary[l].muteGroup = 0; layerLibrary[l].sliceSync = false; layerLibrary[l].sliceBeats = 0; layerLibrary[l].poly = false; layerLibrary[l].spFilter = kSpFilterDefault; layerLibrary[l].spSweep = kSpSweepDefault; }   // custom
     /// @brief Restores mixer mute, level, routing, and dynamics parameters to default values.
 
     // 1. MUTE STATE RESET
@@ -27709,7 +28082,79 @@ void Controller::choke(uint8_t layerNum_) {
             BeatPlayData& a = layerPlayData[l + v * kLayerLibrarySize].activeBeatPlayData;
             if (a.active && !a.fadeAction) { a.fadeAction = true; a.counterFade = 0; a.newBeatFlag = false; }
         }
+        poly_cut(l, 0);   // custom: and its ring-out voices
     }
+}
+
+void Controller::poly_toTail(uint8_t layer_) {
+    /// @brief Custom POLY: a drum set to POLY is about to start a new hit. Its current one moves to a
+    /// ring-out voice and keeps playing to its end, so the new hit starts without cutting it.
+    /// Called with interrupts off, just before the new hit is put on the main voice.
+    if ((layer_ >= kLayerLibrarySize) || !layerLibrary[layer_].poly) return;
+    LayerPlayData& m = layerPlayData[layer_];
+    BeatPlayData& a = m.activeBeatPlayData;
+    if (!a.active || a.newBeatFlag || a.fadeAction || m.relActive || !a.pcm16) return;   // fading / audition buffer: as before
+    int8_t freeSlot = -1, oldestSame = -1, oldest = -1;
+    uint8_t nSame = 0;
+    for (uint8_t t = 0; t < kPolyTails; t++) {
+        if (!polyTail[t].activeBeatPlayData.active) { if (freeSlot < 0) freeSlot = (int8_t)t; continue; }
+        if (polyTailLayer[t] == layer_) {
+            nSame++;
+            if ((oldestSame < 0) || ((int32_t)(polyTailAge[t] - polyTailAge[oldestSame]) < 0)) oldestSame = (int8_t)t;
+        }
+        if ((oldest < 0) || ((int32_t)(polyTailAge[t] - polyTailAge[oldest]) < 0)) oldest = (int8_t)t;
+    }
+    int8_t slot = (nSame >= kPolyPerDrum) ? oldestSame : ((freeSlot >= 0) ? freeSlot : oldest);   // full: the oldest goes
+    if (slot < 0) return;
+    LayerPlayData& v = polyTail[slot];
+    memcpy(&v, &m, sizeof(LayerPlayData));
+    memset(&v.tempBeatPlayData, 0x00, sizeof(BeatPlayData));
+    v.tempBeatTimingFlag = false;
+    polyTailLayer[slot] = layer_;
+    polyTailAge[slot] = ++polyAge;
+    a.active = false;   // the main voice is free: the new hit starts at once, no fade
+    a.counter = 0;
+    m.relActive = false;
+    m.relGain = 1.0f;
+}
+
+void Controller::poly_cut(uint8_t layer_, uint8_t tag_) {
+    /// @brief Custom POLY: fades out a drum's ring-out voices (tag_ 0: all of them, else only that
+    /// Notes pad's). About 4 ms, then the voice is free. Safe from any context.
+    uint32_t primask = __get_PRIMASK();
+    __disable_irq();
+    for (uint8_t t = 0; t < kPolyTails; t++) {
+        LayerPlayData& v = polyTail[t];
+        if (!v.activeBeatPlayData.active || (polyTailLayer[t] != layer_)) continue;
+        if (tag_ && (v.activeBeatPlayData.noteTag != tag_)) continue;
+        if (!v.relActive) { v.relActive = true; v.relGain = 0.25f; }
+    }
+    __set_PRIMASK(primask);
+}
+
+void Controller::poly_release(uint8_t layer_, uint8_t tag_) {
+    /// @brief Custom POLY: a smooth note-off (like voice_release) for the voices playing this Notes pad's note.
+    if (layer_ >= kLayerLibrarySize) return;
+    uint32_t primask = __get_PRIMASK();
+    __disable_irq();
+    LayerPlayData& m = layerPlayData[layer_];
+    if (m.activeBeatPlayData.active && (m.activeBeatPlayData.noteTag == tag_) && !m.activeBeatPlayData.newBeatFlag && !m.activeBeatPlayData.fadeAction && !m.relActive) {
+        m.relActive = true;
+        m.relGain = 1.0f;
+    }
+    for (uint8_t t = 0; t < kPolyTails; t++) {
+        LayerPlayData& v = polyTail[t];
+        if (v.activeBeatPlayData.active && (polyTailLayer[t] == layer_) && (v.activeBeatPlayData.noteTag == tag_) && !v.relActive) { v.relActive = true; v.relGain = 1.0f; }
+    }
+    __set_PRIMASK(primask);
+}
+
+void Controller::poly_killAll() {
+    /// @brief Custom POLY: stops every ring-out voice at once (sample memory is about to change).
+    uint32_t primask = __get_PRIMASK();
+    __disable_irq();
+    for (uint8_t t = 0; t < kPolyTails; t++) { polyTail[t].activeBeatPlayData.active = false; polyTail[t].relActive = false; }
+    __set_PRIMASK(primask);
 }
 
 void Controller::layer_playBeat(uint8_t layerNum_, float fillVolMultiplier_) {
@@ -27976,6 +28421,7 @@ void Controller::layer_playBeat(uint8_t layerNum_, float fillVolMultiplier_) {
                 // outside the sample; keep it inside.
                 if ((tBD.counterFadeStart > tBD.counterEnd) || (tBD.counterFadeStart < tBD.counterStart)) tBD.counterFadeStart = (tBD.directionMode == 0) ? tBD.counterStart : tBD.counterEnd;
                 tBD.newBeatFlag = false;
+                tBD.noteTag = playNoteTag;   // custom: POLY - which Notes pad this note belongs to
 
                 // activate beat if no delay
                 if (!lD.tempBeatTimingFlag) {
@@ -27987,6 +28433,7 @@ void Controller::layer_playBeat(uint8_t layerNum_, float fillVolMultiplier_) {
                     uint32_t primaskBeat = __get_PRIMASK();
                     __disable_irq();
                     choke(layerNum_);   // custom: mute groups
+                    if (!playVoice) poly_toTail(layerNum_);   // custom: POLY - the last hit rings on in a voice of its own
                     if (aBD.active) {
                         aBD.fadeAction = true;
                         aBD.counterFade = 0;
@@ -28137,6 +28584,9 @@ void Controller::layerInst_reset(uint8_t layerNum_) {
     layerLibrary[layerNum_].revSend = 0;        // custom: reverb send, mute group, slicer
     layerLibrary[layerNum_].echoSend = 0;
     layerLibrary[layerNum_].muteGroup = 0;
+    layerLibrary[layerNum_].poly = false;   // custom
+    layerLibrary[layerNum_].spFilter = kSpFilterDefault;
+    layerLibrary[layerNum_].spSweep = kSpSweepDefault;
     layerLibrary[layerNum_].sliceCount = 0;
     layerLibrary[layerNum_].sliceOff = false;
     layerLibrary[layerNum_].sliceSync = false;
@@ -29092,6 +29542,7 @@ void Controller::layerInst_setSampleLoaded(uint8_t layerNum_) {
 }
 
 int8_t Controller::sample_allocSlot(uint32_t samples_) {
+    poly_killAll();   // custom: ring-out voices may read memory that is about to be reused
     /// @brief Custom sample pool: a free slot and the first run of free blocks big enough for
     /// samples_ (at most a full pad, 4 blocks). Reserves the blocks on the slot; -1 if none.
     uint32_t need = (samples_ + kSampleBlockSamples - 1) / kSampleBlockSamples;
@@ -29126,6 +29577,7 @@ int8_t Controller::sample_allocSlot(uint32_t samples_) {
 }
 
 void Controller::layerInst_clearSampleSector(uint8_t sectorNum_) {
+    poly_killAll();   // custom: ring-out voices may read this memory
     /// @brief Clears one sample sector descriptor and marks it reusable.
 
     // 1. SECTOR STATE RESET
@@ -31846,20 +32298,83 @@ void Controller::processAudioLayer() {
         }
     }
 
+    // custom: POLY ring-out voices, each into its own drum's lane (before the SP stage, so a ring-out
+    // of an SP drum gets the same character).
+    for (uint8_t t = 0; t < kPolyTails; t++) {
+        LayerPlayData& v = polyTail[t];
+        if (!v.activeBeatPlayData.active) continue;
+        const uint8_t l = polyTailLayer[t];
+        if (l >= kLayerLibrarySize) { v.activeBeatPlayData.active = false; continue; }
+        float buf[I2S_BLOCK_SIZE];
+        memset(buf, 0, sizeof(buf));
+        const bool mOn = io.midi.txTriggerNoteOn[l], mOff = io.midi.txTriggerNoteOff[l];   // MIDI follows the main voice only
+        processVoice(l, v, buf);
+        io.midi.txTriggerNoteOn[l] = mOn; io.midi.txTriggerNoteOff[l] = mOff;
+        float* dst = audioLayer[l];
+        for (uint16_t k = 0; k < I2S_BLOCK_SIZE; k++) dst[k] += buf[k];
+    }
+
     // custom: SP-1200 character - 26.04 kHz sample-and-hold with no anti-alias filter (the grit),
-    // then a gentle low-pass for its darker top end. 12-bit is done as the sample is read.
+    // then the drum's SP output filter. 12-bit is done as the sample is read.
+    //   CH 3-6: gentle fixed low-pass, about 9 kHz (what SP-1200 always sounded like here)
+    //   CH 7-8: nothing - the brightest, aliasing and all
+    //   CH 1-2: SSM2044-style 4-pole with a little resonance, its cutoff following the sound's own
+    //           level: wide open on the hit, closing as it dies away. SWEEP = how far it closes.
     static float spPh[kLayerLibrarySize], spHeld[kLayerLibrarySize], spLp[kLayerLibrarySize];
+    static float spZ[kLayerLibrarySize][4], spEnv[kLayerLibrarySize], spPeak[kLayerLibrarySize];
     const float kSpStep = 26040.0f / (float)AUDIO_SAMPLE_RATE;
     const float kSpLp = 0.72f;   // one-pole, about 9 kHz
     for (uint8_t i = 0; i < kLayerLibrarySize; i++) {
-        if (!spOn[i]) { spLp[i] = 0.0f; continue; }
+        if (!spOn[i]) {
+            spLp[i] = 0.0f;
+            spZ[i][0] = spZ[i][1] = spZ[i][2] = spZ[i][3] = 0.0f;
+            spEnv[i] = 0.0f; spPeak[i] = 0.0f;
+            continue;
+        }
+        const uint8_t mode = layerLibrary[i].spFilter;
         float* b = audioLayer[i];
         float ph = spPh[i], held = spHeld[i], lp = spLp[i];
-        for (uint16_t k = 0; k < I2S_BLOCK_SIZE; k++) {
-            ph += kSpStep;
-            if (ph >= 1.0f) { ph -= 1.0f; held = b[k]; }
-            lp += kSpLp * (held - lp);
-            b[k] = lp;
+        if (mode == SP_CH12) {
+            // cutoff for this block (0.7 ms) from the level follower
+            const float ratio = (spPeak[i] > 1.0e-5f) ? (spEnv[i] / spPeak[i]) : 1.0f;
+            const float sweep = (float)layerLibrary[i].spSweep * 0.01f;
+            const float floorR = expf(sweep * -3.9f);   // SWEEP 100: down to 2% of the top
+            const float fc = 13000.0f * (floorR + (1.0f - floorR) * (ratio > 1.0f ? 1.0f : ratio));
+            const float g = 1.0f - expf(-6.2831853f * fc / (float)AUDIO_SAMPLE_RATE);
+            const float kRes = 1.3f;
+            float z0 = spZ[i][0], z1 = spZ[i][1], z2 = spZ[i][2], z3 = spZ[i][3];
+            float env = spEnv[i], peak = spPeak[i];
+            for (uint16_t k = 0; k < I2S_BLOCK_SIZE; k++) {
+                ph += kSpStep;
+                if (ph >= 1.0f) { ph -= 1.0f; held = b[k]; }
+                const float a = fabsf(held);
+                env = (a > env) ? a : env * 0.9994f;      // about 40 ms
+                peak = (env > peak) ? env : peak * 0.99996f;   // about 0.6 s
+                const float x = held - kRes * z3;
+                z0 += g * (x - z0);
+                z1 += g * (z0 - z1);
+                z2 += g * (z1 - z2);
+                z3 += g * (z2 - z3);
+                b[k] = z3 * (1.0f + kRes);   // unity at low frequencies
+            }
+            if (!(z3 > -8.0f && z3 < 8.0f)) z0 = z1 = z2 = z3 = 0.0f;   // never let it run away
+            spZ[i][0] = z0; spZ[i][1] = z1; spZ[i][2] = z2; spZ[i][3] = z3;
+            spEnv[i] = env; spPeak[i] = peak;
+            lp = held;
+        } else if (mode == SP_CH78) {
+            for (uint16_t k = 0; k < I2S_BLOCK_SIZE; k++) {
+                ph += kSpStep;
+                if (ph >= 1.0f) { ph -= 1.0f; held = b[k]; }
+                b[k] = held;
+            }
+            lp = held;
+        } else {
+            for (uint16_t k = 0; k < I2S_BLOCK_SIZE; k++) {
+                ph += kSpStep;
+                if (ph >= 1.0f) { ph -= 1.0f; held = b[k]; }
+                lp += kSpLp * (held - lp);
+                b[k] = lp;
+            }
         }
         spPh[i] = ph; spHeld[i] = held; spLp[i] = lp;
     }
@@ -33640,6 +34155,7 @@ void Controller::interruptPlay() {
                 uint32_t primaskTiming = __get_PRIMASK();
                 __disable_irq();
                 choke(i % kLayerLibrarySize);   // custom: mute groups (a delayed hit cuts its group when it starts)
+                if (i < kLayerLibrarySize) poly_toTail(i);   // custom: POLY
                 memcpy(&lD.activeBeatPlayData, &lD.tempBeatPlayData, sizeof(BeatPlayData));
                 __set_PRIMASK(primaskTiming);
             }

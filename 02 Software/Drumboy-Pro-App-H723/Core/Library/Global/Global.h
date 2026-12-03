@@ -1601,7 +1601,7 @@ const EncoderFuncData kEncoderFuncDataLibrary[] = {
     {ENC_CH_EQUAL,            ENC_RES_S, "EQUAL     ", "CHOP  ", "   ", false},
     {ENC_CH_PAD,              ENC_RES_S, "FIRST PAD ", "CHOP  ", "   ", false},
     {ENC_CH_END,              ENC_RES_S, "TAKE END  ", "CHOP  ", "   ", false},
-    {ENC_SMP_GROUP,           ENC_RES_S, "MUTE GROUP", "LAYER ", "   ", false},
+    {ENC_SMP_GROUP,           ENC_RES_S, "VOICES    ", "LAYER ", "   ", false},
     {ENC_SONG_BANK,           ENC_RES_S, "BANK      ", "SONG  ", "   ", false},
     {ENC_SONG_FIT,            ENC_RES_S, "FIT TEMPO ", "SONG  ", "   ", false}
 };
@@ -2383,7 +2383,8 @@ typedef enum {
     PAGE_BROWSE                                     = 0x10,  // custom: turning INST / SAMPLE shows the folders and their sounds
     PAGE_MIX                                        = 0x11,  // custom: Mixer key twice: volumes as faders, metronome, sync and MIDI
     PAGE_PERFORM                                    = 0x12,  // custom: hold FILL: glitch, tape stop and lowpass on the pads
-    PAGE_ECHO                                       = 0x13   // custom: REVERB key three times: tape echo
+    PAGE_ECHO                                       = 0x13,  // custom: REVERB key three times: tape echo
+    PAGE_SP                                         = 0x14   // custom: RESOLUTION turned to SP-1200: its output filter
 } PageView;
 
 // Custom Pitch mode: scales (semitone steps from the root). Pads 1-10 climb the scale from the root.
@@ -2450,7 +2451,7 @@ const uint16_t kPageMfpWidth                        = 61;
 const uint16_t kPageMfpHeight                       = 11;
 
 // Shown on the boot screen so it's always clear which build is running.
-const char kFirmwareBootText[]                      = "[ CUSTOM FW V3.91 | ANALYZING SDCARD ]";
+const char kFirmwareBootText[]                      = "[ CUSTOM FW V3.92 | ANALYZING SDCARD ]";
 
 const uint8_t kMinSwing                             = 50;
 const uint8_t kMaxSwing                             = 75;
@@ -6875,6 +6876,38 @@ const LayerResolutionData kLayerResolutionDataLibrary[] = {
     {"   SP-1200", 0x00FFF000u}};   // custom: 12-bit, 26 kHz sample-and-hold, no interpolation, dull top
 const uint8_t kLayerResolutionSp1200 = 21;   // the last RESOLUTION setting (kMaxLayerResolution stays 24-bit)
 
+// Custom: SP-1200 output filters, like the real machine's outputs. CH 1-2: SSM2044-style 4-pole
+// that closes as the sound dies away (SWEEP sets how far); CH 3-6: fixed, darker; CH 7-8: none.
+enum SpFilter : uint8_t { SP_CH12 = 0, SP_CH36 = 1, SP_CH78 = 2 };
+const uint8_t kSpFilterCount = 3;
+const char* const kSpFilterName[kSpFilterCount] = {"CH 1-2", "CH 3-6", "CH 7-8"};
+const char* const kSpFilterText[kSpFilterCount] = {"CLOSES AS IT DIES AWAY", "FIXED, DARKER", "NO FILTER, BRIGHTEST"};
+const uint8_t kSpFilterDefault = SP_CH36;   // what SP-1200 has sounded like so far
+const uint8_t kSpSweepDefault = 60;
+
+// Custom: polyphony. Each drum has its main voice (and a second for a stacked hit); a drum set to
+// POLY hands its last hit to one of these ring-out voices when it is hit again, so the tail keeps
+// going (10 main + 22 ring-out = 32). One drum can hold at most kPolyPerDrum of them.
+const uint8_t kPolyTails = 22;
+const uint8_t kPolyPerDrum = 6;
+
+// Custom: project / drumkit extension area. Bytes 34-49 of each drum's 100-byte asset block are
+// never used (the instrument name is 1-33), 160 bytes in all. Earlier custom settings sat in bytes
+// 87-99, where they collided with the envelope (83-90) - they live here now.
+const uint8_t kExtFileMark = 0xE7;
+inline uint16_t extAddr(uint8_t k_) { return (uint16_t)(500 + 100 * (k_ / 16) + 34 + (k_ % 16)); }
+const uint8_t kExtRevSend = 1;     // 10: reverb send | mute group << 4 | slices off << 7
+const uint8_t kExtSlice = 11;      // 10: slicer SYNC + BEATS
+const uint8_t kExtVinyl = 21;      // 12: VINYL SIM, 6 per effect
+const uint8_t kExtSong = 33;       // 1 + kSongMaxSteps: count | loop | mode, then the steps
+const uint8_t kExtVelocity = 66;   // 3: pad velocity, humanize, softest
+const uint8_t kExtMetro = 69;      // 1: metronome route
+const uint8_t kExtVoice = 70;      // 10: SP filter | POLY << 2
+const uint8_t kExtSweep = 80;      // 10: SP filter sweep
+const uint8_t kExtUsed = 90;
+static_assert(kExtSong + 1 + kSongMaxSteps <= kExtVelocity, "song steps must fit");
+static_assert(kExtUsed <= 160, "the extension area is 160 bytes");
+
 const uint8_t kLayerDirectionProbability[][5] = {
     {2, 3, 0, 1, 2},
     {3, 0, 1, 2, 3},
@@ -7805,6 +7838,9 @@ struct Layer {
     uint8_t revSend                                 = 0;                // custom: REVERB SEND 0-10 (x 10%), on top of the routing
     uint8_t echoSend                                = 0;                // custom: ECHO SEND 0-10 (x 10%)
     uint8_t muteGroup                               = 0;                // custom: 0 off, 1-4: a hit cuts the other drums in its group
+    bool poly                                       = false;            // custom: VOICES POLY - a new hit lets the last one ring out
+    uint8_t spFilter                                = kSpFilterDefault; // custom: SP-1200 output filter (SP_CH12 / SP_CH36 / SP_CH78)
+    uint8_t spSweep                                 = kSpSweepDefault;  // custom: how far the CH 1-2 filter closes (0-100)
     uint8_t sliceCount                              = 0;                // custom: slicer drum - cue markers in its sample (0: none)
     uint32_t slicePos[16]                           = {0};              // custom: slice starts (samples)
     bool sliceOff                                   = false;            // custom: slices switched off on the Notes page
@@ -7997,6 +8033,7 @@ struct BeatPlayData {
     float volumeMultiplier;
     uint32_t resolutionCoef;
     bool sp1200;         // custom: SP-1200 character on this hit
+    uint8_t noteTag;     // custom: which Notes pad started this hit (0: none) - POLY lets go of just that note
 
     float counter;
     uint32_t counterMax;

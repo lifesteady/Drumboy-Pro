@@ -625,6 +625,28 @@ class Controller {
     char chopTakePath[64] = "";
     uint8_t chopTakeLayer = 0;
     void choke(uint8_t layerNum_);                                      // custom: mute groups
+    // custom: POLY ring-out voices (see kPolyTails)
+    LayerPlayData polyTail[kPolyTails];
+    uint8_t polyTailLayer[kPolyTails] = {0};
+    uint32_t polyTailAge[kPolyTails] = {0};
+    uint32_t polyAge = 0;
+    uint8_t playNoteTag = 0;                                            // Notes pad (1-10) starting the hit being played, 0: none
+    void poly_toTail(uint8_t layer_);
+    void poly_cut(uint8_t layer_, uint8_t tag_);
+    void poly_release(uint8_t layer_, uint8_t tag_);
+    void poly_killAll();
+    void voices_step(int8_t dir_);
+    // custom: SP page (RESOLUTION = SP-1200) and the file extension area
+    bool spKnobsDrawn = false;
+    int8_t spShownDrum = -1;
+    void sp_watch();
+    void sp_knob(uint8_t enc_, int8_t dir_);
+    void sp_drawKnobs();
+    void page_drawSp();
+    void vinyl_set(uint8_t effect_, uint8_t k_, uint8_t v_);
+    void ext_encode(uint8_t* d_, bool project_);
+    void ext_decode(const uint8_t* d_, bool project_);
+    void ext_decodeVinyl(const uint8_t* d_);
     uint32_t sectorAddr(uint8_t s_) const { return RAM_SAMPLE_ADDRESS + (uint32_t)sampleSectorLibrary[s_].startBlock * kSampleBlockBytes; }   // custom: sample pool
     int8_t sample_allocSlot(uint32_t samples_);                         // custom: a free slot + enough free blocks, or -1
     // custom: pad banks A-D
