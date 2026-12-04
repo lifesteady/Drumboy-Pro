@@ -1475,17 +1475,25 @@ void Controller::updatePlayTimerPeriod() {
     /// @brief Recalculates and applies hardware timer periods based on the current BPM.
     /// Converts musical Tempo (BPM) into precise microsecond intervals for the sequencer engine.
 
+    // Custom: tempo drift fix. The timers count whole microseconds, but the true tick is a fraction
+    // for almost every tempo (90 BPM: 833.33 us). It used to be cut to 833, so the Drumboy ran
+    // 0.04% fast - about 70 ms ahead of a DAW after 3 minutes - and its MIDI clock (cut differently)
+    // drifted against its own sequencer. Now the exact length is kept and each tick carries the
+    // leftover fraction to the next (833, 833, 834, ...): every tick is within 1 us, the average exact.
+
     // 1. SEQUENCER CLOCK CALCULATION
     // Convert BPM to the playback timer period.
-    playTimerPeriod = kMicroSecondsinOneMinute / (rhythm.tempo * kMeasureInterval);
+    playPeriodExact = (float)kMicroSecondsinOneMinute / ((float)rhythm.tempo * (float)kMeasureInterval);
+    playTimerPeriod = (uint32_t)(playPeriodExact + 0.5f);   // nearest whole us (stopped clock, swing maths)
 
     // 2. METRONOME/MEASURE TIMING
     // Derive measure pulse period from current tempo based on 44.1kHz audio rate.
-    measureTimerPeriod = 2646000 / rhythm.tempo;
+    measureTimerPeriod = (uint32_t)(2646000.0f / (float)rhythm.tempo + 0.5f);
 
     // 3. MIDI CLOCK CALCULATION
     // Calculate 24 PPQN pulse period (60,000,000us / 24 pulses = 2,500,000).
-    midiClockPeriod = 2500000 / rhythm.tempo;
+    midiPeriodExact = 2500000.0f / (float)rhythm.tempo;
+    midiClockPeriod = (uint32_t)(midiPeriodExact + 0.5f);
 
     // 4. HARDWARE REGISTER UPDATES
     // Write new period to TIM15 auto-reload register for the sequencer (swing-aware).
@@ -1494,6 +1502,7 @@ void Controller::updatePlayTimerPeriod() {
 
     // Write new period to TIM4 auto-reload register for external MIDI sync.
     __HAL_TIM_SET_AUTORELOAD(&htim4, midiClockPeriod - 1);
+    midiPeriodLive = midiClockPeriod;   // custom: drift fix
 }
 
 void Controller::swing_updateTimerPeriod() {
@@ -1502,7 +1511,8 @@ void Controller::swing_updateTimerPeriod() {
     /// Works by changing the sequencer clock speed, so all beats, fills and recorded hits swing
     /// without changing any stored pattern data. MIDI clock and sync out (separate timers) stay straight.
 
-    uint32_t period = playTimerPeriod;
+    const float P = (playPeriodExact > 0.0f) ? playPeriodExact : (float)playTimerPeriod;   // custom: exact step (drift fix)
+    float exact = P;
 
     // Only swing during normal playback (not while stopped or counting in).
     if ((rhythm.swing > kMinSwing) && playActive && (!metronome.precountState)) {
@@ -1514,20 +1524,31 @@ void Controller::swing_updateTimerPeriod() {
             // Custom triplet shuffle: in each group of 3 the first step is stretched and the second
             // squeezed by the same amount, so the middle note lands late and the group still ends on time.
             // 50% = straight, 75% = middle note half a triplet late. (Boundaries are whole ticks: 267/267/266.)
-            const uint32_t delta = (playTimerPeriod * (uint32_t)(rhythm.swing - kMinSwing) + 25UL) / 50UL;   // P * d, d = 0 .. 0.5
+            const float delta = P * (float)(rhythm.swing - kMinSwing) / 50.0f;   // P * d, d = 0 .. 0.5
             const uint16_t third = (uint16_t)((pairInterval + 2) / 3);
-            if (pos < third) period = playTimerPeriod + delta;
-            else if (pos < 2 * third) period = playTimerPeriod - delta;
-            else period = playTimerPeriod;
+            if (pos < third) exact = P + delta;
+            else if (pos < 2 * third) exact = P - delta;
+            else exact = P;
         } else {
             const uint16_t halfInterval = pairInterval / 2;
 
             // Long step = 2 * P * swing%, short step = 2 * P - long step (keeps each pair exactly in time).
-            const uint32_t longPeriod = (2UL * playTimerPeriod * rhythm.swing + 50UL) / 100UL;
-            const uint32_t shortPeriod = (2UL * playTimerPeriod) - longPeriod;
-
-            period = (pos < halfInterval) ? longPeriod : shortPeriod;
+            const float longPeriod = 2.0f * P * (float)rhythm.swing / 100.0f;
+            exact = (pos < halfInterval) ? longPeriod : (2.0f * P - longPeriod);
         }
+    }
+
+    // Custom: while playing (called once per tick) carry the leftover fraction to the next tick, so
+    // the clock's average is exact; stopped: the nearest whole microsecond.
+    uint32_t period;
+    if (playActive) {
+        const float t = exact + playPeriodAcc;
+        period = (uint32_t)t;
+        playPeriodAcc = t - (float)period;
+        if (!(playPeriodAcc >= 0.0f && playPeriodAcc < 1.0f)) playPeriodAcc = 0.0f;
+    } else {
+        period = (uint32_t)(exact + 0.5f);
+        playPeriodAcc = 0.0f;
     }
 
     // Only touch the hardware when the value actually changes.
@@ -31883,6 +31904,7 @@ void Controller::play() {
     stopFlag = false;
     resetFlag = false;
     playActive = true;
+    playPeriodAcc = 0.0f;       // custom: drift fix - start the fraction carry from zero
     swing_updateTimerPeriod();  // load straight/swung step length for the first tick
     resetIcon.flag = true;
     resetIcon.mode = false;
@@ -34599,6 +34621,21 @@ void Controller::interruptSyncInPulse() {
 
 void Controller::interruptMidiTxClock() {
     /// @brief Transmits MIDI Clock (0xF8) on each timer tick. Called from TIM4 ISR at 24 PPQN.
+
+    // Custom: tempo drift fix - the next pulse's length carries the leftover fraction (no preload:
+    // this pulse has just started, so the new length applies to it).
+    if (midiPeriodExact > 0.0f) {
+        const float t = midiPeriodExact + midiPeriodAcc;
+        uint32_t p = (uint32_t)t;
+        midiPeriodAcc = t - (float)p;
+        if (!(midiPeriodAcc >= 0.0f && midiPeriodAcc < 1.0f)) midiPeriodAcc = 0.0f;
+        if (p < 3) p = 3;
+        if (p != midiPeriodLive) {
+            midiPeriodLive = p;
+            __HAL_TIM_SET_AUTORELOAD(&htim4, p - 1);
+            if (__HAL_TIM_GET_COUNTER(&htim4) >= (p - 1)) __HAL_TIM_SET_COUNTER(&htim4, p - 2);
+        }
+    }
 
     // 1. CLOCK TRANSMISSION
     // Enqueue real-time MIDI Clock byte when MIDI sync TX is active.

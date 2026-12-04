@@ -201,6 +201,11 @@ class Controller {
 
     uint32_t playTimerPeriod;                                           // Calculated period for hardware Play Timer
     uint32_t swingTimerPeriod;                                          // Period currently loaded into TIM15 (straight or swung)
+    float playPeriodExact = 0.0f;                                       // custom: drift fix - exact sequencer tick (us)
+    float playPeriodAcc = 0.0f;                                         // fraction carried to the next tick
+    float midiPeriodExact = 0.0f;                                       // exact MIDI clock pulse (us)
+    float midiPeriodAcc = 0.0f;
+    uint32_t midiPeriodLive = 0;                                        // pulse length now in TIM4
     PageView page = PAGE_NONE;                                          // Custom full-screen page currently shown
     bool pageDirty = false;                                             // Page needs a redraw
     bool pageFullRedraw = false;                                        // Next draw clears and draws static parts
