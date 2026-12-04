@@ -9870,6 +9870,14 @@ void Controller::chord_name(int8_t root_, uint8_t size_, char* out_, uint8_t n_)
     else snprintf(out_, n_, "%s7B9", halfDim ? "M7B5 " : sev);
 }
 
+uint32_t Controller::strum_rand() {
+    /// @brief Custom: xorshift32 for STRUM RANDOM.
+    uint32_t x = strumRng;
+    x ^= x << 13; x ^= x >> 17; x ^= x << 5;
+    strumRng = x ? x : 0x9E3779B9u;
+    return strumRng;
+}
+
 int8_t Controller::poly_slot(uint8_t layer_) {
     /// @brief Custom: a ring-out voice for this drum - a free one, else this drum's oldest when it
     /// has kPolyPerDrum already, else the oldest of all. Call with interrupts off.
@@ -9895,6 +9903,34 @@ void Controller::chord_spawn(uint8_t layer_, LayerPlayData& lD_, BeatPlayData& t
     if (n == 0) return;
     static const float kChordGain[6] = {1.0f, 1.0f, 0.80f, 0.70f, 0.62f, 0.56f};
     tBD_.volumeMultiplier *= kChordGain[n + 1];
+
+    // STRUM: when each chord note starts (sequencer ticks after the root's own start). Tone 0 is
+    // the root, 1..n the notes above it, lowest first.
+    uint16_t at[5] = {0, 0, 0, 0, 0};
+    const uint8_t ms = kStrumMs[(pitchStrum < kStrumCount) ? pitchStrum : 0];
+    if (ms > 0) {
+        const float gapTicks = (float)ms * (float)rhythm.tempo / 75.0f;   // 800 ticks a beat
+        uint8_t order[5] = {0, 1, 2, 3, 4};   // order[p] = tone played p-th
+        const uint8_t cnt = (uint8_t)(n + 1);
+        uint8_t mode = (pitchStrumOrder < kStrumOrderCount) ? pitchStrumOrder : STRUM_UP;
+        if (mode == STRUM_ALT) { mode = strumFlip ? STRUM_DOWN : STRUM_UP; strumFlip = !strumFlip; }
+        if (mode == STRUM_DOWN) for (uint8_t q = 0; q < cnt; q++) order[q] = (uint8_t)(cnt - 1 - q);
+        if (mode == STRUM_RANDOM) for (uint8_t q = cnt - 1; q > 0; q--) { const uint8_t r = (uint8_t)(strum_rand() % (q + 1)); const uint8_t x = order[q]; order[q] = order[r]; order[r] = x; }
+        float tAcc = 0.0f;
+        for (uint8_t q = 0; q < cnt; q++) {
+            at[order[q]] = (uint16_t)(tAcc + 0.5f);
+            float g = gapTicks;
+            if (mode == STRUM_RANDOM) g *= 0.55f + 0.9f * (float)(strum_rand() % 1000) / 1000.0f;   // looser: 55-145% gaps
+            tAcc += g;
+        }
+    }
+    const bool baseDelay = lD_.tempBeatTimingFlag;
+    const uint16_t baseMax = baseDelay ? lD_.tempBeatTimingCounterMax : 0;
+    if (at[0] > 0) {   // the root waits too (DOWN / RANDOM)
+        if (baseDelay) lD_.tempBeatTimingCounterMax = (uint16_t)(baseMax + at[0]);
+        else { lD_.tempBeatTimingFlag = true; lD_.tempBeatTimingCounter = 0; lD_.tempBeatTimingCounterMax = at[0]; }
+    }
+
     uint32_t primask = __get_PRIMASK();
     __disable_irq();
     for (uint8_t k = 0; k < n; k++) {
@@ -9908,11 +9944,12 @@ void Controller::chord_spawn(uint8_t layer_, LayerPlayData& lD_, BeatPlayData& t
         bd.increment *= exp2f((float)offs[k] / 12.0f);
         if ((bd.directionMode == 0) || (bd.directionMode == 3)) bd.counterFadeStart = bd.counterEnd - (50 * bd.increment);
         if ((bd.counterFadeStart > bd.counterEnd) || (bd.counterFadeStart < bd.counterStart)) bd.counterFadeStart = (bd.directionMode == 0) ? bd.counterStart : bd.counterEnd;
-        if (lD_.tempBeatTimingFlag) {
+        const uint16_t wait = (uint16_t)(baseMax + at[k + 1]);
+        if (baseDelay || (at[k + 1] > 0)) {
             memcpy(&v.tempBeatPlayData, &bd, sizeof(BeatPlayData));
             v.tempBeatTimingFlag = true;
-            v.tempBeatTimingCounter = lD_.tempBeatTimingCounter;
-            v.tempBeatTimingCounterMax = lD_.tempBeatTimingCounterMax;
+            v.tempBeatTimingCounter = 0;
+            v.tempBeatTimingCounterMax = wait;
         } else {
             memcpy(&v.activeBeatPlayData, &bd, sizeof(BeatPlayData));
         }
@@ -9961,8 +9998,28 @@ void Controller::pitch_knob(uint8_t which_, int8_t step_) {
     switch (which_) {
         case 4: pitchRootPad = (uint8_t)((pitchRootPad + kLayerLibrarySize + step_) % kLayerLibrarySize); break;
         case 5: { int16_t v = (int16_t)L.level + step_; if (v < 0) v = 0; if (v > kMaxLayerLevel) v = kMaxLayerLevel; layerInst_setLevel(pitchLayer, (uint8_t)v); } break;
-        case 7: pitchGate = !pitchGate; break;
-        case 6: { int16_t v = (int16_t)L.pitch + step_; if (v < kMinLayerPitch) v = kMinLayerPitch; if (v > kMaxLayerPitch) v = kMaxLayerPitch; layerInst_setPitch(pitchLayer, (uint8_t)v); } break;
+        case 7:
+            if (keyboard.shiftKeyPress) {   // custom: ADD + knob 8 = STRUM ORDER
+                int8_t o = (int8_t)pitchStrumOrder + step_;
+                if (o < 0) o = 0;
+                if (o >= kStrumOrderCount) o = kStrumOrderCount - 1;
+                pitchStrumOrder = (uint8_t)o;
+                strumFlip = false;
+                pageFullRedraw = true;
+                break;
+            }
+            pitchGate = !pitchGate;
+            break;
+        case 6:
+            if (keyboard.shiftKeyPress) {   // custom: ADD + knob 7 = STRUM (gap between chord notes)
+                int8_t v = (int8_t)pitchStrum + step_;
+                if (v < 0) v = 0;
+                if (v >= kStrumCount) v = kStrumCount - 1;
+                pitchStrum = (uint8_t)v;
+                pageFullRedraw = true;
+                break;
+            }
+            { int16_t v = (int16_t)L.pitch + step_; if (v < kMinLayerPitch) v = kMinLayerPitch; if (v > kMaxLayerPitch) v = kMaxLayerPitch; layerInst_setPitch(pitchLayer, (uint8_t)v); } break;
         case 0: pitchLayer = (uint8_t)((pitchLayer + kLayerLibrarySize + step_) % kLayerLibrarySize); break;
         case 1:
             if (L.sliceCount > 0) {   // custom: drums with slices: OFF / STEP / SYNC
@@ -10690,7 +10747,7 @@ void Controller::page_drawPitch() {
         lcd.clearRect(kPageX, kPageY, kPageWidth, kPageHeight);
         lcd.setForeColor(kThemeLine);
         lcd.drawHLine(30, 177, 900);
-        static const char* const tips[] = {"PADS: PLAY NOTES", "NOTE REPEAT + PADS: ROLLS", "ADD + PAD: SET ROOT", "ADD + KNOB 4: CHORDS", "SYNC: BACK"};
+        static const char* const tips[] = {"PADS: PLAY NOTES", "NOTE REPEAT + PADS: ROLLS", "ADD + PAD: SET ROOT", "ADD + KNOB 4 / 7 / 8: CHORD, STRUM", "SYNC: BACK"};
         page_drawTips(tips, 5);   // custom: a few tips with room between them
         pageFullRedraw = false;
     }
@@ -10703,7 +10760,13 @@ void Controller::page_drawPitch() {
     lcd.setAlignment(LEFT);
     lcd.setBackColor(BLACK);
     lcd.setForeColor(kThemeAccent);
-    snprintf(text, sizeof(text), "%s  DRUM %02u %-12.12s", slicerOn(pitchLayer) ? "SLICES" : "NOTES ", pitchLayer + 1, (*nm) ? nm : "-");
+    {   // custom: + CHORD and STRUM when they're on
+        char ex[40] = "";
+        const uint8_t ch = pitch_chordNow();
+        if (ch && pitchStrum && (pitchStrum < kStrumCount)) snprintf(ex, sizeof(ex), "   %s  STRUM %uMS %s", kChordName[ch], kStrumMs[pitchStrum], kStrumOrderName[pitchStrumOrder % kStrumOrderCount]);
+        else if (ch) snprintf(ex, sizeof(ex), "   %s", kChordName[ch]);
+        snprintf(text, sizeof(text), "%s  DRUM %02u %-12.12s%s", slicerOn(pitchLayer) ? "SLICES" : "NOTES ", pitchLayer + 1, (*nm) ? nm : "-", ex);
+    }
     lcd.drawText(text, strlen(text), 30, 133);
     lcd_drawIo_PitchData();
     snprintf(text, sizeof(text), "ROOT %-2s ON PAD %-2u  SCALE %-14s  OCTAVE %c%d%s  %s%s", kPitchNoteName[pitchRoot % 12], pitchRootPad + 1, kPitchScaleName[pitchScale % kPitchScaleCount],
@@ -13481,6 +13544,8 @@ void Controller::ext_encode(uint8_t* d_, bool project_) {
         d_[extAddr(kExtVelocity + 1)] = humanize;
         d_[extAddr(kExtVelocity + 2)] = levelsSoftest;
         d_[extAddr(kExtChord)] = pitchChord;
+        d_[extAddr(kExtStrum + 0)] = pitchStrum;
+        d_[extAddr(kExtStrum + 1)] = pitchStrumOrder;
     }
 }
 
@@ -13495,7 +13560,7 @@ void Controller::ext_decode(const uint8_t* d_, bool project_) {
     /// settings and keep what the older places gave for the rest.
     if (d_[extAddr(0)] != kExtFileMark) {
         for (uint8_t l = 0; l < kLayerLibrarySize; l++) { layerLibrary[l].spFilter = kSpFilterDefault; layerLibrary[l].spSweep = kSpSweepDefault; layerLibrary[l].poly = false; }
-        if (project_) pitchChord = 0;
+        if (project_) { pitchChord = 0; pitchStrum = 0; pitchStrumOrder = STRUM_UP; }
         return;
     }
     for (uint8_t l = 0; l < kLayerLibrarySize; l++) {
@@ -13530,6 +13595,9 @@ void Controller::ext_decode(const uint8_t* d_, bool project_) {
         levelsSoftest = (ls >= 1 && ls <= 15) ? ls : 4;
         const uint8_t ch = d_[extAddr(kExtChord)];
         pitchChord = (ch < kChordCount) ? ch : 0;
+        const uint8_t sm = d_[extAddr(kExtStrum + 0)], so = d_[extAddr(kExtStrum + 1)];
+        pitchStrum = (sm < kStrumCount) ? sm : 0;
+        pitchStrumOrder = (so < kStrumOrderCount) ? so : STRUM_UP;
     }
 }
 
@@ -28355,6 +28423,7 @@ void Controller::poly_release(uint8_t layer_, uint8_t tag_) {
     }
     for (uint8_t t = 0; t < kPolyTails; t++) {
         LayerPlayData& v = polyTail[t];
+        if (v.tempBeatTimingFlag && (polyTailLayer[t] == layer_) && (v.tempBeatPlayData.noteTag == tag_)) v.tempBeatTimingFlag = false;   // a strummed note not started yet
         if (v.activeBeatPlayData.active && (polyTailLayer[t] == layer_) && (v.activeBeatPlayData.noteTag == tag_) && !v.relActive) { v.relActive = true; v.relGain = 1.0f; }
     }
     __set_PRIMASK(primask);

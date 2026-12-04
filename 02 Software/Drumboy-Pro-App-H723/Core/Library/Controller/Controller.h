@@ -850,6 +850,11 @@ class Controller {
     int8_t recordNote = 0;                                              // note stamped on hits written by layerSong_setBeat
     uint8_t recordChord = 0;                                            // custom: chord stamped with it (Notes CHORD)
     uint8_t pitchChord = 0;                                             // custom: Notes CHORD - 0 OFF, 1 TRIAD, 2 7TH, 3 9TH
+    uint8_t pitchStrum = 0;                                             // custom: Notes STRUM (kStrumMs index, 0 = all at once)
+    uint8_t pitchStrumOrder = STRUM_UP;                                 // custom: UP / DOWN / UP-DOWN / RANDOM
+    bool strumFlip = false;                                             // UP-DOWN: the next chord goes the other way
+    uint32_t strumRng = 0x9E3779B9u;                                    // RANDOM order and looser timing
+    uint32_t strum_rand();
     uint8_t pendingChord[kLayerLibrarySize] = {0};                      // custom: chord for the hit being triggered
     int16_t pitch_degNote(int16_t d_);
     uint8_t pitch_chordNow();

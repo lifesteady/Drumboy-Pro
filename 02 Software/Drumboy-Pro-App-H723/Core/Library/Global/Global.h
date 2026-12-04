@@ -2451,7 +2451,7 @@ const uint16_t kPageMfpWidth                        = 61;
 const uint16_t kPageMfpHeight                       = 11;
 
 // Shown on the boot screen so it's always clear which build is running.
-const char kFirmwareBootText[]                      = "[ CUSTOM FW V3.96 | ANALYZING SDCARD ]";
+const char kFirmwareBootText[]                      = "[ CUSTOM FW V3.97 | ANALYZING SDCARD ]";
 
 const uint8_t kMinSwing                             = 50;
 const uint8_t kMaxSwing                             = 75;
@@ -6895,6 +6895,12 @@ const uint8_t kPolyPerDrum = 8;
 // scale on top of the pad's own note (C minor, pad on C: C Eb G Bb = Cm7).
 const uint8_t kChordCount = 4;
 const char* const kChordName[kChordCount] = {"OFF", "TRIAD", "7TH", "9TH"};
+// Custom: STRUM - chord notes one after another. Gap between notes in ms (at any tempo).
+const uint8_t kStrumCount = 9;
+const uint8_t kStrumMs[kStrumCount] = {0, 10, 15, 20, 30, 40, 55, 75, 100};
+enum StrumOrder : uint8_t { STRUM_UP = 0, STRUM_DOWN = 1, STRUM_ALT = 2, STRUM_RANDOM = 3 };
+const uint8_t kStrumOrderCount = 4;
+const char* const kStrumOrderName[kStrumOrderCount] = {"UP", "DOWN", "UP-DOWN", "RANDOM"};
 
 // Custom: project / drumkit extension area. Bytes 34-49 of each drum's 100-byte asset block are
 // never used (the instrument name is 1-33), 160 bytes in all. Earlier custom settings sat in bytes
@@ -6910,7 +6916,8 @@ const uint8_t kExtMetro = 69;      // 1: metronome route
 const uint8_t kExtVoice = 70;      // 10: SP filter | POLY << 2
 const uint8_t kExtSweep = 80;      // 10: SP filter sweep
 const uint8_t kExtChord = 90;     // 1: Notes CHORD (project)
-const uint8_t kExtUsed = 91;
+const uint8_t kExtStrum = 91;     // 2: Notes STRUM, STRUM ORDER (project)
+const uint8_t kExtUsed = 93;
 static_assert(kExtSong + 1 + kSongMaxSteps <= kExtVelocity, "song steps must fit");
 static_assert(kExtUsed <= 160, "the extension area is 160 bytes");
 
