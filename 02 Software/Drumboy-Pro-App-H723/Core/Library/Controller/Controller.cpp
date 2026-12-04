@@ -1,5 +1,10 @@
 #include "Controller.h"
 
+// Custom: POLY ring-out voices live in DTCM - the main RAM (RAM_D1) is full, and DTCM is the
+// fastest memory for the audio interrupt. It is not cleared at start-up: initialize() does that.
+__attribute__((section(".dtcm"), aligned(8))) static uint8_t gPolyTailRaw[sizeof(LayerPlayData) * kPolyTails];
+static LayerPlayData* const polyTail = reinterpret_cast<LayerPlayData*>(gPolyTailRaw);
+
 Controller::Controller()
 
     /* --- SECTION 1: HARDWARE PERIPHERALS & DSP MODULES -------------------- */
@@ -204,6 +209,8 @@ void Controller::initialize() {
     // 1. CORE TIMING & DSP CHAIN INITIALIZATION
     // Initialize timing base and DSP modules with startup defaults.
     dwt_initialize();  // High-resolution microsecond timing for profiling
+    memset(gPolyTailRaw, 0, sizeof(gPolyTailRaw));   // custom: POLY voices start silent
+    for (uint8_t t = 0; t < kPolyTails; t++) polyTail[t].relGain = 1.0f;
 
     // Initialize individual DSP modules to default states
     eq.initialize();

@@ -166,6 +166,15 @@ SECTIONS
   } >DTCMRAM
 
   /* Remove information from the standard libraries */
+  /* custom: DTCM for data the program clears itself (POLY voices) */
+  .dtcm (NOLOAD) :
+  {
+    . = ALIGN(8);
+    *(.dtcm)
+    *(.dtcm*)
+    . = ALIGN(8);
+  } >DTCMRAM
+
   /DISCARD/ :
   {
     libc.a ( * )
