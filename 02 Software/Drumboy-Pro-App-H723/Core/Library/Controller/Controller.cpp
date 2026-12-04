@@ -1,8 +1,9 @@
 #include "Controller.h"
 
-// Custom: POLY ring-out voices live in DTCM - the main RAM (RAM_D1) is full, and DTCM is the
-// fastest memory for the audio interrupt. It is not cleared at start-up: initialize() does that.
-__attribute__((section(".dtcm"), aligned(8))) static uint8_t gPolyTailRaw[sizeof(LayerPlayData) * kPolyTails];
+// Custom: POLY ring-out voices live in the D2 RAM, next to the SD card's DMA buffer (24 of its
+// 32 KB). Not DTCM: the extra reverbs fill that from 0x20000000 (see RAM_VERB_ENGINE_ADDRESS).
+// The section isn't cleared at start-up: initialize() does that.
+__attribute__((section(".RAM_D2"), aligned(8))) static uint8_t gPolyTailRaw[sizeof(LayerPlayData) * kPolyTails];
 static LayerPlayData* const polyTail = reinterpret_cast<LayerPlayData*>(gPolyTailRaw);
 
 // Custom: crash / stuck screen. The fault handler (Core/Src/fault.c) and SysTick call in here.

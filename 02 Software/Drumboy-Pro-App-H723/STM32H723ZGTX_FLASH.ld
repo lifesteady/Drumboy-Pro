@@ -164,15 +164,6 @@ SECTIONS
     . = ALIGN(8);
   } >RAM_D1
 
-  /* custom: DTCM for data the program clears itself (POLY voices) */
-  .dtcm (NOLOAD) :
-  {
-    . = ALIGN(8);
-    *(.dtcm)
-    *(.dtcm*)
-    . = ALIGN(8);
-  } >DTCMRAM
-
   .RAM_D2 (NOLOAD) :
   {
     . = ALIGN(32);

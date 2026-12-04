@@ -632,7 +632,7 @@ class Controller {
     uint8_t chopTakeLayer = 0;
     void choke(uint8_t layerNum_);                                      // custom: mute groups
     // custom: POLY ring-out voices (see kPolyTails)
-    // (the voices themselves: polyTail in Controller.cpp, in DTCM)
+    // (the voices themselves: polyTail in Controller.cpp, in D2 RAM)
     uint8_t polyTailLayer[kPolyTails] = {0};
     uint32_t polyTailAge[kPolyTails] = {0};
     uint32_t polyAge = 0;
