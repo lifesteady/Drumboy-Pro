@@ -5,6 +5,62 @@
 __attribute__((section(".dtcm"), aligned(8))) static uint8_t gPolyTailRaw[sizeof(LayerPlayData) * kPolyTails];
 static LayerPlayData* const polyTail = reinterpret_cast<LayerPlayData*>(gPolyTailRaw);
 
+// Custom: crash / stuck screen. The fault handler (Core/Src/fault.c) and SysTick call in here.
+extern Controller controller;
+extern "C" {
+volatile uint32_t gMainBeat = 0;     // main loop passes (0: not running yet)
+volatile uint16_t gMainStep = 0;     // which part of the main loop is running
+volatile uint16_t gLastKey = 0xFFFF; // last key pressed: pads 0-9, left keys 100+, right keys 200+
+void drumboy_faultReport(uint32_t* frame_, uint32_t excReturn_) {
+    controller.faultScreen(frame_, excReturn_, false);
+    while (1) {}
+}
+void drumboy_tick(void) {
+    // SysTick, every 1 ms: if the main loop hasn't come round for 20 s, say where it is.
+    static uint32_t lastBeat = 0, still = 0;
+    static bool shown = false;
+    const uint32_t b = gMainBeat;
+    if ((b == 0) || (b != lastBeat)) { lastBeat = b; still = 0; shown = false; return; }
+    const uint16_t st = gMainStep;
+    const uint32_t limit = ((st >= 100) || (st == 12)) ? 120000u : 20000u;   // SD work (a big library rebuild) can take a while
+    if (!shown && (++still > limit)) { shown = true; controller.faultScreen(nullptr, 0, true); }
+}
+}
+
+void Controller::faultScreen(const uint32_t* frame_, uint32_t excReturn_, bool stuck_) {
+    /// @brief Custom: a screen to photograph when the Drumboy crashes (fault) or the main loop
+    /// stops coming round (stuck). PC = where it was, which the build's .map file turns into a function.
+    char t[96];
+    lcd.setProtect(false);
+    lcd.setBackColor(BLACK);
+    lcd.clearRect(20, 131, 920, 320);
+    lcd.setFont(FONT_14x18);
+    lcd.setAlignment(LEFT);
+    lcd.setForeColor(kThemeAccent);
+    const char* h = stuck_ ? "THE DRUMBOY GOT STUCK" : "THE DRUMBOY CRASHED";
+    lcd.drawText(h, strlen(h), 40, 150);
+    lcd.setFont(FONT_10x14);
+    lcd.setForeColor(kThemeAmber);
+    const char* p = "PLEASE TAKE A PHOTO OF THIS SCREEN";
+    lcd.drawText(p, strlen(p), 40, 190);
+    lcd.setForeColor(kThemeInk);
+    uint32_t pc = 0, lr = 0;
+    const uint32_t fa = (uint32_t)(uintptr_t)frame_;
+    const bool frameOk = frame_ && (((fa >= 0x20000000u) && (fa < 0x2001FFE0u)) || ((fa >= 0x24000000u) && (fa < 0x2404FFE0u)));
+    if (frameOk) { lr = frame_[5]; pc = frame_[6]; }
+    snprintf(t, sizeof(t), "PC %08lX   LR %08lX   EXC %08lX", (unsigned long)pc, (unsigned long)lr, (unsigned long)excReturn_);
+    lcd.drawText(t, strlen(t), 40, 230);
+    snprintf(t, sizeof(t), "CFSR %08lX   HFSR %08lX   BFAR %08lX   MMFAR %08lX", (unsigned long)SCB->CFSR, (unsigned long)SCB->HFSR, (unsigned long)SCB->BFAR, (unsigned long)SCB->MMFAR);
+    lcd.drawText(t, strlen(t), 40, 254);
+    snprintf(t, sizeof(t), "STEP %u   KEY %u   MENU %u   PAGE %u   DRUM %d", (unsigned)gMainStep, (unsigned)gLastKey, (unsigned)menu, (unsigned)page, (int)selectedLayerNum);
+    lcd.drawText(t, strlen(t), 40, 278);
+    snprintf(t, sizeof(t), "%s", kFirmwareBootText);
+    lcd.drawText(t, strlen(t), 40, 302);
+    lcd.setForeColor(kThemeHeader);
+    const char* q = stuck_ ? "IF NOTHING CHANGES, TURN IT OFF AND ON AGAIN" : "TURN IT OFF AND ON AGAIN";
+    lcd.drawText(q, strlen(q), 40, 340);
+}
+
 Controller::Controller()
 
     /* --- SECTION 1: HARDWARE PERIPHERALS & DSP MODULES -------------------- */
@@ -377,27 +433,37 @@ void Controller::update() {
     } else {
         // 2. INPUT PROCESSING
         // Read keyboard and encoder sources, then dispatch actions.
+        gMainBeat++;   // custom: the main loop came round (crash / stuck screen)
+        gMainStep = 1;
         keyboard_read();
+        gMainStep = 2;
         keyboard_action();
 
         // Read physical rotary encoder counters and update corresponding parameters.
+        gMainStep = 3;
         encoder_read();
+        gMainStep = 4;
         encoder_action();
 
         // 3. OUTPUT & UI REFRESH
         // Refresh LED outputs and LCD frame content.
+        gMainStep = 5;
         led_action();
 
         // Push buffered graphical changes to the LCD.
+        gMainStep = 6;
         lcd_update();
 
         // Custom: the SP page follows RESOLUTION (opens on SP-1200, closes when it's turned away).
+        gMainStep = 7;
         sp_watch();
 
         // Custom: redraw an open full-screen page when its settings changed (rate limited).
+        gMainStep = 8;
         page_update();
 
         // Custom: audition the sample chosen in the INST menu once the knob has settled.
+        gMainStep = 9;
         preview_update();
 
         // Custom: a new recording take starts a new undo step.
@@ -407,7 +473,9 @@ void Controller::update() {
         project_checkDirty();
 
         // Custom: main screen.
+        gMainStep = 10;
         main_update();
+        gMainStep = 11;
 
         // Custom: Note Repeat while the sequencer is stopped (free-running at the grid rate).
         noteRepeat_stopped();
@@ -430,8 +498,10 @@ void Controller::update() {
         // 4. FILESYSTEM MAINTENANCE
         // Recover SD subsystem if media access is lost.
         if (!sd.ready) {
+            gMainStep = 12;
             sd_reinitialize();
         }
+        gMainStep = 13;
 
         // 5. RHYTHM & QUANTIZATION LOCKS
         // Apply lock and unlock requests for rhythm parameters.
@@ -1714,6 +1784,7 @@ void Controller::keyboard_action() {
                 }
                 switch (keyboard.keyLayer.changeState[layerNum]) {
                     case KEYSTATE_PRESS:
+                        gLastKey = (uint16_t)layerNum;   // custom: for the crash / stuck screen
                         if ((page == PAGE_ECHO) && !keyboard.muteKeyPress && !keyboard.styleKeyPress && !keyboard.fillKeyPress && !alertFlag) {
                             if (echoDrum != (int8_t)layerNum) { echoDrum = (int8_t)layerNum; page_markDirty(PAGE_ECHO); echo_drawKnobs(false); }   // custom: Echo page: a pad picks its drum (silently)
                         } else if ((page == PAGE_PERFORM) && !keyboard.muteKeyPress && !keyboard.styleKeyPress && !alertFlag) {
@@ -1836,6 +1907,7 @@ void Controller::keyboard_action() {
             for (uint8_t i = 0; i < 16; i++) {
                 switch (keyboard.keyLeft.changeState[i]) {
                     case KEYSTATE_PRESS:
+                        gLastKey = (uint16_t)(100 + i);   // custom: for the crash / stuck screen
                         if ((page == PAGE_CHOP) && !alertFlag && chop_key(i)) break;   // custom: Chop page keys
                         if ((page == PAGE_NEW) && !alertFlag) { newSong_key(i); break; }   // custom: New song choices
                         if ((page == PAGE_BROWSE) && !alertFlag && browse_key(i)) break;   // custom: sound browser
@@ -2812,6 +2884,7 @@ void Controller::keyboard_action() {
             for (uint8_t i = 0; i < 16; i++) {
                 switch (keyboard.keyRight.changeState[i]) {
                     case KEYSTATE_PRESS:
+                        gLastKey = (uint16_t)(200 + i);   // custom: for the crash / stuck screen
                         switch (i) {
                             case KEY_FILE:
                                 if (!alertFlag && keyboard.shiftKeyPress) { undo_cancelShiftActions(); newSong_open(); break; }   // custom: ADD + FILE = New song
@@ -12351,6 +12424,7 @@ void Controller::sd_getInstLibrary() {
 }
 
 void Controller::sd_getSampleLibrary() {
+    gMainStep = 105;   // custom: crash / stuck screen
     undo_reset();   // custom: the library scan uses sample RAM as scratch space
     /// @brief Indexes WAV samples per instrument and builds per-instrument metadata cache files (.ins).
     /// Consumes the instrument master index and writes sorted sample entries using DMA-safe buffering.
@@ -12514,6 +12588,7 @@ SdResult Controller::sd_checkFile(uint8_t fileNum_) {
 }
 
 SdResult Controller::sd_loadFile(uint8_t fileNum_) {
+    gMainStep = 101;   // custom: crash / stuck screen
     /// @brief Loads a project file and reconstructs runtime state in two verified phases.
     /// Applies global parameters, validates instrument/sample references, and restores song beats.
 
@@ -13326,6 +13401,7 @@ void Controller::ext_decode(const uint8_t* d_, bool project_) {
 }
 
 SdResult Controller::sd_saveFile(uint8_t fileNum_) {
+    gMainStep = 103;   // custom: crash / stuck screen
     /// @brief Serializes current project state and writes it to the selected SD slot.
     /// Encodes drumkit parameters, asset references, song data, and final EOF marker.
 
@@ -13577,6 +13653,7 @@ SdResult Controller::sd_checkDrumkit(uint8_t kitNum_) {
 }
 
 SdResult Controller::sd_loadDrumkit(uint8_t kitNum_) {
+    gMainStep = 102;   // custom: crash / stuck screen
     /// @brief Loads a drumkit file and reconstructs runtime state.
     /// Decodes processor/layer parameters and validates referenced assets.
 
@@ -13960,6 +14037,7 @@ SdResult Controller::sd_loadDrumkit(uint8_t kitNum_) {
 }
 
 SdResult Controller::sd_saveDrumkit(uint8_t kitNum_) {
+    gMainStep = 104;   // custom: crash / stuck screen
     /// @brief Serializes current drumkit state and writes it to the selected SD slot.
     /// Encodes processor parameters, layer settings, asset references, and final EOF marker.
 
@@ -28041,6 +28119,7 @@ bool Controller::bank_loadByName(uint8_t l_, const char* inst_, const char* samp
 }
 
 void Controller::bank_loadSidecar(bool kit_, uint8_t num_) {
+    gMainStep = 106;   // custom: crash / stuck screen
     /// @brief After a project / drumkit loaded (bank A): banks B-D from the file next to it.
     char path[64];
     bank_sidecarName(path, sizeof(path), kit_, num_);

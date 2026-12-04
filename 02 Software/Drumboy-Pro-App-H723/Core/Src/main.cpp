@@ -46,6 +46,7 @@ int main() {
     SCB_InvalidateICache();
     SCB_InvalidateDCache();
     SCB_EnableICache();
+    SCB->SHCSR |= SCB_SHCSR_MEMFAULTENA_Msk | SCB_SHCSR_BUSFAULTENA_Msk | SCB_SHCSR_USGFAULTENA_Msk;   // custom: each fault reports its own kind (crash screen, fault.c)
     HAL_Init();
 
     // Enable FPU (Floating Point Unit)

@@ -53,6 +53,11 @@ extern "C" TIM_HandleTypeDef htim17;                                    // Sd ch
 extern "C" TIM_HandleTypeDef htim23;                                    // Beat sync timer
 extern "C" TIM_HandleTypeDef htim24;                                    // Limit alert timer
 
+extern "C" {
+extern volatile uint16_t gMainStep;
+extern volatile uint16_t gLastKey;
+}
+
 class Controller {
    private:
     /* Core System Modules --------------------------------------- */
@@ -334,6 +339,7 @@ class Controller {
 
     void initialize();
     void update();
+    void faultScreen(const uint32_t* frame_, uint32_t excReturn_, bool stuck_);   // custom: crash / stuck screen
     void test();
 
     /* Preset Functions ------------------------------------------ */
