@@ -636,9 +636,10 @@ class Controller {
     uint8_t polyTailLayer[kPolyTails] = {0};
     uint32_t polyTailAge[kPolyTails] = {0};
     uint32_t polyAge = 0;
+    int8_t playBankTag = -1;                                            // custom: bank of the hit layer_playBank is playing (-1: the live one)
     uint8_t playNoteTag = 0;                                            // Notes pad (1-10) starting the hit being played, 0: none
-    void poly_toTail(uint8_t layer_);
-    void poly_cut(uint8_t layer_, uint8_t tag_);
+    void poly_toTail(uint8_t layer_, uint8_t newBank_);
+    void poly_cut(uint8_t layer_, uint8_t tag_, int8_t bank_ = -1);
     void poly_release(uint8_t layer_, uint8_t tag_);
     void poly_killAll();
     void voices_step(int8_t dir_);

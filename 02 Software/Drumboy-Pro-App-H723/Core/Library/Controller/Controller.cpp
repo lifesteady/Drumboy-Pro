@@ -10143,9 +10143,10 @@ void Controller::voice_release(uint8_t layer_) {
             lD.relGain = 1.0f;
         }
     }
-    for (uint8_t t = 0; t < kPolyTails; t++) {   // custom: POLY ring-out voices let go too
+    const uint8_t relBank = layerPlayData[layer_].activeBeatPlayData.bankTag;
+    for (uint8_t t = 0; t < kPolyTails; t++) {   // custom: POLY ring-out voices of the same bank let go too
         LayerPlayData& v = polyTail[t];
-        if (v.activeBeatPlayData.active && (polyTailLayer[t] == layer_) && !v.relActive) { v.relActive = true; v.relGain = 1.0f; }
+        if (v.activeBeatPlayData.active && (polyTailLayer[t] == layer_) && (v.activeBeatPlayData.bankTag == relBank) && !v.relActive) { v.relActive = true; v.relGain = 1.0f; }
     }
     __set_PRIMASK(primask);
 }
@@ -28185,6 +28186,7 @@ void Controller::layer_playBank(uint8_t l_, float gain_, uint8_t b_) {
     /// @brief A hit of another bank: its sound's settings go into the Layer just for this hit.
     /// Runs in the sequencer interrupt, so the main loop never sees the swap.
     if (b_ == layerLive[l_]) { layer_playBeat(l_, gain_); return; }
+    playBankTag = (int8_t)b_;   // custom: the hit remembers its bank (banks don't cut each other)
     Layer& L = layerLibrary[l_];
     if (!bank_samplePlay(l_, b_)) return;
     // the fields needed, copied out of SDRAM with memcpy (safe for any alignment)
@@ -28227,6 +28229,7 @@ void Controller::layer_playBank(uint8_t l_, float gain_, uint8_t b_) {
     L.playSampleSector = S.playSampleSector; L.sampleLoadedData.sampleSize = S.sampleSize;
     memcpy(L.slicePos, S.slicePos, sizeof(L.slicePos));
     layer_playBeat(l_, gain_);
+    playBankTag = -1;
     L.level = k.level; L.pitch = k.pitch; L.direction = k.direction; L.resolution = k.resolution; L.start = k.start; L.end = k.end;
     L.envAttack = k.envAttack; L.envHold = k.envHold; L.envDecay = k.envDecay; L.sliceCount = k.sliceCount; L.sliceBeats = k.sliceBeats;
     L.normalize = k.normalize; L.sliceOff = k.sliceOff; L.sliceSync = k.sliceSync; L.samplePlay = k.samplePlay;
@@ -28373,13 +28376,15 @@ void Controller::choke(uint8_t layerNum_) {
     }
 }
 
-void Controller::poly_toTail(uint8_t layer_) {
-    /// @brief Custom POLY: a drum set to POLY is about to start a new hit. Its current one moves to a
-    /// ring-out voice and keeps playing to its end, so the new hit starts without cutting it.
-    /// Called with interrupts off, just before the new hit is put on the main voice.
-    if ((layer_ >= kLayerLibrarySize) || !layerLibrary[layer_].poly) return;
+void Controller::poly_toTail(uint8_t layer_, uint8_t newBank_) {
+    /// @brief Custom POLY: a drum set to POLY (or any drum, when the new hit is from another pad bank)
+    /// is about to start a new hit. Its current one moves to a ring-out voice and keeps playing to its
+    /// end, so the new hit starts without cutting it - a bank A chop isn't cut by the bank B drum on
+    /// the same pad. Called with interrupts off, just before the new hit is put on the main voice.
+    if (layer_ >= kLayerLibrarySize) return;
     LayerPlayData& m = layerPlayData[layer_];
     BeatPlayData& a = m.activeBeatPlayData;
+    if (!layerLibrary[layer_].poly && (a.bankTag == newBank_)) return;   // MONO, same bank: cut as before
     if (!a.active || a.newBeatFlag || a.fadeAction || m.relActive || !a.pcm16) return;   // fading / audition buffer: as before
     const int8_t slot = poly_slot(layer_);   // full: the oldest goes
     if (slot < 0) return;
@@ -28395,7 +28400,7 @@ void Controller::poly_toTail(uint8_t layer_) {
     m.relGain = 1.0f;
 }
 
-void Controller::poly_cut(uint8_t layer_, uint8_t tag_) {
+void Controller::poly_cut(uint8_t layer_, uint8_t tag_, int8_t bank_) {
     /// @brief Custom POLY: fades out a drum's ring-out voices (tag_ 0: all of them, else only that
     /// Notes pad's). About 4 ms, then the voice is free. Safe from any context.
     uint32_t primask = __get_PRIMASK();
@@ -28403,8 +28408,9 @@ void Controller::poly_cut(uint8_t layer_, uint8_t tag_) {
     for (uint8_t t = 0; t < kPolyTails; t++) {
         LayerPlayData& v = polyTail[t];
         if (polyTailLayer[t] != layer_) continue;
-        if (v.tempBeatTimingFlag && (!tag_ || (v.tempBeatPlayData.noteTag == tag_))) v.tempBeatTimingFlag = false;   // a chord note not started yet
+        if (v.tempBeatTimingFlag && (!tag_ || (v.tempBeatPlayData.noteTag == tag_)) && ((bank_ < 0) || (v.tempBeatPlayData.bankTag == (uint8_t)bank_))) v.tempBeatTimingFlag = false;   // a chord note not started yet
         if (!v.activeBeatPlayData.active) continue;
+        if ((bank_ >= 0) && (v.activeBeatPlayData.bankTag != (uint8_t)bank_)) continue;   // another bank's sound: leave it
         if (tag_ && (v.activeBeatPlayData.noteTag != tag_)) continue;
         if (!v.relActive) { v.relActive = true; v.relGain = 0.25f; }
     }
@@ -28702,8 +28708,9 @@ void Controller::layer_playBeat(uint8_t layerNum_, float fillVolMultiplier_) {
                 if ((tBD.counterFadeStart > tBD.counterEnd) || (tBD.counterFadeStart < tBD.counterStart)) tBD.counterFadeStart = (tBD.directionMode == 0) ? tBD.counterStart : tBD.counterEnd;
                 tBD.newBeatFlag = false;
                 tBD.noteTag = playNoteTag;   // custom: POLY - which Notes pad this note belongs to
+                tBD.bankTag = (playBankTag >= 0) ? (uint8_t)playBankTag : layerLive[layerNum_];   // custom: banks never cut each other
                 if (!playVoice) {   // custom: Notes chords
-                    if (!layer.poly) poly_cut(layerNum_, 0);   // MONO: an earlier chord's notes stop too
+                    if (!layer.poly) poly_cut(layerNum_, 0, (int8_t)tBD.bankTag);   // MONO: earlier notes of this bank stop too (other banks ring on)
                     const uint8_t cs = pendingChord[layerNum_];
                     if (cs && !slicerOn(layerNum_)) chord_spawn(layerNum_, lD, tBD, pendingNote[layerNum_], cs);
                 }
@@ -28718,7 +28725,7 @@ void Controller::layer_playBeat(uint8_t layerNum_, float fillVolMultiplier_) {
                     uint32_t primaskBeat = __get_PRIMASK();
                     __disable_irq();
                     choke(layerNum_);   // custom: mute groups
-                    if (!playVoice) poly_toTail(layerNum_);   // custom: POLY - the last hit rings on in a voice of its own
+                    if (!playVoice) poly_toTail(layerNum_, tBD.bankTag);   // custom: POLY / another bank - the last hit rings on in a voice of its own
                     if (aBD.active) {
                         aBD.fadeAction = true;
                         aBD.counterFade = 0;
@@ -34448,7 +34455,7 @@ void Controller::interruptPlay() {
                 uint32_t primaskTiming = __get_PRIMASK();
                 __disable_irq();
                 choke(i % kLayerLibrarySize);   // custom: mute groups (a delayed hit cuts its group when it starts)
-                if (i < kLayerLibrarySize) poly_toTail(i);   // custom: POLY
+                if (i < kLayerLibrarySize) poly_toTail(i, lD.tempBeatPlayData.bankTag);   // custom: POLY / another bank
                 memcpy(&lD.activeBeatPlayData, &lD.tempBeatPlayData, sizeof(BeatPlayData));
                 __set_PRIMASK(primaskTiming);
             }

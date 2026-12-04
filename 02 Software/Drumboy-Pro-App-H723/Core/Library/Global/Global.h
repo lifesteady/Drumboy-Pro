@@ -2451,7 +2451,7 @@ const uint16_t kPageMfpWidth                        = 61;
 const uint16_t kPageMfpHeight                       = 11;
 
 // Shown on the boot screen so it's always clear which build is running.
-const char kFirmwareBootText[]                      = "[ CUSTOM FW V3.97 | ANALYZING SDCARD ]";
+const char kFirmwareBootText[]                      = "[ CUSTOM FW V3.98 | ANALYZING SDCARD ]";
 
 const uint8_t kMinSwing                             = 50;
 const uint8_t kMaxSwing                             = 75;
@@ -8049,6 +8049,7 @@ struct BeatPlayData {
     uint32_t resolutionCoef;
     bool sp1200;         // custom: SP-1200 character on this hit
     uint8_t noteTag;     // custom: which Notes pad started this hit (0: none) - POLY lets go of just that note
+    uint8_t bankTag;     // custom: which pad bank (A-D = 0-3) this hit's sound came from - banks never cut each other
 
     float counter;
     uint32_t counterMax;
