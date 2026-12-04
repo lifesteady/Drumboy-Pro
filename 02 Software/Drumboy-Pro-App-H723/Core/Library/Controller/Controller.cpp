@@ -1791,7 +1791,8 @@ void Controller::keyboard_action() {
                         } else if ((page == PAGE_PERFORM) && !keyboard.muteKeyPress && !keyboard.styleKeyPress && !alertFlag) {
                             perform_pad(layerNum, true);   // custom: PERFORM page up: pads play effects (no FILL needed)
                         } else if (keyboard.muteKeyPress) {
-                            layerInst_setMute(layerNum, !layerLibrary[layerNum].mute);
+                            if (keyboard.shiftKeyPress) layerInst_setMuteAll(layerNum, !layerLibrary[layerNum].mute);   // custom: ADD + MUTE + pad = every bank
+                            else layerInst_setMute(layerNum, !layerLibrary[layerNum].mute);                            // the bank you're on
                         } else if (keyboard.fillKeyPress) {
                             fillKeyUsed = true;   // custom: FILL + pad = PERFORM effect (was: drum fill on / off)
                             perform_pad(layerNum, true);
@@ -2364,7 +2365,7 @@ void Controller::keyboard_action() {
                                     }
                                 } else if (keyboard.muteKeyPress) {
                                     for (uint8_t i = 0; i < kLayerLibrarySize; i++) {
-                                        if (!layerLibrary[i].mute) layerInst_setMute(i, true);
+                                        layerInst_setMuteAll(i, true);   // custom: every bank
                                     }
                                 } else if (keyboard.fillKeyPress) {
                                     fillKeyUsed = true;   // custom: FILL held: ADD is the PERFORM latch modifier
@@ -2506,7 +2507,7 @@ void Controller::keyboard_action() {
                                     undo_undo();
                                 } else if (keyboard.muteKeyPress) {
                                     for (uint8_t i = 0; i < kLayerLibrarySize; i++) {
-                                        if (layerLibrary[i].mute) layerInst_setMute(i, false);
+                                        layerInst_setMuteAll(i, false);   // custom: every bank
                                     }
                                 } else if (keyboard.fillKeyPress) {
                                     for (uint8_t i = 0; i < kLayerLibrarySize; i++) {
@@ -9109,7 +9110,7 @@ uint32_t Controller::main_laneKey(uint8_t lane_) {
         mix(bank.beatLibrary[j].stack);   // custom: second sound
         mix(bank.beatLibrary[j].gate);   // custom: velocity / gate changes redraw the lane
     }
-    mix(L.mute | (L.fill << 1) | (L.style << 2) | (L.samplePlay << 3));
+    mix(L.mute | (L.fill << 1) | (L.style << 2) | (L.samplePlay << 3) | ((uint32_t)L.muteBanks << 4));
     mix(L.playSampleSector); mix(L.start); mix(L.end);
     mix(L.envAttack | ((uint32_t)L.envHold << 16)); mix(L.envDecay); mix(L.swingExtra);
     mix((uint32_t)(L.resolution == kLayerResolutionSp1200) | ((uint32_t)L.poly << 1));   // custom: SP tag, POLY
@@ -9253,7 +9254,7 @@ void Controller::main_renderColumn(uint16_t col_, uint16_t row0_, uint16_t rows_
         const RGB16Color base = sel ? cAcc : (L.mute ? cMid : cInk);
         // custom: every hit is drawn in the colour of its pad bank (A orange, B yellow, C green, D purple)
         const uint8_t bkv = mainBk[l][col_];
-        auto bankBase = [&](uint8_t b_) -> RGB16Color { return L.mute ? mix565(cMid, kBankColor[b_ & 3], 0.35f) : kBankColor[b_ & 3]; };
+        auto bankBase = [&](uint8_t b_) -> RGB16Color { return bankMuted(l, b_) ? mix565(cMid, kBankColor[b_ & 3], 0.35f) : kBankColor[b_ & 3]; };   // custom: per-bank mute
         (void)base;
         // custom: a muted lane is tinted yellow so it stands out
         const RGB16Color bg = pastEnd ? cBlack : (L.mute ? (sel ? kMainMuteSelBg : (shadeBar ? kMainMuteShadeBg : kMainMuteBg))
@@ -13531,6 +13532,7 @@ void Controller::ext_encode(uint8_t* d_, bool project_) {
         d_[extAddr(kExtSlice + l)] = (uint8_t)((L.sliceBeats & 0x3F) | (L.sliceSync ? 0x80 : 0));
         d_[extAddr(kExtVoice + l)] = (uint8_t)((L.spFilter & 0x03) | (L.poly ? 0x04 : 0));
         d_[extAddr(kExtSweep + l)] = L.spSweep;
+        d_[extAddr(kExtMuteBanks + l)] = L.muteBanks;
     }
     for (uint8_t i = 0; i < kEffectLibrarySize; i++) {
         const Vinyl& vv = effect[i].vinyl;
@@ -13562,6 +13564,7 @@ void Controller::ext_decode(const uint8_t* d_, bool project_) {
     if (d_[extAddr(0)] != kExtFileMark) {
         for (uint8_t l = 0; l < kLayerLibrarySize; l++) { layerLibrary[l].spFilter = kSpFilterDefault; layerLibrary[l].spSweep = kSpSweepDefault; layerLibrary[l].poly = false; }
         if (project_) { pitchChord = 0; pitchStrum = 0; pitchStrumOrder = STRUM_UP; }
+        extMuteValid = false;
         return;
     }
     for (uint8_t l = 0; l < kLayerLibrarySize; l++) {
@@ -13578,7 +13581,9 @@ void Controller::ext_decode(const uint8_t* d_, bool project_) {
         L.poly = (x & 0x04) != 0;
         const uint8_t sw = d_[extAddr(kExtSweep + l)];
         L.spSweep = (sw <= 100) ? sw : kSpSweepDefault;
+        extMuteBanks[l] = d_[extAddr(kExtMuteBanks + l)] & 0x0F;   // custom: applied once the load is done (mute_afterLoad)
     }
+    extMuteValid = true;
     const uint8_t mr = d_[extAddr(kExtMetro)];
     if ((mr & 0xF0) == kMetroRouteFileMark) metronome.mixerInMode = (MixerInMode)(((mr & 0x0F) <= MIXER_IN_SEND) ? (mr & 0x0F) : MIXER_IN_REVERB);
     if (project_) {
@@ -28131,6 +28136,7 @@ void Controller::bank_set(uint8_t b_) {
     for (uint8_t l = 0; l < kLayerLibrarySize; l++) if (layerLibrary[l].sampleLoading) { undo_showText("WAIT "); return; }
     for (uint8_t l = 0; l < kLayerLibrarySize; l++) bank_swapLayer(l, b_);
     liveBank = b_;
+    for (uint8_t l = 0; l < kLayerLibrarySize; l++) layerLibrary[l].mute = bankMuted(l, b_);   // custom: each bank has its own mutes
     lcd_drawBank();
     // screens: lane names, the INST menu and the pages show the new bank's sounds
     if (page == PAGE_NONE) {   // stock screen: the lane names
@@ -28324,6 +28330,7 @@ bool Controller::bank_loadByName(uint8_t l_, const char* inst_, const char* samp
 
 void Controller::bank_loadSidecar(bool kit_, uint8_t num_) {
     gMainStep = 106;   // custom: crash / stuck screen
+    mute_afterLoad();  // custom: per-bank mutes
     /// @brief After a project / drumkit loaded (bank A): banks B-D from the file next to it.
     char path[64];
     bank_sidecarName(path, sizeof(path), kit_, num_);
@@ -28877,6 +28884,7 @@ void Controller::layerInst_reset(uint8_t layerNum_) {
     layerLibrary[layerNum_].echoSend = 0;
     layerLibrary[layerNum_].muteGroup = 0;
     layerLibrary[layerNum_].poly = false;   // custom
+    layerLibrary[layerNum_].muteBanks = 0;
     layerLibrary[layerNum_].spFilter = kSpFilterDefault;
     layerLibrary[layerNum_].spSweep = kSpSweepDefault;
     layerLibrary[layerNum_].sliceCount = 0;
@@ -30361,10 +30369,31 @@ void Controller::layerInst_setMute(uint8_t layerNum_, bool mute_) {
     // 1. DATA UPDATE
     // Apply mute state to target layer.
     layerLibrary[layerNum_].mute = mute_;
+    // custom: only the bank the pads are on - bank A's kick can be muted while bank B's chop plays
+    const uint8_t bit = (uint8_t)(1u << (liveBank & 3));
+    if (mute_) layerLibrary[layerNum_].muteBanks |= bit; else layerLibrary[layerNum_].muteBanks &= (uint8_t)~bit;
 
     // 2. UI REFRESH
     // Redraw mute icon on layer tab.
     lcd_drawLayerTab_Mute(layerNum_);
+}
+
+void Controller::layerInst_setMuteAll(uint8_t layerNum_, bool mute_) {
+    /// @brief Custom: mutes / unmutes the pad in every bank (ADD + MUTE + pad, MUTE + CLEAR / ...).
+    layerLibrary[layerNum_].muteBanks = mute_ ? 0x0F : 0x00;
+    layerLibrary[layerNum_].mute = mute_;
+    lcd_drawLayerTab_Mute(layerNum_);
+}
+
+void Controller::mute_afterLoad() {
+    /// @brief Custom: after a project / whole kit loads. Files with the extension area say which banks
+    /// are muted; older ones had one mute for the whole pad (all banks).
+    for (uint8_t l = 0; l < kLayerLibrarySize; l++) {
+        Layer& L = layerLibrary[l];
+        L.muteBanks = extMuteValid ? (uint8_t)(extMuteBanks[l] & 0x0F) : (L.mute ? 0x0F : 0x00);
+        L.mute = bankMuted(l, liveBank);
+    }
+    extMuteValid = false;
 }
 
 void Controller::layerInst_setFill(uint8_t layerNum_, bool fill_) {
@@ -34288,7 +34317,7 @@ void Controller::interruptPlay() {
                     // Trigger simple beats at the main beat interval.
                     if ((beat.getFillType() == 0) && (beat.getFillPattern() <= 2) && (beat.getFillTarget() == NULL_FILL_TARGET)) {
                         if (beat.getStartInterval() == playInterval) {
-                            if ((!layer.mute) && bank_samplePlay(i, beat.getBank())) {   // custom: the hit's pad bank
+                            if (!bankMuted(i, beat.getBank()) && bank_samplePlay(i, beat.getBank())) {   // custom: the hit's pad bank (and its own mute)
                                 switch (beat.getFillPattern()) {
                                     case 0:
                                         fillVolMultiplier = kNumberDataLibrary[100].powMultiplier;
@@ -34305,12 +34334,12 @@ void Controller::interruptPlay() {
                             swingDelayTicks[i] = groove_swingDelay(i, playInterval);   // custom per-drum swing
                             pendingNote[i] = beat.note;                                  // custom Pitch mode note
                             pendingChord[i] = beat.getChord();                           // custom: Notes CHORD
-                            if ((i == pitchLayer) && (page == PAGE_PITCH) && (fillVolMultiplier > 0.0f) && !layer.mute) pitchPlayNote = beat.note;   // custom: light its pad
+                            if ((i == pitchLayer) && (page == PAGE_PITCH) && (fillVolMultiplier > 0.0f) && !bankMuted(i, beat.getBank())) pitchPlayNote = beat.note;   // custom: light its pad
                             pendingStep[i] = (int16_t)(beat.getStartInterval() / (kMeasureInterval / 4));   // custom: slicer STEP
                             if (beat.getGate() && songInterval) { gateOff[i] = (uint16_t)((playInterval + beat.getGate()) % songInterval); gateArmed[i] = true; }
                             else gateArmed[i] = false;
                             if (fillVolMultiplier > 0.0f) layer_playBank(layer.number, fillVolMultiplier * vel_gain(beat.getVel()), beat.getBank());   // custom: velocity, pad bank
-                            if (beat.hasStack() && !layer.mute && bank_samplePlay(i, beat.getStackBank()) && (beat.getFillPattern() < 2)) {   // custom: second voice
+                            if (beat.hasStack() && !bankMuted(i, beat.getStackBank()) && bank_samplePlay(i, beat.getStackBank()) && (beat.getFillPattern() < 2)) {   // custom: second voice
                                 const float sm = kNumberDataLibrary[(beat.getFillPattern() == 1) ? 50 : 100].powMultiplier;
                                 playVoice = 1;
                                 layer_playBank(layer.number, sm * vel_gain(beat.getStackVel()), beat.getStackBank());
@@ -34333,13 +34362,13 @@ void Controller::interruptPlay() {
                     else if ((beat.getFillTarget() != NULL_FILL_TARGET) && (playBeatMicroNum != -1)) {
                         BeatMicro& beatMicro = bank.beatFillLibrary[beat.getFillTarget()].beatMicroLibrary[playBeatMicroNum];
                         if (beatMicro.getInterval() == playInterval) {
-                            if ((!layer.mute) && bank_samplePlay(i, beat.getBank()) && ((playBeatMicroNum == 0) || ((playBeatMicroNum != 0) && (layer.fill)))) {
+                            if (!bankMuted(i, beat.getBank()) && bank_samplePlay(i, beat.getBank()) && ((playBeatMicroNum == 0) || ((playBeatMicroNum != 0) && (layer.fill)))) {
                                 fillVolMultiplier = kNumberDataLibrary[beatMicro.getLevel()].powMultiplier;
                                 pendingNote[i] = beat.note;   // custom: rolls keep their note
                                 pendingChord[i] = beat.getChord();   // and their chord
                                 pendingStep[i] = (int16_t)(beat.getStartInterval() / (kMeasureInterval / 4));   // and their slice
                                 if (fillVolMultiplier > 0.0f) layer_playBank(layer.number, fillVolMultiplier * vel_gain(beat.getVel()), beat.getBank());
-                                if (beat.hasStack() && bank_samplePlay(i, beat.getStackBank()) && (fillVolMultiplier > 0.0f)) {   // custom: second voice
+                                if (beat.hasStack() && !bankMuted(i, beat.getStackBank()) && bank_samplePlay(i, beat.getStackBank()) && (fillVolMultiplier > 0.0f)) {   // custom: second voice
                                     playVoice = 1;
                                     layer_playBank(layer.number, fillVolMultiplier * vel_gain(beat.getStackVel()), beat.getStackBank());
                                     playVoice = 0;

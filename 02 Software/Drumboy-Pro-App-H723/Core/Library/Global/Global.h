@@ -2451,7 +2451,7 @@ const uint16_t kPageMfpWidth                        = 61;
 const uint16_t kPageMfpHeight                       = 11;
 
 // Shown on the boot screen so it's always clear which build is running.
-const char kFirmwareBootText[]                      = "[ CUSTOM FW V3.98 | ANALYZING SDCARD ]";
+const char kFirmwareBootText[]                      = "[ CUSTOM FW V3.99 | ANALYZING SDCARD ]";
 
 const uint8_t kMinSwing                             = 50;
 const uint8_t kMaxSwing                             = 75;
@@ -6917,7 +6917,8 @@ const uint8_t kExtVoice = 70;      // 10: SP filter | POLY << 2
 const uint8_t kExtSweep = 80;      // 10: SP filter sweep
 const uint8_t kExtChord = 90;     // 1: Notes CHORD (project)
 const uint8_t kExtStrum = 91;     // 2: Notes STRUM, STRUM ORDER (project)
-const uint8_t kExtUsed = 93;
+const uint8_t kExtMuteBanks = 93; // 10: muted pad banks per drum
+const uint8_t kExtUsed = 103;
 static_assert(kExtSong + 1 + kSongMaxSteps <= kExtVelocity, "song steps must fit");
 static_assert(kExtUsed <= 160, "the extension area is 160 bytes");
 
@@ -7854,6 +7855,7 @@ struct Layer {
     uint8_t echoSend                                = 0;                // custom: ECHO SEND 0-10 (x 10%)
     uint8_t muteGroup                               = 0;                // custom: 0 off, 1-4: a hit cuts the other drums in its group
     bool poly                                       = false;            // custom: VOICES POLY - a new hit lets the last one ring out
+    uint8_t muteBanks                               = 0;                // custom: muted pad banks (bit 0 = A ... bit 3 = D); 'mute' = the live bank's bit
     uint8_t spFilter                                = kSpFilterDefault; // custom: SP-1200 output filter (SP_CH12 / SP_CH36 / SP_CH78)
     uint8_t spSweep                                 = kSpSweepDefault;  // custom: how far the CH 1-2 filter closes (0-100)
     uint8_t sliceCount                              = 0;                // custom: slicer drum - cue markers in its sample (0: none)

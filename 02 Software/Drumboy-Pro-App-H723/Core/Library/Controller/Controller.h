@@ -643,6 +643,11 @@ class Controller {
     void poly_release(uint8_t layer_, uint8_t tag_);
     void poly_killAll();
     void voices_step(int8_t dir_);
+    bool bankMuted(uint8_t l_, uint8_t b_) const { return (layerLibrary[l_].muteBanks >> (b_ & 3)) & 1; }   // custom
+    void layerInst_setMuteAll(uint8_t layerNum_, bool mute_);           // custom: every bank of the pad
+    void mute_afterLoad();                                              // custom: muted banks from the file (or the old one-for-all mute)
+    bool extMuteValid = false;
+    uint8_t extMuteBanks[kLayerLibrarySize] = {0};
     // custom: SP page (RESOLUTION = SP-1200) and the file extension area
     bool spKnobsDrawn = false;
     int8_t spShownDrum = -1;
