@@ -9719,13 +9719,17 @@ void Controller::noteRepeat_pitchHit(int8_t pad_, bool record_, uint16_t at_) {
     const uint8_t vel = levelsMode ? levels_padVel((uint8_t)pad_) : vel_pad();
     Layer& layer = layerLibrary[pitchLayer];
     pendingNote[pitchLayer] = note;
+    pendingChord[pitchLayer] = pitch_chordNow();   // custom: Notes CHORD
     if ((!layer.mute) && (layer.samplePlay)) layer_playBeat(pitchLayer, vel_gain(vel));
     pendingNote[pitchLayer] = 0;
+    pendingChord[pitchLayer] = 0;
     if (record_) {
         recordNote = note;
+        recordChord = pitch_chordNow();
         recordVel = vel;
         layerSong_recordBeat(pitchLayer, activeSongBank, at_, 0, 0, 0, 0, true);
         recordNote = 0;
+        recordChord = 0;
         recordVel = 16;
     }
     pitchHeldPad = pad_;   // PAD HELD gate: letting go of the pad stops the last repeat
@@ -9800,18 +9804,122 @@ static_assert(Reverb::kSharedFloats <= rvp::fastFloats(), "STANDARD reverb buffe
 static_assert(kFileBeatsPerBank * 4 + 1 == 257, "song file bank block is 257 bytes");
 static_assert(sizeof(Beat) == 12, "Beat layout changed: check undo / RAM budget");
 
+int16_t Controller::pitch_degNote(int16_t d_) {
+    /// @brief Custom: the note d_ scale steps from the ROOT (unclamped).
+    const uint8_t sc = (pitchScale < kPitchScaleCount) ? pitchScale : 0;
+    const int16_t len = kPitchScaleLen[sc];
+    const int16_t octs = (d_ >= 0) ? (d_ / len) : -((-d_ + len - 1) / len);   // floor division
+    const int16_t idx = d_ - octs * len;                                         // 0 .. len-1
+    return (int16_t)pitchRoot + 6 * pitchOctave + 12 * octs + kPitchScaleSteps[sc][idx];
+}
+
 int8_t Controller::pitch_padNote(uint8_t pad_) {
     /// @brief Note of a pad: the ROOT sits on pitchRootPad, pads to the right climb the scale,
     /// pads to the left go down it.
-    const uint8_t sc = (pitchScale < kPitchScaleCount) ? pitchScale : 0;
-    const int16_t len = kPitchScaleLen[sc];
-    const int16_t d = (int16_t)pad_ - (int16_t)pitchRootPad;
-    const int16_t octs = (d >= 0) ? (d / len) : -((-d + len - 1) / len);   // floor division
-    const int16_t idx = d - octs * len;                                       // 0 .. len-1
-    int16_t n = (int16_t)pitchRoot + 6 * pitchOctave + 12 * octs + kPitchScaleSteps[sc][idx];
+    int16_t n = pitch_degNote((int16_t)pad_ - (int16_t)pitchRootPad);
     if (n < -36) n = -36;
     if (n > 36) n = 36;
     return (int8_t)n;
+}
+
+uint8_t Controller::pitch_chordNow() {
+    /// @brief Custom: the CHORD the Notes pads play now (none for LEVELS or a slicer drum).
+    return (levelsMode || slicerOn(pitchLayer) || (pitchChord >= kChordCount)) ? 0 : pitchChord;
+}
+
+uint8_t Controller::chord_offsets(int8_t root_, uint8_t size_, int8_t* offs_) {
+    /// @brief Custom: the other notes of a chord on root_, as semitones above it, taken from the Notes
+    /// scale: every other scale note (3rd, 5th, 7th, 9th). A root that isn't in the scale (the scale
+    /// changed since it was recorded) builds on the scale note below it. Returns how many (2-4).
+    if ((size_ == 0) || (size_ >= kChordCount)) return 0;
+    int16_t d0 = 0;
+    bool found = false;
+    for (int16_t d = -48; d <= 48; d++) if (pitch_degNote(d) == root_) { d0 = d; found = true; break; }
+    if (!found) for (int16_t d = 48; d >= -48; d--) if (pitch_degNote(d) < root_) { d0 = d; break; }
+    const uint8_t extra = (uint8_t)(size_ + 1);   // TRIAD 2, 7TH 3, 9TH 4
+    for (uint8_t k = 1; k <= extra; k++) {
+        int16_t o = pitch_degNote(d0 + 2 * k) - root_;
+        while ((o > 0) && (root_ + o > 36)) o -= 12;   // stay in range: drop an octave
+        offs_[k - 1] = (int8_t)o;
+    }
+    return extra;
+}
+
+void Controller::chord_name(int8_t root_, uint8_t size_, char* out_, uint8_t n_) {
+    /// @brief Custom: the chord's kind for the Notes pads (MIN7, MAJ9, M7B5 ...).
+    int8_t o[4] = {0};
+    const uint8_t c = chord_offsets(root_, size_, o);
+    if (c < 2) { snprintf(out_, n_, "-"); return; }
+    const uint8_t t3 = (uint8_t)(((o[0] % 12) + 12) % 12), t5 = (uint8_t)(((o[1] % 12) + 12) % 12);
+    const char* tri = "?";
+    if (t3 == 4 && t5 == 7) tri = "MAJ"; else if (t3 == 3 && t5 == 7) tri = "MIN";
+    else if (t3 == 3 && t5 == 6) tri = "DIM"; else if (t3 == 4 && t5 == 8) tri = "AUG";
+    else if (t3 == 5 && t5 == 7) tri = "SUS4"; else if (t3 == 2 && t5 == 7) tri = "SUS2";
+    if (c == 2) { snprintf(out_, n_, "%s", tri); return; }
+    const uint8_t t7 = (uint8_t)(((o[2] % 12) + 12) % 12);
+    const char* sev = nullptr;
+    if (t3 == 4 && t5 == 7 && t7 == 11) sev = "MAJ"; else if (t3 == 4 && t5 == 7 && t7 == 10) sev = "";
+    else if (t3 == 3 && t5 == 7 && t7 == 10) sev = "MIN"; else if (t3 == 3 && t5 == 6 && t7 == 10) sev = "M7B5";
+    else if (t3 == 3 && t5 == 6 && t7 == 9) sev = "DIM"; else if (t3 == 3 && t5 == 7 && t7 == 11) sev = "MMAJ";
+    else if (t3 == 4 && t5 == 8 && t7 == 11) sev = "+MAJ";
+    if (!sev) { snprintf(out_, n_, "%s ADD", tri); return; }
+    const bool halfDim = (sev[0] == 'M') && (sev[1] == '7');
+    if (c == 3) { if (halfDim) snprintf(out_, n_, "M7B5"); else snprintf(out_, n_, "%s7", sev); return; }
+    const uint8_t t9 = (uint8_t)(((o[3] % 12) + 12) % 12);
+    if (t9 == 2) { if (halfDim) snprintf(out_, n_, "M9B5"); else snprintf(out_, n_, "%s9", sev); }
+    else snprintf(out_, n_, "%s7B9", halfDim ? "M7B5 " : sev);
+}
+
+int8_t Controller::poly_slot(uint8_t layer_) {
+    /// @brief Custom: a ring-out voice for this drum - a free one, else this drum's oldest when it
+    /// has kPolyPerDrum already, else the oldest of all. Call with interrupts off.
+    int8_t freeSlot = -1, oldestSame = -1, oldest = -1;
+    uint8_t nSame = 0;
+    for (uint8_t t = 0; t < kPolyTails; t++) {
+        if (!polyTail[t].activeBeatPlayData.active && !polyTail[t].tempBeatTimingFlag) { if (freeSlot < 0) freeSlot = (int8_t)t; continue; }
+        if (polyTailLayer[t] == layer_) {
+            nSame++;
+            if ((oldestSame < 0) || ((int32_t)(polyTailAge[t] - polyTailAge[oldestSame]) < 0)) oldestSame = (int8_t)t;
+        }
+        if ((oldest < 0) || ((int32_t)(polyTailAge[t] - polyTailAge[oldest]) < 0)) oldest = (int8_t)t;
+    }
+    return (nSame >= kPolyPerDrum) ? oldestSame : ((freeSlot >= 0) ? freeSlot : oldest);
+}
+
+void Controller::chord_spawn(uint8_t layer_, LayerPlayData& lD_, BeatPlayData& tBD_, int8_t root_, uint8_t size_) {
+    /// @brief Custom: Notes chords. The root is the hit being built (tBD_); each other chord note is
+    /// the same hit at its own pitch, in a ring-out voice, starting when the root does (a swung or
+    /// delayed root takes its notes with it). The chord is a little quieter per note so it doesn't clip.
+    int8_t offs[4];
+    const uint8_t n = chord_offsets(root_, size_, offs);
+    if (n == 0) return;
+    static const float kChordGain[6] = {1.0f, 1.0f, 0.80f, 0.70f, 0.62f, 0.56f};
+    tBD_.volumeMultiplier *= kChordGain[n + 1];
+    uint32_t primask = __get_PRIMASK();
+    __disable_irq();
+    for (uint8_t k = 0; k < n; k++) {
+        const int8_t slot = poly_slot(layer_);
+        if (slot < 0) break;
+        LayerPlayData& v = polyTail[slot];
+        memset(&v, 0x00, sizeof(LayerPlayData));
+        v.relGain = 1.0f;
+        BeatPlayData bd;
+        memcpy(&bd, &tBD_, sizeof(BeatPlayData));
+        bd.increment *= exp2f((float)offs[k] / 12.0f);
+        if ((bd.directionMode == 0) || (bd.directionMode == 3)) bd.counterFadeStart = bd.counterEnd - (50 * bd.increment);
+        if ((bd.counterFadeStart > bd.counterEnd) || (bd.counterFadeStart < bd.counterStart)) bd.counterFadeStart = (bd.directionMode == 0) ? bd.counterStart : bd.counterEnd;
+        if (lD_.tempBeatTimingFlag) {
+            memcpy(&v.tempBeatPlayData, &bd, sizeof(BeatPlayData));
+            v.tempBeatTimingFlag = true;
+            v.tempBeatTimingCounter = lD_.tempBeatTimingCounter;
+            v.tempBeatTimingCounterMax = lD_.tempBeatTimingCounterMax;
+        } else {
+            memcpy(&v.activeBeatPlayData, &bd, sizeof(BeatPlayData));
+        }
+        polyTailLayer[slot] = layer_;
+        polyTailAge[slot] = ++polyAge;
+    }
+    __set_PRIMASK(primask);
 }
 
 void Controller::fileKnob(bool kit_, uint8_t tab_, int8_t step_) {
@@ -9884,6 +9992,14 @@ void Controller::pitch_knob(uint8_t which_, int8_t step_) {
             pitchScale = (uint8_t)((pitchScale + kPitchScaleCount + step_) % kPitchScaleCount);
             break;
         case 3: {
+            if (keyboard.shiftKeyPress) {   // custom: ADD + knob 4 = CHORD
+                int8_t c = (int8_t)pitchChord + step_;
+                if (c < 0) c = 0;
+                if (c >= kChordCount) c = kChordCount - 1;
+                pitchChord = (uint8_t)c;
+                pageFullRedraw = true;
+                break;
+            }
             int8_t o = pitchOctave + step_;   // half-octave steps (6 semitones), +-2 octaves
             if (o < -4) o = -4;
             if (o > 4) o = 4;
@@ -9901,10 +10017,12 @@ void Controller::pitch_pad(uint8_t pad_) {
     const uint8_t vel = levelsMode ? levels_padVel(pad_) : vel_pad();
     Layer& layer = layerLibrary[pitchLayer];
     pendingNote[pitchLayer] = note;
+    pendingChord[pitchLayer] = pitch_chordNow();   // custom: Notes CHORD
     playNoteTag = (uint8_t)(pad_ + 1);   // custom: POLY - this pad's note can be let go on its own
     if ((!layer.mute) && (layer.samplePlay)) layer_playBeat(pitchLayer, vel_gain(vel));
     playNoteTag = 0;
     pendingNote[pitchLayer] = 0;
+    pendingChord[pitchLayer] = 0;
     recordVel = vel;
     pitchHeldPad = (int8_t)pad_;
     pitchRecTick = -1;
@@ -9919,10 +10037,12 @@ void Controller::pitch_pad(uint8_t pad_) {
             if (recordActive) {
                 undo_checkpoint(UNDO_RECORD);
                 recordNote = note;
+                recordChord = pitch_chordNow();   // custom: Notes CHORD
                 HAL_NVIC_DisableIRQ(TIM15_IRQn);
                 layerSong_recordBeat(pitchLayer, activeSongBank, (uint16_t)at, 0, 0, 0, 0, true);
                 HAL_NVIC_EnableIRQ(TIM15_IRQn);
                 recordNote = 0;
+                recordChord = 0;
             }
         }
         pitchLastPad = (int8_t)pad_;
@@ -9938,9 +10058,11 @@ void Controller::pitch_pad(uint8_t pad_) {
     if (recordActive && !metronome.precountState) {
         undo_checkpoint(UNDO_RECORD);
         recordNote = note;
+        recordChord = pitch_chordNow();   // custom: Notes CHORD
         const uint16_t at = groove_unswing(pitchLayer, playInterval);
         layerSong_recordBeat(pitchLayer, activeSongBank, at, 0, 0, 0, 0, true);
         recordNote = 0;
+        recordChord = 0;
         uint16_t st = rhythm_snapToGrid(at);
         if (st >= songInterval) st = 0;
         pitchRecStart = st;
@@ -9973,7 +10095,7 @@ void Controller::voice_release(uint8_t layer_) {
 
 void Controller::pitch_release(uint8_t pad_) {
     /// @brief Notes gate: letting go of the sounding pad ends the note, and a recorded note keeps that length.
-    const bool poly = (pitchLayer < kLayerLibrarySize) && layerLibrary[pitchLayer].poly;
+    const bool poly = (pitchLayer < kLayerLibrarySize) && (layerLibrary[pitchLayer].poly || pitch_chordNow());   // custom: chords too
     if (poly) poly_release(pitchLayer, (uint8_t)(pad_ + 1));   // custom: POLY - only this pad's note ends (chords)
     if ((int8_t)pad_ != pitchHeldPad) return;   // another pad took over: leave it ringing
     pitchHeldPad = -1;
@@ -10053,7 +10175,8 @@ void Controller::lcd_drawIo_PitchData() {
         char o[8];
         const int8_t a = (pitchOctave < 0) ? -pitchOctave : pitchOctave;
         snprintf(o, sizeof(o), "%c%d%s", (pitchOctave < 0) ? '-' : '+', a / 2, (a % 2) ? ".5" : "");
-        snprintf(text, sizeof(text), "%10s", o);
+        if (pitchChord && (pitchChord < kChordCount)) { char oc[16]; snprintf(oc, sizeof(oc), "%s %s", o, kChordName[pitchChord]); snprintf(text, sizeof(text), "%10.10s", oc); }   // custom: + CHORD
+        else snprintf(text, sizeof(text), "%10s", o);
     }
     lcd.drawText(text, kMenuDataTextSize, kMenuDataX[3], kMenuDataY[3]);
     snprintf(text, sizeof(text), "%10u", pitchRootPad + 1);
@@ -10567,8 +10690,8 @@ void Controller::page_drawPitch() {
         lcd.clearRect(kPageX, kPageY, kPageWidth, kPageHeight);
         lcd.setForeColor(kThemeLine);
         lcd.drawHLine(30, 177, 900);
-        static const char* const tips[] = {"PADS: PLAY NOTES", "NOTE REPEAT + PADS: ROLLS", "ADD + PAD: SET ROOT", "SYNC: BACK"};
-        page_drawTips(tips, 4);   // custom: a few tips with room between them
+        static const char* const tips[] = {"PADS: PLAY NOTES", "NOTE REPEAT + PADS: ROLLS", "ADD + PAD: SET ROOT", "ADD + KNOB 4: CHORDS", "SYNC: BACK"};
+        page_drawTips(tips, 5);   // custom: a few tips with room between them
         pageFullRedraw = false;
     }
     const Layer& L = layerLibrary[pitchLayer];
@@ -10583,8 +10706,9 @@ void Controller::page_drawPitch() {
     snprintf(text, sizeof(text), "%s  DRUM %02u %-12.12s", slicerOn(pitchLayer) ? "SLICES" : "NOTES ", pitchLayer + 1, (*nm) ? nm : "-");
     lcd.drawText(text, strlen(text), 30, 133);
     lcd_drawIo_PitchData();
-    snprintf(text, sizeof(text), "ROOT %-2s ON PAD %-2u   SCALE %-14s   OCTAVE %c%d%s  ", kPitchNoteName[pitchRoot % 12], pitchRootPad + 1, kPitchScaleName[pitchScale % kPitchScaleCount],
-             (pitchOctave < 0) ? '-' : '+', ((pitchOctave < 0) ? -pitchOctave : pitchOctave) / 2, (((pitchOctave < 0) ? -pitchOctave : pitchOctave) % 2) ? ".5" : "");
+    snprintf(text, sizeof(text), "ROOT %-2s ON PAD %-2u  SCALE %-14s  OCTAVE %c%d%s  %s%s", kPitchNoteName[pitchRoot % 12], pitchRootPad + 1, kPitchScaleName[pitchScale % kPitchScaleCount],
+             (pitchOctave < 0) ? '-' : '+', ((pitchOctave < 0) ? -pitchOctave : pitchOctave) / 2, (((pitchOctave < 0) ? -pitchOctave : pitchOctave) % 2) ? ".5" : "",
+             pitch_chordNow() ? "CHORD " : "", pitch_chordNow() ? kChordName[pitch_chordNow()] : "");   // custom: + CHORD
     page_drawSummary(text);
 
     // one box per pad: note name big, semitones small
@@ -10597,8 +10721,8 @@ void Controller::page_drawPitch() {
         const uint8_t pc = (uint8_t)(abs % 12);
         const int16_t oct = abs / 12 - 1;
         const bool isRoot = (pc == (pitchRoot % 12));
-        static int16_t drawn[kLayerLibrarySize];   // custom: repaint only the boxes that changed
-        const int16_t sig = (int16_t)((n + 64) * 4 + (hit ? 2 : 0) + (isRoot ? 1 : 0) + (slicerOn(pitchLayer) ? 1024 : 0));
+        static int32_t drawn[kLayerLibrarySize];   // custom: repaint only the boxes that changed
+        const int32_t sig = (int32_t)((n + 64) * 4 + (hit ? 2 : 0) + (isRoot ? 1 : 0) + (slicerOn(pitchLayer) ? 1024 : 0) + pitch_chordNow() * 2048 + pitchScale * 8192);   // custom: + chord
         if (fullStrip) drawn[p] = -1;
         if (drawn[p] == sig) continue;
         drawn[p] = sig;
@@ -10621,7 +10745,9 @@ void Controller::page_drawPitch() {
         lcd.drawText(text, strlen(text), bx + boxW / 2, boxTop + 52);
         lcd.setFont(FONT_07x09);
         lcd.setForeColor(isRoot ? kThemeAmber : kThemeMid);
-        if (slc) snprintf(text, sizeof(text), "SLICE"); else snprintf(text, sizeof(text), "%+d", n);
+        if (slc) snprintf(text, sizeof(text), "SLICE");
+        else if (pitch_chordNow()) chord_name(n, pitch_chordNow(), text, 12);   // custom: the pad's chord (MIN7, MAJ9 ...)
+        else snprintf(text, sizeof(text), "%+d", n);
         lcd.drawText(text, strlen(text), bx + boxW / 2, boxTop + 104);
         lcd.setBackColor(BLACK);
     }
@@ -10637,7 +10763,7 @@ void Controller::pitch_saveNotes(uint8_t fileNum_) {
     // RWN3: every hit with a note or gate, plus every hit past the 64 the song file can hold.
     auto wantedAt = [](const Bank& bank_, int16_t j_) {
         const Beat& b = bank_.beatLibrary[j_];
-        return b.getActive() && ((b.note != 0) || (b.gate != 0) || b.hasStack() || (j_ >= (int16_t)kFileBeatsPerBank));   // custom: + stacked sound (RWN4)
+        return b.getActive() && ((b.note != 0) || (b.gate != 0) || b.hasStack() || b.getChord() || (j_ >= (int16_t)kFileBeatsPerBank));   // custom: + stacked sound (RWN4), chord (RWN5)
     };
     uint16_t n = 0;
     for (uint8_t l = 0; l < kLayerLibrarySize; l++)
@@ -10650,7 +10776,7 @@ void Controller::pitch_saveNotes(uint8_t fileNum_) {
     if (f_open(&sd.file, fileName, FA_WRITE | FA_CREATE_ALWAYS) != FR_OK) return;
     uint8_t buf[168];
     uint16_t pos = 0;
-    buf[pos++] = 'R'; buf[pos++] = 'W'; buf[pos++] = 'N'; buf[pos++] = '4';
+    buf[pos++] = 'R'; buf[pos++] = 'W'; buf[pos++] = 'N'; buf[pos++] = '5';
     buf[pos++] = (uint8_t)(n >> 8); buf[pos++] = (uint8_t)(n & 0xFF);
     for (uint8_t l = 0; l < kLayerLibrarySize; l++)
         for (uint8_t b = 0; b < kBankLibrarySize; b++) {
@@ -10665,7 +10791,8 @@ void Controller::pitch_saveNotes(uint8_t fileNum_) {
                 const uint16_t d = beat.getData();   // active bit + fill settings (needed for extra hits)
                 buf[pos++] = (uint8_t)(d >> 8); buf[pos++] = (uint8_t)(d & 0xFF);
                 buf[pos++] = beat.stack;   // RWN4: the hit's second sound
-                if (pos > sizeof(buf) - 10) { f_write(&sd.file, buf, pos, &sd.byteswritten); pos = 0; }
+                buf[pos++] = beat.stackSpare;   // RWN5: Notes chord
+                if (pos > sizeof(buf) - 12) { f_write(&sd.file, buf, pos, &sd.byteswritten); pos = 0; }
             }
         }
     // custom: trailer - the Notes settings this song was made with
@@ -10700,10 +10827,10 @@ void Controller::pitch_loadNotes(uint8_t fileNum_) {
     if (f_open(&sd.file, fileName, FA_READ) != FR_OK) return;
     uint8_t head[6];
     UINT got = 0;
-    if ((f_read(&sd.file, head, 6, &got) == FR_OK) && (got == 6) && (head[0] == 'R') && (head[1] == 'W') && (head[2] == 'N') && (head[3] >= '1') && (head[3] <= '4')) {
+    if ((f_read(&sd.file, head, 6, &got) == FR_OK) && (got == 6) && (head[0] == 'R') && (head[1] == 'W') && (head[2] == 'N') && (head[3] >= '1') && (head[3] <= '5')) {
         uint16_t n = ((uint16_t)head[4] << 8) | head[5];
-        const UINT esz = (head[3] == '4') ? 10 : ((head[3] == '3') ? 9 : ((head[3] == '2') ? 7 : 5));
-        uint8_t e[10] = {0};
+        const UINT esz = (head[3] == '5') ? 11 : ((head[3] == '4') ? 10 : ((head[3] == '3') ? 9 : ((head[3] == '2') ? 7 : 5)));
+        uint8_t e[11] = {0};
         uint16_t touched[kLayerLibrarySize] = {0};   // banks that got extra hits (bit per bank)
         const uint8_t quantizeWas = rhythm.quantize;
         rhythm.quantize = kQuantizeOff;              // extra hits go back exactly where they were
@@ -10733,6 +10860,7 @@ void Controller::pitch_loadNotes(uint8_t fileNum_) {
                 if (esz >= 7) bank.beatLibrary[found].gate = ((uint16_t)e[5] << 8) | e[6];
                 if (esz >= 9) bank.beatLibrary[found].setBank((uint8_t)((e[8] >> 6) & 0x03));   // custom: pad bank
                 if (esz >= 10) bank.beatLibrary[found].stack = e[9];                            // custom: second sound
+                bank.beatLibrary[found].stackSpare = (esz >= 11) ? e[10] : 0;                   // custom: Notes chord
             }
         }
         rhythm.quantize = quantizeWas;
@@ -13352,6 +13480,7 @@ void Controller::ext_encode(uint8_t* d_, bool project_) {
         d_[extAddr(kExtVelocity + 0)] = padVelocity;
         d_[extAddr(kExtVelocity + 1)] = humanize;
         d_[extAddr(kExtVelocity + 2)] = levelsSoftest;
+        d_[extAddr(kExtChord)] = pitchChord;
     }
 }
 
@@ -13366,6 +13495,7 @@ void Controller::ext_decode(const uint8_t* d_, bool project_) {
     /// settings and keep what the older places gave for the rest.
     if (d_[extAddr(0)] != kExtFileMark) {
         for (uint8_t l = 0; l < kLayerLibrarySize; l++) { layerLibrary[l].spFilter = kSpFilterDefault; layerLibrary[l].spSweep = kSpSweepDefault; layerLibrary[l].poly = false; }
+        if (project_) pitchChord = 0;
         return;
     }
     for (uint8_t l = 0; l < kLayerLibrarySize; l++) {
@@ -13398,6 +13528,8 @@ void Controller::ext_decode(const uint8_t* d_, bool project_) {
         padVelocity = (pv >= 1 && pv <= 16) ? pv : 16;
         humanize = (hu <= 6) ? hu : 0;
         levelsSoftest = (ls >= 1 && ls <= 15) ? ls : 4;
+        const uint8_t ch = d_[extAddr(kExtChord)];
+        pitchChord = (ch < kChordCount) ? ch : 0;
     }
 }
 
@@ -28181,17 +28313,7 @@ void Controller::poly_toTail(uint8_t layer_) {
     LayerPlayData& m = layerPlayData[layer_];
     BeatPlayData& a = m.activeBeatPlayData;
     if (!a.active || a.newBeatFlag || a.fadeAction || m.relActive || !a.pcm16) return;   // fading / audition buffer: as before
-    int8_t freeSlot = -1, oldestSame = -1, oldest = -1;
-    uint8_t nSame = 0;
-    for (uint8_t t = 0; t < kPolyTails; t++) {
-        if (!polyTail[t].activeBeatPlayData.active) { if (freeSlot < 0) freeSlot = (int8_t)t; continue; }
-        if (polyTailLayer[t] == layer_) {
-            nSame++;
-            if ((oldestSame < 0) || ((int32_t)(polyTailAge[t] - polyTailAge[oldestSame]) < 0)) oldestSame = (int8_t)t;
-        }
-        if ((oldest < 0) || ((int32_t)(polyTailAge[t] - polyTailAge[oldest]) < 0)) oldest = (int8_t)t;
-    }
-    int8_t slot = (nSame >= kPolyPerDrum) ? oldestSame : ((freeSlot >= 0) ? freeSlot : oldest);   // full: the oldest goes
+    const int8_t slot = poly_slot(layer_);   // full: the oldest goes
     if (slot < 0) return;
     LayerPlayData& v = polyTail[slot];
     memcpy(&v, &m, sizeof(LayerPlayData));
@@ -28212,7 +28334,9 @@ void Controller::poly_cut(uint8_t layer_, uint8_t tag_) {
     __disable_irq();
     for (uint8_t t = 0; t < kPolyTails; t++) {
         LayerPlayData& v = polyTail[t];
-        if (!v.activeBeatPlayData.active || (polyTailLayer[t] != layer_)) continue;
+        if (polyTailLayer[t] != layer_) continue;
+        if (v.tempBeatTimingFlag && (!tag_ || (v.tempBeatPlayData.noteTag == tag_))) v.tempBeatTimingFlag = false;   // a chord note not started yet
+        if (!v.activeBeatPlayData.active) continue;
         if (tag_ && (v.activeBeatPlayData.noteTag != tag_)) continue;
         if (!v.relActive) { v.relActive = true; v.relGain = 0.25f; }
     }
@@ -28240,7 +28364,7 @@ void Controller::poly_killAll() {
     /// @brief Custom POLY: stops every ring-out voice at once (sample memory is about to change).
     uint32_t primask = __get_PRIMASK();
     __disable_irq();
-    for (uint8_t t = 0; t < kPolyTails; t++) { polyTail[t].activeBeatPlayData.active = false; polyTail[t].relActive = false; }
+    for (uint8_t t = 0; t < kPolyTails; t++) { polyTail[t].activeBeatPlayData.active = false; polyTail[t].relActive = false; polyTail[t].tempBeatTimingFlag = false; }
     __set_PRIMASK(primask);
 }
 
@@ -28509,6 +28633,11 @@ void Controller::layer_playBeat(uint8_t layerNum_, float fillVolMultiplier_) {
                 if ((tBD.counterFadeStart > tBD.counterEnd) || (tBD.counterFadeStart < tBD.counterStart)) tBD.counterFadeStart = (tBD.directionMode == 0) ? tBD.counterStart : tBD.counterEnd;
                 tBD.newBeatFlag = false;
                 tBD.noteTag = playNoteTag;   // custom: POLY - which Notes pad this note belongs to
+                if (!playVoice) {   // custom: Notes chords
+                    if (!layer.poly) poly_cut(layerNum_, 0);   // MONO: an earlier chord's notes stop too
+                    const uint8_t cs = pendingChord[layerNum_];
+                    if (cs && !slicerOn(layerNum_)) chord_spawn(layerNum_, lD, tBD, pendingNote[layerNum_], cs);
+                }
 
                 // activate beat if no delay
                 if (!lD.tempBeatTimingFlag) {
@@ -30529,6 +30658,7 @@ void Controller::layerSong_recordBeat(uint8_t layerNum_, uint8_t bankTab_, uint1
         if (b.getBank() == liveBank) {
             b.setVel(recordVel);
             b.note = recordNote;
+            b.setChord(recordChord);   // custom: Notes CHORD
         } else {
             b.setStack(liveBank, recordVel);
         }
@@ -30620,6 +30750,7 @@ void Controller::layerSong_setBeat(uint8_t layerNum_, uint8_t bankTab_, uint16_t
         if (!duplicate) {
             bank.setBeat(beatNum, startInterval, endInterval);
             bank.beatLibrary[beatNum].note = recordNote;   // custom: Pitch mode note (0 = normal hit)
+            bank.beatLibrary[beatNum].setChord(recordChord);   // custom: Notes CHORD
             bank.beatLibrary[beatNum].gate = 0;
             bank.beatLibrary[beatNum].stack = 0;   // custom: no second sound yet
             bank.beatLibrary[beatNum].setVel(recordVel);   // custom: velocity
@@ -34003,9 +34134,11 @@ void Controller::interruptPlay() {
                 // custom: a Notes / LEVELS pad played during the count-in lands on the first beat too
                 if (pitchPendingPad >= 0) {
                     recordNote = pitchPendingNote;
+                    recordChord = pitch_chordNow();   // custom: Notes CHORD
                     recordVel = pitchPendingVel;
                     layerSong_recordBeat(pitchLayer, activeSongBank, playInterval, 0, 0, 0, 0, true);
                     recordNote = 0;
+                    recordChord = 0;
                     recordVel = 16;
                     if (pitchHeldPad == pitchPendingPad) {   // still held: PAD HELD gate measures from here
                         pitchRecStart = (int32_t)playInterval;
@@ -34095,6 +34228,7 @@ void Controller::interruptPlay() {
                             }
                             swingDelayTicks[i] = groove_swingDelay(i, playInterval);   // custom per-drum swing
                             pendingNote[i] = beat.note;                                  // custom Pitch mode note
+                            pendingChord[i] = beat.getChord();                           // custom: Notes CHORD
                             if ((i == pitchLayer) && (page == PAGE_PITCH) && (fillVolMultiplier > 0.0f) && !layer.mute) pitchPlayNote = beat.note;   // custom: light its pad
                             pendingStep[i] = (int16_t)(beat.getStartInterval() / (kMeasureInterval / 4));   // custom: slicer STEP
                             if (beat.getGate() && songInterval) { gateOff[i] = (uint16_t)((playInterval + beat.getGate()) % songInterval); gateArmed[i] = true; }
@@ -34108,6 +34242,7 @@ void Controller::interruptPlay() {
                             }
                             swingDelayTicks[i] = 0;
                             pendingNote[i] = 0;
+                            pendingChord[i] = 0;
                             pendingStep[i] = -1;
 
                             // Advance to the next beat index
@@ -34125,6 +34260,7 @@ void Controller::interruptPlay() {
                             if ((!layer.mute) && bank_samplePlay(i, beat.getBank()) && ((playBeatMicroNum == 0) || ((playBeatMicroNum != 0) && (layer.fill)))) {
                                 fillVolMultiplier = kNumberDataLibrary[beatMicro.getLevel()].powMultiplier;
                                 pendingNote[i] = beat.note;   // custom: rolls keep their note
+                                pendingChord[i] = beat.getChord();   // and their chord
                                 pendingStep[i] = (int16_t)(beat.getStartInterval() / (kMeasureInterval / 4));   // and their slice
                                 if (fillVolMultiplier > 0.0f) layer_playBank(layer.number, fillVolMultiplier * vel_gain(beat.getVel()), beat.getBank());
                                 if (beat.hasStack() && bank_samplePlay(i, beat.getStackBank()) && (fillVolMultiplier > 0.0f)) {   // custom: second voice
@@ -34133,6 +34269,7 @@ void Controller::interruptPlay() {
                                     playVoice = 0;
                                 }
                                 pendingNote[i] = 0;
+                                pendingChord[i] = 0;
                                 pendingStep[i] = -1;
                             }
 
@@ -34247,6 +34384,16 @@ void Controller::interruptPlay() {
                 __set_PRIMASK(primaskTiming);
             }
         }
+    }
+    for (uint8_t t = 0; t < kPolyTails; t++) {   // custom: chord notes waiting for a swung / delayed root
+        LayerPlayData& v = polyTail[t];
+        if (!v.tempBeatTimingFlag) continue;
+        if (v.tempBeatTimingCounter < v.tempBeatTimingCounterMax) { v.tempBeatTimingCounter += 1; continue; }
+        uint32_t primaskTail = __get_PRIMASK();
+        __disable_irq();
+        v.tempBeatTimingFlag = false;
+        memcpy(&v.activeBeatPlayData, &v.tempBeatPlayData, sizeof(BeatPlayData));
+        __set_PRIMASK(primaskTail);
     }
 
     // LFO POSITION UPDATE

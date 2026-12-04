@@ -848,6 +848,15 @@ class Controller {
     int8_t pitchOctave = 0;                                             // -2 .. +2
     int8_t pitchLastPad = -1;                                           // last pad played (highlighted)
     int8_t recordNote = 0;                                              // note stamped on hits written by layerSong_setBeat
+    uint8_t recordChord = 0;                                            // custom: chord stamped with it (Notes CHORD)
+    uint8_t pitchChord = 0;                                             // custom: Notes CHORD - 0 OFF, 1 TRIAD, 2 7TH, 3 9TH
+    uint8_t pendingChord[kLayerLibrarySize] = {0};                      // custom: chord for the hit being triggered
+    int16_t pitch_degNote(int16_t d_);
+    uint8_t pitch_chordNow();
+    uint8_t chord_offsets(int8_t root_, uint8_t size_, int8_t* offs_);
+    void chord_name(int8_t root_, uint8_t size_, char* out_, uint8_t n_);
+    void chord_spawn(uint8_t layer_, LayerPlayData& lD_, BeatPlayData& tBD_, int8_t root_, uint8_t size_);
+    int8_t poly_slot(uint8_t layer_);
     volatile int8_t pendingNote[kLayerLibrarySize] = {0};               // note for the hit being triggered
     rvp::Engine& verbPlus = *reinterpret_cast<rvp::Engine*>(RAM_VERB_ENGINE_ADDRESS);   // VINTAGE / PLATE / ROOM / NONLIN (in DTCM)
     volatile bool verbHold = false;                                     // main thread is switching reverb type

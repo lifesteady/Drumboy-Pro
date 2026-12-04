@@ -2451,7 +2451,7 @@ const uint16_t kPageMfpWidth                        = 61;
 const uint16_t kPageMfpHeight                       = 11;
 
 // Shown on the boot screen so it's always clear which build is running.
-const char kFirmwareBootText[]                      = "[ CUSTOM FW V3.95 | ANALYZING SDCARD ]";
+const char kFirmwareBootText[]                      = "[ CUSTOM FW V3.96 | ANALYZING SDCARD ]";
 
 const uint8_t kMinSwing                             = 50;
 const uint8_t kMaxSwing                             = 75;
@@ -6889,7 +6889,12 @@ const uint8_t kSpSweepDefault = 60;
 // POLY hands its last hit to one of these ring-out voices when it is hit again, so the tail keeps
 // going (10 main + 22 ring-out = 32). One drum can hold at most kPolyPerDrum of them.
 const uint8_t kPolyTails = 22;
-const uint8_t kPolyPerDrum = 6;
+const uint8_t kPolyPerDrum = 8;
+
+// Custom: Notes chords. Built from the Notes scale: a pad's chord stacks every other note of the
+// scale on top of the pad's own note (C minor, pad on C: C Eb G Bb = Cm7).
+const uint8_t kChordCount = 4;
+const char* const kChordName[kChordCount] = {"OFF", "TRIAD", "7TH", "9TH"};
 
 // Custom: project / drumkit extension area. Bytes 34-49 of each drum's 100-byte asset block are
 // never used (the instrument name is 1-33), 160 bytes in all. Earlier custom settings sat in bytes
@@ -6904,7 +6909,8 @@ const uint8_t kExtVelocity = 66;   // 3: pad velocity, humanize, softest
 const uint8_t kExtMetro = 69;      // 1: metronome route
 const uint8_t kExtVoice = 70;      // 10: SP filter | POLY << 2
 const uint8_t kExtSweep = 80;      // 10: SP filter sweep
-const uint8_t kExtUsed = 90;
+const uint8_t kExtChord = 90;     // 1: Notes CHORD (project)
+const uint8_t kExtUsed = 91;
 static_assert(kExtSong + 1 + kSongMaxSteps <= kExtVelocity, "song steps must fit");
 static_assert(kExtUsed <= 160, "the extension area is 160 bytes");
 
@@ -7585,13 +7591,15 @@ struct Beat {
                                                            //         [15:12] 16 - velocity (0 = full, so old songs play full)
     uint8_t stack                                   = 0;   // custom: a second sound on this hit (second voice):
                                                            //         [7] on, [5:4] its pad bank, [3:0] its velocity - 1
-    uint8_t stackSpare                              = 0;
+    uint8_t stackSpare                              = 0;   // custom: [1:0] Notes chord (0 none, 1 TRIAD, 2 7TH, 3 9TH)
 
     bool hasStack() const noexcept { return (stack & 0x80) != 0; }
     uint8_t getStackBank() const noexcept { return (uint8_t)((stack >> 4) & 0x03); }
     uint8_t getStackVel() const noexcept { return (uint8_t)((stack & 0x0F) + 1); }
     void setStack(uint8_t bank_, uint8_t vel_) noexcept { if (vel_ < 1) vel_ = 1; if (vel_ > 16) vel_ = 16; stack = (uint8_t)(0x80 | ((bank_ & 0x03) << 4) | (vel_ - 1)); }
     void clearStack() noexcept { stack = 0; }
+    uint8_t getChord() const noexcept { return (uint8_t)(stackSpare & 0x03); }   // custom: Notes chord
+    void setChord(uint8_t c_) noexcept { stackSpare = (uint8_t)((stackSpare & 0xFC) | (c_ & 0x03)); }
 
     // custom: velocity 1..16 and gate length share the gate field (no extra memory)
     uint16_t getGate() const noexcept { return gate & 0x0FFF; }
