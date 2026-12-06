@@ -677,6 +677,11 @@ class Controller {
     void synth_save(bool kit_, uint8_t num_);
     void synth_load(bool kit_, uint8_t num_);
     bool synthKnobsDrawn = false;
+    void synth_presetsLoad();
+    void synth_presetsSave();
+    void synth_presetApply(int16_t i_);
+    bool synth_key(uint8_t key_);
+    void synth_drawPresetLine();
     int8_t spShownDrum = -1;
     void sp_watch();
     void sp_knob(uint8_t enc_, int8_t dir_);

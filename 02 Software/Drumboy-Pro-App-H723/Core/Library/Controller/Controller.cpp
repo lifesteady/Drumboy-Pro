@@ -419,6 +419,7 @@ void Controller::initialize() {
 
         // 3. Restore User Session
         loadSystemPreset();   // Restore Global settings
+        synth_presetsLoad();  // custom: your own SYNTH presets
         loadEncoderPreset();  // Restore last-used knob values
 
         // 4. Enable Global Communication Protocols
@@ -1962,6 +1963,7 @@ void Controller::keyboard_action() {
                         if ((page == PAGE_NEW) && !alertFlag) { newSong_key(i); break; }   // custom: New song choices
                         if ((page == PAGE_BROWSE) && !alertFlag && browse_key(i)) break;   // custom: sound browser
                         if ((page == PAGE_MIX) && !alertFlag && mix_key(i)) break;   // custom: Mix / Sync page
+                        if ((page == PAGE_SYNTH) && !alertFlag && synth_key(i)) break;   // custom: SYNTH presets
                         if ((page == PAGE_SAMPLE) && (sampState == 2) && (i == KEY_CLEAR) && !alertFlag) { sampling_restart(); break; }   // custom
                         if ((page == PAGE_SAMPLE) && (sampState == 1) && (i == KEY_CLEAR) && !alertFlag) { sampState = 0; page_markDirty(PAGE_SAMPLE); pageFullRedraw = true; break; }   // custom: cancel READY
                         if ((page == PAGE_SAMPLE) && (sampState == 5) && (i == KEY_CENTER) && !alertFlag) { chopPlay = false; sampState = 6; break; }   // custom: KEEP
@@ -36318,6 +36320,7 @@ void Controller::synth_init() {
     memset((void*)gSynthSlot, 0, kLayerLibrarySize * sizeof(SynthSlot));
     for (uint8_t l = 0; l < kLayerLibrarySize; l++) gSynthSlot[l].v.rng.seed(0x1234567u + (l * 7919u));
     memset((void*)gSynthPluck, 0, kLayerLibrarySize * kPluckLine * sizeof(float));
+    *(volatile uint8_t*)(RAM_SYNTH_ADDRESS + 0x1A00) = 0;   // no presets of your own until the card is read (synth_presetsLoad)
 }
 
 void Controller::synth_resetAll() {
@@ -36846,8 +36849,9 @@ void Controller::page_drawSynth() {
         lcd.drawText("SYNTH", 5, 30, 133);
         lcd.setForeColor(kThemeLine);
         lcd.drawHLine(30, 177, 900);
-        static const char* const tips[] = {"KNOB 1: SAMPLE / ENGINE", "ADD + KNOB: BIG STEPS", "PADS: PLAY", "INST + PAD: OTHER DRUM", "INST: CLOSE"};
-        page_drawTips(tips, 5, 428);
+        static const char* const tips[] = {"+/-: PRESETS (ADD: BY ENGINE)", "COPY: SAVE AS YOURS", "CLEAR: DELETE YOURS", "ADD + KNOB: BIG STEPS",
+                                           "PADS: PLAY", "INST + PAD: OTHER DRUM", "INST: CLOSE"};
+        page_drawTips(tips, 7, 422);
         synthKnobsDrawn = false;
     }
     if (!synthKnobsDrawn) { synth_drawKnobs(); synthKnobsDrawn = true; }
@@ -36877,6 +36881,7 @@ void Controller::page_drawSynth() {
     lcd.setForeColor(kThemeHeader);
     lcd.drawText("DRUM", 4, 30, 282);
     lcd.drawText("MELODIC: PITCH + THE HIT'S NOTE", 31, 122, 282);
+    synth_drawPresetLine();
 
     // AD envelope in a box on the right
     const uint16_t gx = 520, gy = 196, gw = 400, gh = 110;
@@ -36947,4 +36952,217 @@ void Controller::synth_load(bool kit_, uint8_t num_) {
             }
     }
     f_close(&sd.file);
+}
+
+/* Custom: SYNTH presets -----------------------------------------------------*/
+// +/- on the SYNTH page step through the factory presets (3 per engine) and then your own (up to 20, saved in
+// System/Preset/Synth.rwp). A preset sets the engine, PITCH, ATTACK, DECAY and that engine's A-D, and the pad plays
+// it. ADD + +/- jumps to the next / previous engine. COPY saves the pad bank's sound as a new preset of your own;
+// CLEAR deletes the one of your own that is selected.
+
+struct SynthPreset {
+    char name[11];
+    uint8_t engine;     // 0 .. 9
+    uint8_t pitch, attack, decay;
+    uint8_t p[4];
+};
+static_assert(sizeof(SynthPreset) == 19, "user preset record");
+
+static const SynthPreset kSynthFactory[] = {
+    // KICK: SWEEP, SWEEP TIME, CLICK, DRIVE
+    {"808 BOOM", 0, 19, 0, 32, {40, 20, 10, 0}},
+    {"PUNCH KICK", 0, 24, 0, 21, {70, 15, 40, 30}},
+    {"HARD KICK", 0, 22, 0, 25, {80, 25, 30, 70}},
+    // SNARE: TONE, SNAP, COLOR, SWEEP
+    {"TIGHT SNR", 1, 26, 0, 19, {40, 70, 70, 20}},
+    {"FAT SNARE", 1, 22, 0, 23, {60, 50, 40, 40}},
+    {"NOISE SNR", 1, 24, 0, 21, {15, 90, 85, 10}},
+    // TOM: SWEEP, SWEEP TIME, NOISE, DRIVE
+    {"LOW TOM", 2, 17, 0, 26, {40, 40, 10, 0}},
+    {"HIGH TOM", 2, 27, 0, 24, {40, 35, 10, 0}},
+    {"ZAP TOM", 2, 22, 0, 27, {90, 60, 5, 20}},
+    // HAT: METAL, COLOR, RESONANCE, DRIVE
+    {"CLOSED HAT", 3, 24, 0, 10, {60, 70, 30, 0}},
+    {"OPEN HAT", 3, 24, 0, 27, {60, 70, 30, 0}},
+    {"METAL HAT", 3, 30, 0, 13, {90, 50, 60, 20}},
+    // CLAP: SPREAD, COLOR, TAIL, DRIVE
+    {"CLAP", 4, 24, 0, 21, {40, 60, 40, 0}},
+    {"WIDE CLAP", 4, 24, 0, 24, {80, 50, 60, 0}},
+    {"SNAP", 4, 24, 0, 17, {15, 80, 15, 10}},
+    // ANALOG: WAVE, SHAPE, SUB, DETUNE
+    {"SAW LEAD", 5, 24, 2, 31, {0, 0, 0, 12}},
+    {"SQR BASS", 5, 12, 1, 25, {1, 30, 60, 5}},
+    {"SOFT PAD", 5, 24, 27, 39, {2, 20, 20, 20}},
+    // FM: RATIO, INDEX, FEEDBACK, INDEX ENV
+    {"FM BELL", 6, 24, 1, 37, {12, 50, 0, 80}},
+    {"FM BASS", 6, 12, 1, 23, {2, 60, 20, 70}},
+    {"E-PIANO", 6, 24, 1, 33, {14, 30, 0, 60}},
+    // AM/RING: RATIO, DEPTH, WAVE, SUB
+    {"RING BELL", 7, 24, 1, 33, {9, 80, 3, 0}},
+    {"TREMOLO", 7, 24, 5, 31, {0, 50, 0, 20}},
+    {"METAL KEYS", 7, 24, 1, 29, {13, 65, 1, 0}},
+    // FOLD: FOLD, SYMMETRY, SUB, FOLD ENV
+    {"FOLD LEAD", 8, 24, 2, 29, {60, 50, 0, 50}},
+    {"WEST COAST", 8, 24, 1, 27, {80, 65, 30, 80}},
+    {"FOLD BASS", 8, 12, 1, 24, {45, 55, 50, 70}},
+    // PLUCK: DAMPING, BRIGHT, BODY, NOISE
+    {"NYLON", 9, 24, 0, 33, {40, 50, 20, 10}},
+    {"KALIMBA", 9, 24, 0, 30, {25, 30, 60, 5}},
+    {"HARP", 9, 24, 0, 37, {15, 70, 10, 15}}};
+static const uint8_t kSynthFactoryCount = (uint8_t)(sizeof(kSynthFactory) / sizeof(kSynthFactory[0]));
+static const uint8_t kSynthUserMax = 20;
+
+// your own presets in SDRAM (after the slots): count + records
+#define RAM_SYNTH_USER_ADDRESS                      (RAM_SYNTH_ADDRESS + 0x1A00)
+static_assert(RAM_SYNTH_SLOT_ADDRESS + kLayerLibrarySize * sizeof(SynthSlot) <= RAM_SYNTH_USER_ADDRESS, "synth slots overlap the user presets");
+static_assert(RAM_SYNTH_USER_ADDRESS + 4 + kSynthUserMax * sizeof(SynthPreset) <= RAM_SYNTH_PLUCK_ADDRESS, "user presets overlap the PLUCK lines");
+static volatile uint8_t* const gSynthUserCount = (volatile uint8_t*)RAM_SYNTH_USER_ADDRESS;
+static SynthPreset* const gSynthUser = (SynthPreset*)(RAM_SYNTH_USER_ADDRESS + 4);
+static int16_t gSynthPresetSel = -1;   // the preset shown (combined list: factory, then your own); -1 = none yet
+
+static const char kSynthUserPath[] = "System/Preset/Synth.rwp";
+
+static bool synthPresetGet(int16_t i_, SynthPreset& out_) {
+    if (i_ < 0) return false;
+    if (i_ < kSynthFactoryCount) { out_ = kSynthFactory[i_]; return true; }
+    const int16_t u = i_ - kSynthFactoryCount;
+    if (u >= *gSynthUserCount) return false;
+    memcpy(&out_, &gSynthUser[u], sizeof(out_));
+    return true;
+}
+
+void Controller::synth_presetsLoad() {
+    /// @brief Boot: your own presets from System/Preset/Synth.rwp ("RWU1" + count + 19-byte records).
+    *gSynthUserCount = 0;
+    f_close(&sd.file);
+    if (f_open(&sd.file, kSynthUserPath, FA_READ) != FR_OK) return;
+    static uint8_t buf[4 + 20 * 19] __attribute__((aligned(32)));
+    if ((f_read(&sd.file, buf, sizeof(buf), &sd.bytesread) == FR_OK) && (sd.bytesread >= 5) && (memcmp(buf, "RWU1", 4) == 0)) {
+        uint8_t n = buf[4];
+        if (n > kSynthUserMax) n = kSynthUserMax;
+        if ((uint32_t)(5 + n * sizeof(SynthPreset)) > sd.bytesread) n = (uint8_t)((sd.bytesread - 5) / sizeof(SynthPreset));
+        for (uint8_t k = 0; k < n; k++) {
+            SynthPreset p;
+            memcpy(&p, &buf[5 + k * sizeof(SynthPreset)], sizeof(p));
+            p.name[10] = 0;
+            if (p.engine >= kSynthEngineTotal) p.engine = 0;
+            memcpy(&gSynthUser[k], &p, sizeof(p));
+        }
+        *gSynthUserCount = n;
+    }
+    f_close(&sd.file);
+}
+
+void Controller::synth_presetsSave() {
+    static uint8_t buf[5 + 20 * 19] __attribute__((aligned(32)));
+    const uint8_t n = (*gSynthUserCount <= kSynthUserMax) ? *gSynthUserCount : kSynthUserMax;
+    memcpy(buf, "RWU1", 4);
+    buf[4] = n;
+    for (uint8_t k = 0; k < n; k++) memcpy(&buf[5 + k * sizeof(SynthPreset)], &gSynthUser[k], sizeof(SynthPreset));
+    f_close(&sd.file);
+    f_mkdir("System/Preset");
+    if (f_open(&sd.file, kSynthUserPath, FA_WRITE | FA_CREATE_ALWAYS) != FR_OK) { undo_showText("ERROR"); return; }
+    f_write(&sd.file, buf, 5 + n * sizeof(SynthPreset), &sd.byteswritten);
+    f_close(&sd.file);
+}
+
+void Controller::synth_presetApply(int16_t i_) {
+    /// @brief Puts preset i_ on the pad bank you're on and plays it.
+    if ((selectedLayerNum < 0) || (selectedLayerNum >= kLayerLibrarySize)) return;
+    SynthPreset p;
+    if (!synthPresetGet(i_, p)) return;
+    const uint8_t l = (uint8_t)selectedLayerNum, b = layerLive[l];
+    SynthSet& s = synthSetOf(l, b);
+    s.engine = (uint8_t)(p.engine + 1);
+    s.pitch = (p.pitch <= kSynthPitchMax) ? p.pitch : kSynthDefaultPitch;
+    s.attack = (p.attack <= kSynthMaxAttack) ? p.attack : 0;
+    s.decay = ((p.decay >= kSynthMinDecay) && (p.decay <= kSynthMaxDecay)) ? p.decay : kSynthDefaultDecay;
+    for (uint8_t k = 0; k < 4; k++) s.param[p.engine][k] = (p.p[k] <= kSynthEngineLibrary[p.engine].param[k].max) ? p.p[k] : kSynthEngineLibrary[p.engine].param[k].def;
+    gSynthPresetSel = i_;
+    pageFullRedraw = true;
+    synthKnobsDrawn = false;
+    page_markDirty(PAGE_SYNTH);
+    if (!liveSilent(l)) synth_trigger(l, vel_gain(16), b);   // hear it
+}
+
+bool Controller::synth_key(uint8_t key_) {
+    /// @brief Keys on the SYNTH page: +/- presets (ADD: by engine), COPY save, CLEAR delete. True when taken.
+    const int16_t total = (int16_t)(kSynthFactoryCount + *gSynthUserCount);
+    switch (key_) {
+        case KEY_UP:
+        case KEY_DOWN: {
+            const int8_t dir = (key_ == KEY_UP) ? 1 : -1;
+            int16_t i = gSynthPresetSel;
+            if (keyboard.shiftKeyPress && (i < kSynthFactoryCount)) {   // ADD: the first preset of the next / previous engine
+                undo_cancelShiftActions();
+                const uint8_t eng = (i >= 0) ? kSynthFactory[i].engine : (uint8_t)((dir > 0) ? kSynthEngineTotal - 1 : 0);
+                const uint8_t to = (uint8_t)((eng + kSynthEngineTotal + dir) % kSynthEngineTotal);
+                for (int16_t k = 0; k < kSynthFactoryCount; k++) if (kSynthFactory[k].engine == to) { i = k; break; }
+            } else {
+                i = (i < 0) ? ((dir > 0) ? 0 : (int16_t)(total - 1)) : (int16_t)((i + dir + total) % total);
+            }
+            synth_presetApply(i);
+            return true;
+        }
+        case KEY_COPY: {
+            if (keyboard.shiftKeyPress) return false;
+            if ((selectedLayerNum < 0) || (selectedLayerNum >= kLayerLibrarySize)) return true;
+            const uint8_t l = (uint8_t)selectedLayerNum, b = layerLive[l];
+            if (!synth_on(l, b)) { undo_showText("SYNTH"); return true; }   // a SAMPLE has nothing to save here
+            if (*gSynthUserCount >= kSynthUserMax) { undo_showText("FULL "); return true; }
+            const SynthSet& s = synthSetOf(l, b);
+            SynthPreset p;
+            memset(&p, 0, sizeof(p));
+            const uint8_t n = *gSynthUserCount;
+            snprintf(p.name, sizeof(p.name), "USER %02u", (unsigned)(n + 1));
+            p.engine = (uint8_t)(s.engine - 1);
+            p.pitch = s.pitch;
+            p.attack = s.attack;
+            p.decay = s.decay;
+            for (uint8_t k = 0; k < 4; k++) p.p[k] = s.param[p.engine][k];
+            memcpy(&gSynthUser[n], &p, sizeof(p));
+            *gSynthUserCount = (uint8_t)(n + 1);
+            synth_presetsSave();
+            gSynthPresetSel = (int16_t)(kSynthFactoryCount + n);
+            undo_showText("SAVED");
+            pageFullRedraw = true;
+            page_markDirty(PAGE_SYNTH);
+            return true;
+        }
+        case KEY_CLEAR: {
+            if (keyboard.shiftKeyPress) return false;   // ADD + CLEAR: undo as everywhere
+            const int16_t u = gSynthPresetSel - kSynthFactoryCount;
+            if ((u < 0) || (u >= *gSynthUserCount)) return true;   // factory presets stay
+            const uint8_t n = *gSynthUserCount;
+            for (uint8_t k = (uint8_t)u; (k + 1) < n; k++) memcpy(&gSynthUser[k], &gSynthUser[k + 1], sizeof(SynthPreset));
+            *gSynthUserCount = (uint8_t)(n - 1);
+            synth_presetsSave();
+            gSynthPresetSel = -1;
+            undo_showText("DELETED");
+            pageFullRedraw = true;
+            page_markDirty(PAGE_SYNTH);
+            return true;
+        }
+        default:
+            return false;
+    }
+}
+
+void Controller::synth_drawPresetLine() {
+    /// @brief SYNTH page: "PRESET  < name >  n / total" under the engines.
+    char text[64];
+    const int16_t total = (int16_t)(kSynthFactoryCount + *gSynthUserCount);
+    SynthPreset p;
+    if (synthPresetGet(gSynthPresetSel, p)) {
+        p.name[10] = 0;
+        snprintf(text, sizeof(text), "PRESET  < %s >  %d / %d%s", p.name, gSynthPresetSel + 1, total, (gSynthPresetSel >= kSynthFactoryCount) ? "  (YOURS)" : "");
+    } else {
+        snprintf(text, sizeof(text), "PRESET  < - >  +/- TO BROWSE %d PRESETS", total);
+    }
+    lcd.setFont(FONT_07x09);
+    lcd.setAlignment(LEFT);
+    lcd.setBackColor(BLACK);
+    lcd.clearRect(30, 300, 470, 12);
+    lcd.setForeColor(kThemeAmber);
+    lcd.drawText(text, strlen(text), 30, 302);
 }
