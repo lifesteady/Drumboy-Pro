@@ -2825,6 +2825,11 @@ void Controller::keyboard_action() {
                                             fillCopy.pattern = beatRef.getFillPattern();
                                             fillCopy.time = beatRef.getFillTime();
                                             fillCopy.level = beatRef.getFillLevel();
+                                            fillCopy.gate = beatRef.gate;   // custom: the whole hit
+                                            fillCopy.note = beatRef.note;
+                                            fillCopy.bank = beatRef.getBank();
+                                            fillCopy.stack = beatRef.stack;
+                                            fillCopy.chord = beatRef.getChord();
                                         }
                                     } else {
                                         layerFillCopyKeyFlag = false;
@@ -2847,9 +2852,20 @@ void Controller::keyboard_action() {
                                     stopLongKeyTimer();
                                     keyboard.longKeyCounter = 0;
                                     if (layerSongPasteKeyFlag) {
-                                        if ((fillCopy.active) && (layerLibrary[selectedLayerNum].bankLibrary[activeSongBank].lastActiveBeatNum != -1) && (selectedBeatNum != -1)) {
-                                            undo_checkpoint(UNDO_SINGLE);
+                                        // custom (after Randomwaves V1.10): an empty cursor cell gets a new hit first; the copied
+                                        // hit (fill, velocity, gate, note, bank, second sound) lands there
+                                        bool added = false;
+                                        if (fillCopy.active && (selectedLayerNum >= 0) && (selectedBeatNum < 0)) { layerSong_addAtCursor(); added = (selectedBeatNum >= 0); }
+                                        if ((fillCopy.active) && (selectedLayerNum >= 0) && (selectedBeatNum >= 0) && (selectedBeatNum <= layerLibrary[selectedLayerNum].bankLibrary[activeSongBank].lastActiveBeatNum)) {
+                                            if (!added) undo_checkpoint(UNDO_SINGLE);   // a new hit is one undo step with its paste
+                                            Beat& pb = layerLibrary[selectedLayerNum].bankLibrary[activeSongBank].beatLibrary[selectedBeatNum];
+                                            pb.gate = fillCopy.gate;
+                                            pb.note = fillCopy.note;
+                                            pb.setBank(fillCopy.bank);
+                                            pb.stack = fillCopy.stack;
+                                            pb.setChord(fillCopy.chord);
                                             layerSong_setSelectedBeatFill(fillCopy.type, fillCopy.pattern, fillCopy.time, fillCopy.level);
+                                            layerSong_refreshData();
                                         }
                                         layerFillPasteKeyFlag = false;
                                         layerSongPasteKeyFlag = false;

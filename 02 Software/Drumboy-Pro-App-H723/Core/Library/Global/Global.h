@@ -2469,7 +2469,7 @@ const uint16_t kPageMfpWidth                        = 61;
 const uint16_t kPageMfpHeight                       = 11;
 
 // Shown on the boot screen so it's always clear which build is running.
-const char kFirmwareBootText[]                      = "[ CUSTOM FW V4.03 | ANALYZING SDCARD ]";
+const char kFirmwareBootText[]                      = "[ CUSTOM FW V4.04 | ANALYZING SDCARD ]";
 
 const uint8_t kMinSwing                             = 50;
 const uint8_t kMaxSwing                             = 75;
@@ -7200,6 +7200,12 @@ struct FillCopyData {
     int8_t pattern;
     int8_t time;
     int8_t level;
+    // custom: the whole hit - velocity + gate, note, pad bank, second sound, chord
+    uint16_t gate                                   = 0;
+    int8_t note                                     = 0;
+    uint8_t bank                                    = 0;
+    uint8_t stack                                   = 0;
+    uint8_t chord                                   = 0;
 };
 
 struct FillTypeData {
