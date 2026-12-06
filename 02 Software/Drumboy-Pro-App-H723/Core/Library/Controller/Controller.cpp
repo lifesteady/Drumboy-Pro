@@ -4062,6 +4062,7 @@ void Controller::encoder_incValue(uint8_t encoderNum_) {
             break;
 
         case ENC_METRO_VOLUME:
+            if (keyboard.shiftKeyPress) { metro_step(3, 1); break; }   // custom: ADD: ACCENT
             if (metronome.volume < kMaxMetroVolume) metro_setVolume(metronome.volume + 1);
             break;
 
@@ -4738,6 +4739,7 @@ void Controller::encoder_decValue(uint8_t encoderNum_) {
             break;
 
         case ENC_METRO_VOLUME:
+            if (keyboard.shiftKeyPress) { metro_step(3, -1); break; }   // custom: ADD: ACCENT
             if (metronome.volume > kMinMetroVolume)
                 metro_setVolume(metronome.volume - 1);
             break;
@@ -16598,7 +16600,8 @@ void Controller::lcd_drawGlobalMenuData(uint8_t encoderNum_) {
                 // Metronome functions
 
             case ENC_METRO_ACTIVE:
-                textPtr = kMetroModeName[(metronome.active <= kMaxMetroMode) ? metronome.active : 0];   // custom
+                textPtr = keyboard.shiftKeyPress ? kMetroRateName[(metronome.rate <= kMaxMetroRate) ? metronome.rate : kInitialMetroRate]
+                                                 : kMetroModeName[(metronome.active <= kMaxMetroMode) ? metronome.active : 0];   // custom: ADD: RATE
                 break;
 
             case ENC_METRO_PRECOUNT:
@@ -16610,7 +16613,7 @@ void Controller::lcd_drawGlobalMenuData(uint8_t encoderNum_) {
                 break;
 
             case ENC_METRO_VOLUME:
-                textPtr = kNumberDataLibrary[metronome.volume].nameLongR;
+                textPtr = kNumberDataLibrary[keyboard.shiftKeyPress ? metronome.accent : metronome.volume].nameLongR;   // custom: ADD: ACCENT
                 break;
 
                 // Io functions
