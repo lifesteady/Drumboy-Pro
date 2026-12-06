@@ -27715,15 +27715,15 @@ void Controller::reverb_setSurround(uint8_t surround_) {
                 reverb.surround = surround_;
                 reverb.setSurround(kReverbSurroundDataLibrary[surround_].data);
             } else {
-                // 4. RUNTIME APPLY MODE
-                // Active reverb uses transition; inactive reverb updates directly.
-                if (reverb.active) {
-                    reverb.surround = surround_;
-                    reverb_genTransition(REV_MODE_SURROUND, reverb.active, reverb.active);
-                } else {
-                    reverb.surround = surround_;
-                    reverb.setSurround(kReverbSurroundDataLibrary[surround_].data);
-                }
+                // 4. RUNTIME APPLY
+                // Custom (as Randomwaves V1.10): applied straight away. The fade it used to start made the
+                // knob ignore every further turn until the fade had finished. It only moves the read point
+                // of the width delay; interrupts off so the audio never sees half of it.
+                const uint32_t primask = __get_PRIMASK();
+                __disable_irq();
+                reverb.surround = surround_;
+                reverb.setSurround(kReverbSurroundDataLibrary[surround_].data);
+                __set_PRIMASK(primask);
 
                 // 5. UI & GLOBAL REFRESH
                 // Refresh Reverb tab data (if visible) and global summary field.
