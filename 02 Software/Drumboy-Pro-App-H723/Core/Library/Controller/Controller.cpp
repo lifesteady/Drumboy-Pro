@@ -2532,6 +2532,7 @@ void Controller::keyboard_action() {
                                         case LAYER_SONG_MENU:
                                             songAddTap = true;   // custom: a tap (on release) puts a hit at the cursor
                                             songAddTick = HAL_GetTick();
+                                            layerSong_drawKnob4Header();   // custom: knob 4 shows QUANTIZE while ADD is held
                                             if (layerLibrary[selectedLayerNum].bankLibrary[activeSongBank].lastActiveBeatNum == -1) {
                                                 undo_checkpoint(UNDO_SINGLE);   // custom: hold-ADD beat generator
                                                 layerBeatKeyFlag = true;
@@ -2766,6 +2767,8 @@ void Controller::keyboard_action() {
                                 stopLongKeyTimer();
                                 keyboard.shiftKeyPress = false;
                                 if (menu == METRO_MENU) lcd_drawMetroMenu();   // custom: back to MODE / SAMPLE / VOLUME
+                                addReleaseTick = HAL_GetTick();
+                                if (menu == LAYER_SONG_MENU) layerSong_drawKnob4Header();   // custom: back to FIT TO TEMPO
                                 masterUnmuteKeyFlag = false;
                                 hpUnmuteKeyFlag = false;
                                 loUnmuteKeyFlag = false;
@@ -4426,7 +4429,12 @@ void Controller::encoder_incValue(uint8_t encoderNum_) {
         case ENC_SONG_NOTE: layerSong_noteKnob(1); break;
         case ENC_SONG_GATE: layerSong_gateKnob(1); break;
         case ENC_SONG_BANK: layerSong_bankKnob(1); break;   // custom
-        case ENC_SONG_FIT: layerSong_fitKnob(1); break;     // custom
+        case ENC_SONG_FIT:   // custom: FIT TO TEMPO; ADD + knob 4 = RHYTHM QUANTIZE (the HITS grid)
+            if (keyboard.shiftKeyPress) {
+                if (!rhythm.quantizeLock && (rhythm_stepQuantize(rhythm.quantize, true) != rhythm.quantize)) rhythm_setQuantize(rhythm_stepQuantize(rhythm.quantize, true));
+                layerSong_drawKnob4Header();
+            } else if ((HAL_GetTick() - addReleaseTick) > 1000) layerSong_fitKnob(1);
+            break;
         case ENC_SM_STEP: song_knob(0, 1); break;
         case ENC_SM_BANK: song_knob(1, 1); break;
         case ENC_SM_REPEAT: song_knob(2, 1); break;
@@ -5068,7 +5076,12 @@ void Controller::encoder_decValue(uint8_t encoderNum_) {
         case ENC_SONG_NOTE: layerSong_noteKnob(-1); break;
         case ENC_SONG_GATE: layerSong_gateKnob(-1); break;
         case ENC_SONG_BANK: layerSong_bankKnob(-1); break;   // custom
-        case ENC_SONG_FIT: break;                            // custom: turn right only
+        case ENC_SONG_FIT:   // custom: FIT turns right only; ADD + knob 4 = RHYTHM QUANTIZE
+            if (keyboard.shiftKeyPress) {
+                if (!rhythm.quantizeLock && (rhythm_stepQuantize(rhythm.quantize, false) != rhythm.quantize)) rhythm_setQuantize(rhythm_stepQuantize(rhythm.quantize, false));
+                layerSong_drawKnob4Header();
+            }
+            break;
         case ENC_SM_STEP: song_knob(0, -1); break;
         case ENC_SM_BANK: song_knob(1, -1); break;
         case ENC_SM_REPEAT: song_knob(2, -1); break;
@@ -19828,7 +19841,7 @@ void Controller::lcd_drawLayerSongMenu(uint8_t layerNum_) {
     lcd.drawText("NOTE      ", kMenuHeaderTextSize, kMenuHeaderX[6], kMenuHeaderY[6]);   // custom
     lcd.drawText("GATE      ", kMenuHeaderTextSize, kMenuHeaderX[7], kMenuHeaderY[7]);   // custom
     lcd.drawText("BANK      ", kMenuHeaderTextSize, kMenuHeaderX[2], kMenuHeaderY[2]);   // custom: pad bank of the hit
-    lcd.drawText("FIT TO TEMPO", 12, kMenuHeaderX[3], kMenuHeaderY[3]);                     // custom: knob 4, turn right
+    layerSong_drawKnob4Header();   // custom: knob 4 - FIT TO TEMPO (turn right); ADD held: QUANTIZE
 
     // 4. DATA DRAW
     // Draw beat-fill values and graph.
@@ -31027,6 +31040,29 @@ void Controller::layerSong_cursorChanged() {
         hitCursor = bank.beatLibrary[b].getStartInterval();   // the cursor sits under the hit itself (off-grid too)
     }
     layerSong_refreshData();
+}
+
+void Controller::layerSong_drawKnob4Header() {
+    /// @brief HITS knob 4's header: FIT TO TEMPO, or with ADD held RHYTHM QUANTIZE and its value (the cursor's grid).
+    if (menu != LAYER_SONG_MENU) return;
+    const LcdFont font = lcd.getFont();
+    const LcdAlign align = lcd.getAlignment();
+    const bool prot = lcd.getProtect();
+    lcd.setProtect(false);
+    char t[13];
+    if (keyboard.shiftKeyPress) {
+        const char* q = kQuantizeDataLibrary[(rhythm.quantize < (sizeof(kQuantizeDataLibrary) / sizeof(kQuantizeDataLibrary[0]))) ? rhythm.quantize : 2].nameLongR;
+        while (*q == ' ') q++;
+        snprintf(t, sizeof(t), "Q %10s", rhythm.quantizeLock ? "LOCKED" : q);
+        lcd_setMenuHeaderState(kThemeAmber);
+    } else {
+        snprintf(t, sizeof(t), "FIT TO TEMPO");
+        lcd_setMenuHeaderState(CYAN);
+    }
+    lcd.drawText(t, 12, kMenuHeaderX[3], kMenuHeaderY[3]);
+    if (prot) lcd.setProtect(true, kPageX, kPageY, kPageWidth, kPageHeight);
+    lcd.setFont(font);
+    lcd.setAlignment(align);
 }
 
 void Controller::layerSong_cursorMove(int8_t dir_) {

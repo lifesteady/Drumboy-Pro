@@ -1284,6 +1284,8 @@ class Controller {
     // the hit in that cell is selected (none on an empty cell); ADD tap puts a hit there, CLEAR tap takes it away;
     // + / - jump to the next / previous hit; ADD + LEFT / RIGHT nudge the selected hit (the cursor goes with it).
     uint16_t hitCursor = 0;
+    uint32_t addReleaseTick = 0;   // custom: when ADD was let go (FIT TO TEMPO ignores knob 4 just after ADD + knob 4)
+    void layerSong_drawKnob4Header();
     bool songAddTap = false;
     uint32_t songAddTick = 0;
     float song_grid() const;
