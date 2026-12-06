@@ -1586,6 +1586,12 @@ void Controller::swing_updateTimerPeriod() {
     }
 }
 
+// Custom: compiled for size (-Os), the rest of the file stays -Ofast. Flash was full (the app gets 896 KB); this
+// code runs in the main loop (keys, knobs, screens, menus, files), where speed does not matter - audio, sequencer,
+// effects and interrupts are outside these regions.
+#pragma GCC push_options
+#pragma GCC optimize ("Os")
+
 ////////////////////////////////////////////////////////////////////////////////
 /* Keyboard Functions --------------------------------------------------------*/
 ////////////////////////////////////////////////////////////////////////////////
@@ -5243,6 +5249,8 @@ void Controller::encoder_decValue(uint8_t encoderNum_) {
             break;
     }
 }
+
+#pragma GCC pop_options   // custom: back to -Ofast
 
 ////////////////////////////////////////////////////////////////////////////////
 /* Led Functions -------------------------------------------------------------*/
@@ -14989,6 +14997,12 @@ void Controller::sdram_fadeOutAudio(uint32_t ramAddress_, uint32_t sampleSize_, 
     }
 }
 
+// Custom: compiled for size (-Os), the rest of the file stays -Ofast. Flash was full (the app gets 896 KB); this
+// code runs in the main loop (keys, knobs, screens, menus, files), where speed does not matter - audio, sequencer,
+// effects and interrupts are outside these regions.
+#pragma GCC push_options
+#pragma GCC optimize ("Os")
+
 ////////////////////////////////////////////////////////////////////////////////
 /* Lcd Functions -------------------------------------------------------------*/
 ////////////////////////////////////////////////////////////////////////////////
@@ -24067,6 +24081,8 @@ void Controller::rhythm_setQuantize(uint8_t quantize_) {
         page_markDirty(PAGE_GROOVE);   // custom
     }
 }
+
+#pragma GCC pop_options   // custom: back to -Ofast
 
 ////////////////////////////////////////////////////////////////////////////////
 /* Metronome Functions -------------------------------------------------------*/
@@ -36965,6 +36981,12 @@ bool Controller::synth_renderSlot(void* slot_, float* line, uint8_t i_, bool own
     return true;
 }
 
+// Custom: compiled for size (-Os), the rest of the file stays -Ofast. Flash was full (the app gets 896 KB); this
+// code runs in the main loop (keys, knobs, screens, menus, files), where speed does not matter - audio, sequencer,
+// effects and interrupts are outside these regions.
+#pragma GCC push_options
+#pragma GCC optimize ("Os")
+
 /* Custom: SYNTH page (INST + ADD, or INST on a SYNTH pad) -------------------*/
 // The pad bank you're on (selected pad, its live bank). Knob 1 picks SAMPLE or one of the 10 engines, 2-4 PITCH /
 // ATTACK / DECAY, 5-8 the engine's A-D. Hold ADD for bigger steps. Pads play as usual.
@@ -37440,3 +37462,5 @@ bool Controller::synth_laneName(uint8_t l_, char* out_, uint8_t n_, char* detail
     snprintf(detail_, dn_, "SYNTH %s  PITCH %s", kSynthEngineLibrary[eng].name, nn);
     return true;
 }
+
+#pragma GCC pop_options   // custom: back to -Ofast
