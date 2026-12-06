@@ -36341,15 +36341,15 @@ void Controller::interruptLimitAlert() {
 static SynthSet* const gSynthSet = (SynthSet*)RAM_SYNTH_SET_ADDRESS;
 static SynthSlot* const gSynthSlot = (SynthSlot*)RAM_SYNTH_SLOT_ADDRESS;
 static float* const gSynthPluck = (float*)RAM_SYNTH_PLUCK_ADDRESS;
-// file buffer of the .rws / preset reads and writes: in SDRAM, not internal RAM (RAM_D1 has no room for it).
-// Under 512 bytes, so FatFs copies through its own sector buffer and the SD DMA never touches SDRAM.
-static uint8_t* const gSynthIo = (uint8_t*)(RAM_SYNTH_ADDRESS + 0x1E00);
-static_assert(0x1E00 + 0x200 <= (RAM_SYNTH_PLUCK_ADDRESS - RAM_SYNTH_ADDRESS), "synth file buffer overlaps the PLUCK lines");
 static_assert(kLayerLibrarySize * kPadBankCount * sizeof(SynthSet) <= 0x800, "synth settings overlap the slots");
 static_assert(kLayerLibrarySize * sizeof(SynthSlot) <= 0x1400, "synth slots overlap the user presets");
 static_assert(RAM_BANKSOUND_ADDRESS + kLayerLibrarySize * kPadBankCount * sizeof(Sound) <= RAM_SYNTH_ADDRESS, "pad banks overlap the synth");
 
 static inline SynthSet& synthSetOf(uint8_t l_, uint8_t b_) { return gSynthSet[(l_ % kLayerLibrarySize) * kPadBankCount + (b_ % kPadBankCount)]; }
+// SDRAM is Device memory here: a record is edited in RAM and moved whole, so the compiler never merges byte
+// accesses into an unaligned one on SDRAM (the V4.11-4.13 boot crash). synth_on reads a single byte.
+static inline void synthGet(uint8_t l_, uint8_t b_, SynthSet& out_) { memcpy(&out_, &synthSetOf(l_, b_), sizeof(SynthSet)); }
+static inline void synthPut(uint8_t l_, uint8_t b_, const SynthSet& in_) { memcpy(&synthSetOf(l_, b_), &in_, sizeof(SynthSet)); }
 
 bool Controller::synth_on(uint8_t l_, uint8_t b_) {
     /// @brief True when that pad bank is a SYNTH (not its sample).
@@ -36360,8 +36360,10 @@ bool Controller::synth_on(uint8_t l_, uint8_t b_) {
 
 void Controller::synth_init() {
     /// @brief Boot: every pad bank a SAMPLE with the engines at their defaults, voices silent, strings at rest.
+    SynthSet d;
+    synthSetDefaults(d);   // built in RAM, then moved whole
     for (uint8_t l = 0; l < kLayerLibrarySize; l++)
-        for (uint8_t b = 0; b < kPadBankCount; b++) synthSetDefaults(synthSetOf(l, b));
+        for (uint8_t b = 0; b < kPadBankCount; b++) synthPut(l, b, d);
     memset((void*)gSynthSlot, 0, kLayerLibrarySize * sizeof(SynthSlot));
     for (uint8_t l = 0; l < kLayerLibrarySize; l++) gSynthSlot[l].v.rng.seed(0x1234567u + (l * 7919u));
     memset((void*)gSynthPluck, 0, kLayerLibrarySize * kPluckLine * sizeof(float));
@@ -36370,8 +36372,10 @@ void Controller::synth_init() {
 
 void Controller::synth_resetAll() {
     /// @brief A project / drumkit without a .rws file: every pad bank back to its SAMPLE.
+    SynthSet d;
+    synthSetDefaults(d);
     for (uint8_t l = 0; l < kLayerLibrarySize; l++) {
-        for (uint8_t b = 0; b < kPadBankCount; b++) synthSetDefaults(synthSetOf(l, b));
+        for (uint8_t b = 0; b < kPadBankCount; b++) synthPut(l, b, d);
         gSynthSlot[l].release = 1;
     }
 }
@@ -36381,7 +36385,7 @@ void Controller::synth_trigger(uint8_t l_, float gain_, uint8_t b_) {
     /// fill level (gain_) and NOTE (pendingNote, semitones). Sequencer interrupt, main loop (pads) and MIDI.
     if (l_ >= kLayerLibrarySize) return;
     SynthSet s;
-    memcpy(&s, &synthSetOf(l_, b_), sizeof(s));
+    synthGet(l_, b_, s);
     if ((s.engine < 1) || (s.engine > kSynthEngineTotal)) return;
     const uint8_t eng = (uint8_t)(s.engine - 1);
     SynthNote nt;
@@ -36676,7 +36680,8 @@ bool Controller::synth_render(uint8_t i_, float* out_) {
     float dP[4] = {0.0f, 0.0f, 0.0f, 0.0f};
     const uint8_t mask = kSynthContinuousMask[(v.engine < kSynthEngineTotal) ? v.engine : 0];
     if (mask != 0) {
-        const SynthSet& set = synthSetOf(i_, v.bank);
+        SynthSet set;
+        synthGet(i_, v.bank, set);
         for (uint8_t k = 0; k < 4; k++) {
             if (!(mask & (1U << k))) continue;
             const SynthParamDef& def = kSynthEngineLibrary[v.engine].param[k];
@@ -36931,7 +36936,8 @@ void Controller::synth_knob(uint8_t k_, int8_t dir_) {
     /// @brief One turn on the SYNTH page.
     if ((selectedLayerNum < 0) || (selectedLayerNum >= kLayerLibrarySize) || (k_ > 7)) return;
     const uint8_t l = (uint8_t)selectedLayerNum, b = layerLive[l];
-    SynthSet& s = synthSetOf(l, b);
+    SynthSet s;
+    synthGet(l, b, s);
     const bool big = keyboard.shiftKeyPress;
     auto step = [&](uint8_t& v_, int16_t lo_, int16_t hi_, int16_t inc_) -> bool {
         int16_t v = (int16_t)v_ + inc_;
@@ -36946,6 +36952,7 @@ void Controller::synth_knob(uint8_t k_, int8_t dir_) {
         case 0: {   // SAMPLE / engine
             const bool wasOn = synth_on(l, b);
             changed = step(s.engine, 0, kSynthEngineTotal, dir_);
+            if (changed) synthPut(l, b, s);
             if (changed && wasOn) synth_release(l);
             if (changed) pageFullRedraw = true;
         } break;
@@ -36953,7 +36960,7 @@ void Controller::synth_knob(uint8_t k_, int8_t dir_) {
         case 2: changed = step(s.attack, 0, kSynthMaxAttack, (int16_t)(dir_ * (big ? 4 : 1))); break;
         case 3: changed = step(s.decay, kSynthMinDecay, kSynthMaxDecay, (int16_t)(dir_ * (big ? 4 : 1))); break;
         default: {
-            if (!synth_on(l, b)) return;
+            if ((s.engine < 1) || (s.engine > kSynthEngineTotal)) return;
             const uint8_t eng = (uint8_t)(s.engine - 1), p = (uint8_t)(k_ - 4);
             const SynthParamDef& d = kSynthEngineLibrary[eng].param[p];
             const int16_t inc = ((d.type == SPT_PCT) || (d.type == SPT_BIPCT)) ? (big ? 10 : 2) : (big ? 4 : 1);
@@ -36961,6 +36968,7 @@ void Controller::synth_knob(uint8_t k_, int8_t dir_) {
         } break;
     }
     if (!changed) return;
+    synthPut(l, b, s);
     synth_drawKnobs();
     page_markDirty(PAGE_SYNTH);
 }
@@ -36970,7 +36978,7 @@ void Controller::synth_drawKnobs() {
     if ((page != PAGE_SYNTH) || (selectedLayerNum < 0) || (selectedLayerNum >= kLayerLibrarySize)) return;
     const uint8_t l = (uint8_t)selectedLayerNum, b = layerLive[l];
     SynthSet s;
-    memcpy(&s, &synthSetOf(l, b), sizeof(s));
+    synthGet(l, b, s);
     const bool on = (s.engine >= 1) && (s.engine <= kSynthEngineTotal);
     const uint8_t eng = on ? (uint8_t)(s.engine - 1) : 0;
     lcd.setBackColor(BLACK);
@@ -36999,7 +37007,7 @@ void Controller::page_drawSynth() {
     if ((selectedLayerNum < 0) || (selectedLayerNum >= kLayerLibrarySize)) return;
     const uint8_t l = (uint8_t)selectedLayerNum, b = layerLive[l];
     SynthSet s;
-    memcpy(&s, &synthSetOf(l, b), sizeof(s));
+    synthGet(l, b, s);
     const bool on = (s.engine >= 1) && (s.engine <= kSynthEngineTotal);
     const uint8_t eng = on ? (uint8_t)(s.engine - 1) : 0;
     static int16_t shownPad = -1;
@@ -37088,12 +37096,14 @@ void Controller::synth_save(bool kit_, uint8_t num_) {
     f_close(&sd.file);
     if (!any) { f_unlink(path); return; }
     if (f_open(&sd.file, path, FA_WRITE | FA_CREATE_ALWAYS) != FR_OK) return;
-    uint8_t* const rec = gSynthIo;   // custom: SDRAM, not RAM_D1
+    uint8_t rec[sizeof(SynthSet)];   // on the stack (16 KB reserved): not RAM_D1 statics, and FatFs never touches SDRAM
     memcpy(rec, "RWS1", 4);
     f_write(&sd.file, rec, 4, &sd.byteswritten);
     for (uint8_t l = 0; l < kLayerLibrarySize; l++)
         for (uint8_t b = 0; b < kPadBankCount; b++) {
-            memcpy(rec, &synthSetOf(l, b), sizeof(SynthSet));
+            SynthSet cur;
+            synthGet(l, b, cur);
+            memcpy(rec, &cur, sizeof(SynthSet));
             f_write(&sd.file, rec, sizeof(SynthSet), &sd.byteswritten);
         }
     f_close(&sd.file);
@@ -37106,7 +37116,7 @@ void Controller::synth_load(bool kit_, uint8_t num_) {
     synth_resetAll();
     f_close(&sd.file);
     if (f_open(&sd.file, path, FA_READ) != FR_OK) return;
-    uint8_t* const rec = gSynthIo;   // custom: SDRAM, not RAM_D1
+    uint8_t rec[sizeof(SynthSet)];   // on the stack (16 KB reserved): not RAM_D1 statics, and FatFs never touches SDRAM
     if ((f_read(&sd.file, rec, 4, &sd.bytesread) == FR_OK) && (sd.bytesread == 4) && (memcmp(rec, "RWS1", 4) == 0)) {
         for (uint8_t l = 0; l < kLayerLibrarySize; l++)
             for (uint8_t b = 0; b < kPadBankCount; b++) {
@@ -37114,7 +37124,7 @@ void Controller::synth_load(bool kit_, uint8_t num_) {
                 SynthSet in;
                 memcpy(&in, rec, sizeof(in));
                 if (in.engine > kSynthEngineTotal) in.engine = 0;   // a damaged record plays the sample
-                memcpy(&synthSetOf(l, b), &in, sizeof(in));
+                synthPut(l, b, in);
             }
     }
     f_close(&sd.file);
@@ -37126,13 +37136,14 @@ void Controller::synth_load(bool kit_, uint8_t num_) {
 // it. ADD + +/- jumps to the next / previous engine. COPY saves the pad bank's sound as a new preset of your own;
 // CLEAR deletes the one of your own that is selected.
 
-struct SynthPreset {
+struct alignas(4) SynthPreset {   // alignas(4): kept in SDRAM (Device memory, see SynthSet); 19 bytes in the file
     char name[11];
     uint8_t engine;     // 0 .. 9
     uint8_t pitch, attack, decay;
     uint8_t p[4];
 };
-static_assert(sizeof(SynthPreset) == 19, "user preset record");
+static_assert(sizeof(SynthPreset) == 20, "user preset in SDRAM");
+static const uint8_t kSynthPresetRec = 19;   // bytes per preset in System/Preset/Synth.rwp
 
 static const SynthPreset kSynthFactory[] = {
     // KICK: SWEEP, SWEEP TIME, CLICK, DRIVE
@@ -37181,8 +37192,7 @@ static const uint8_t kSynthUserMax = 20;
 // your own presets in SDRAM (after the slots): count + records
 #define RAM_SYNTH_USER_ADDRESS                      (RAM_SYNTH_ADDRESS + 0x1C00)
 static_assert(RAM_SYNTH_SLOT_ADDRESS + kLayerLibrarySize * sizeof(SynthSlot) <= RAM_SYNTH_USER_ADDRESS, "synth slots overlap the user presets");
-static_assert(RAM_SYNTH_USER_ADDRESS + 4 + kSynthUserMax * sizeof(SynthPreset) <= RAM_SYNTH_ADDRESS + 0x1E00, "user presets overlap the synth file buffer");
-static_assert(5 + 20 * 19 <= 0x200, "preset file larger than the synth file buffer");
+static_assert(RAM_SYNTH_USER_ADDRESS + 4 + kSynthUserMax * sizeof(SynthPreset) <= RAM_SYNTH_PLUCK_ADDRESS, "user presets overlap the PLUCK lines");
 static volatile uint8_t* const gSynthUserCount = (volatile uint8_t*)RAM_SYNTH_USER_ADDRESS;
 static SynthPreset* const gSynthUser = (SynthPreset*)(RAM_SYNTH_USER_ADDRESS + 4);
 static int16_t gSynthPresetSel = -1;   // the preset shown (combined list: factory, then your own); -1 = none yet
@@ -37203,15 +37213,16 @@ void Controller::synth_presetsLoad() {
     *gSynthUserCount = 0;
     f_close(&sd.file);
     if (f_open(&sd.file, kSynthUserPath, FA_READ) != FR_OK) return;
-    uint8_t* const buf = gSynthIo;   // custom: SDRAM, not RAM_D1
-    const uint32_t bufSize = 4 + 20 * 19;
+    uint8_t buf[5 + 20 * kSynthPresetRec];   // on the stack (16 KB reserved), not RAM_D1 statics or SDRAM
+    const uint32_t bufSize = sizeof(buf);
     if ((f_read(&sd.file, buf, bufSize, &sd.bytesread) == FR_OK) && (sd.bytesread >= 5) && (memcmp(buf, "RWU1", 4) == 0)) {
         uint8_t n = buf[4];
         if (n > kSynthUserMax) n = kSynthUserMax;
-        if ((uint32_t)(5 + n * sizeof(SynthPreset)) > sd.bytesread) n = (uint8_t)((sd.bytesread - 5) / sizeof(SynthPreset));
+        if ((uint32_t)(5 + n * kSynthPresetRec) > sd.bytesread) n = (uint8_t)((sd.bytesread - 5) / kSynthPresetRec);
         for (uint8_t k = 0; k < n; k++) {
             SynthPreset p;
-            memcpy(&p, &buf[5 + k * sizeof(SynthPreset)], sizeof(p));
+            memset(&p, 0, sizeof(p));
+            memcpy(&p, &buf[5 + k * kSynthPresetRec], kSynthPresetRec);
             p.name[10] = 0;
             if (p.engine >= kSynthEngineTotal) p.engine = 0;
             memcpy(&gSynthUser[k], &p, sizeof(p));
@@ -37222,15 +37233,19 @@ void Controller::synth_presetsLoad() {
 }
 
 void Controller::synth_presetsSave() {
-    uint8_t* const buf = gSynthIo;   // custom: SDRAM, not RAM_D1
+    uint8_t buf[5 + 20 * kSynthPresetRec];   // on the stack (16 KB reserved), not RAM_D1 statics or SDRAM
     const uint8_t n = (*gSynthUserCount <= kSynthUserMax) ? *gSynthUserCount : kSynthUserMax;
     memcpy(buf, "RWU1", 4);
     buf[4] = n;
-    for (uint8_t k = 0; k < n; k++) memcpy(&buf[5 + k * sizeof(SynthPreset)], &gSynthUser[k], sizeof(SynthPreset));
+    for (uint8_t k = 0; k < n; k++) {
+        SynthPreset p;
+        memcpy(&p, &gSynthUser[k], sizeof(p));   // aligned SDRAM -> stack, then 19 bytes into the file record
+        memcpy(&buf[5 + k * kSynthPresetRec], &p, kSynthPresetRec);
+    }
     f_close(&sd.file);
     f_mkdir("System/Preset");
     if (f_open(&sd.file, kSynthUserPath, FA_WRITE | FA_CREATE_ALWAYS) != FR_OK) { undo_showText("ERROR"); return; }
-    f_write(&sd.file, buf, 5 + n * sizeof(SynthPreset), &sd.byteswritten);
+    f_write(&sd.file, buf, 5 + n * kSynthPresetRec, &sd.byteswritten);
     f_close(&sd.file);
 }
 
@@ -37240,12 +37255,14 @@ void Controller::synth_presetApply(int16_t i_) {
     SynthPreset p;
     if (!synthPresetGet(i_, p)) return;
     const uint8_t l = (uint8_t)selectedLayerNum, b = layerLive[l];
-    SynthSet& s = synthSetOf(l, b);
+    SynthSet s;
+    synthGet(l, b, s);
     s.engine = (uint8_t)(p.engine + 1);
     s.pitch = (p.pitch <= kSynthPitchMax) ? p.pitch : kSynthDefaultPitch;
     s.attack = (p.attack <= kSynthMaxAttack) ? p.attack : 0;
     s.decay = ((p.decay >= kSynthMinDecay) && (p.decay <= kSynthMaxDecay)) ? p.decay : kSynthDefaultDecay;
     for (uint8_t k = 0; k < 4; k++) s.param[p.engine][k] = (p.p[k] <= kSynthEngineLibrary[p.engine].param[k].max) ? p.p[k] : kSynthEngineLibrary[p.engine].param[k].def;
+    synthPut(l, b, s);
     gSynthPresetSel = i_;
     pageFullRedraw = true;
     synthKnobsDrawn = false;
@@ -37278,7 +37295,8 @@ bool Controller::synth_key(uint8_t key_) {
             const uint8_t l = (uint8_t)selectedLayerNum, b = layerLive[l];
             if (!synth_on(l, b)) { undo_showText("SYNTH"); return true; }   // a SAMPLE has nothing to save here
             if (*gSynthUserCount >= kSynthUserMax) { undo_showText("FULL "); return true; }
-            const SynthSet& s = synthSetOf(l, b);
+            SynthSet s;
+            synthGet(l, b, s);
             SynthPreset p;
             memset(&p, 0, sizeof(p));
             const uint8_t n = *gSynthUserCount;

@@ -67,7 +67,10 @@ const float kSynthSlideMs                           = 60.0f;    // SLIDE: glide 
 
 /* Settings of one pad bank (SDRAM) ------------------------------------------*/
 
-struct SynthSet {
+// alignas(4): these live in SDRAM, which this firmware leaves as Device memory (the default memory map), where an
+// unaligned access faults. A byte-only struct lets the compiler merge neighbouring byte writes into unaligned
+// halfword / word writes (V4.11-4.13 crashed at boot in synthSetDefaults); a known 4-byte alignment rules that out.
+struct alignas(4) SynthSet {
     uint8_t engine;                                 // 0 = SAMPLE (the pad bank plays its sample), 1..10 = engine + 1
     uint8_t pitch;                                  // 0..60 = C2..C7
     uint8_t attack;                                 // kSynthTimeMs index
