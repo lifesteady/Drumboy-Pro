@@ -2458,6 +2458,7 @@ const uint16_t kPageX                               = 20;
 const uint16_t kPageY                               = 131;
 const uint16_t kPageWidth                           = 920;
 const uint16_t kPageHeight                          = 320;
+static_assert(kSlotMapAreaY >= kPageY + kPageHeight, "slot map: below the page area (pages never cover it)");
 const uint32_t kPageRedrawIntervalMs                = 40;
 const uint8_t kPageSummaryChars                     = 68;   // 68 x 13 px = 884 px: full-width summary row
 
@@ -2469,7 +2470,7 @@ const uint16_t kPageMfpWidth                        = 61;
 const uint16_t kPageMfpHeight                       = 11;
 
 // Shown on the boot screen so it's always clear which build is running.
-const char kFirmwareBootText[]                      = "[ CUSTOM FW V4.04 | ANALYZING SDCARD ]";
+const char kFirmwareBootText[]                      = "[ CUSTOM FW V4.05 | ANALYZING SDCARD ]";
 
 const uint8_t kMinSwing                             = 50;
 const uint8_t kMaxSwing                             = 75;

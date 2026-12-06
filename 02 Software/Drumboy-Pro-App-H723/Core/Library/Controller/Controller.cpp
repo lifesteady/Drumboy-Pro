@@ -17575,7 +17575,9 @@ void Controller::lcd_refreshSlotMap() {
     /// @brief Main loop: redraws the cells whose state or selection changed. GREEN saved, dark gray empty,
     /// MAGENTA missing / unreadable; the selected slot has a WHITE frame. 100 slots: 2 rows of 50 in groups of 10.
     if ((menu != FILE_MENU) && (menu != DRUMKIT_MENU)) return;
-    if ((page != PAGE_NONE) || alertFlag) {   // something covers the screen: draw it all again afterwards
+    // The main screen and the other pages end above the knob row (kPageY + kPageHeight = 451), so they never cover
+    // it; only an alert box can. (V4.01-4.04 waited for "no page", and the main screen is always one: nothing drew.)
+    if (alertFlag) {   // an alert may cover the cells: draw them all again afterwards
         memset(gSlotMapDrawn, 0xFF, sizeof(gSlotMapDrawn));
         return;
     }
