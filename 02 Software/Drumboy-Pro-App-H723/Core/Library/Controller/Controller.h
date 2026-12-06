@@ -1280,6 +1280,23 @@ class Controller {
     void metro_setRate(uint8_t rate_);
     void metro_setPitch(uint8_t pitch_);
     bool metro_tick(uint32_t position_);
+    // Custom (after Randomwaves V1.10): HITS grid cursor. LEFT / RIGHT move it a grid cell (RHYTHM QUANTIZE; OFF = 1:16),
+    // the hit in that cell is selected (none on an empty cell); ADD tap puts a hit there, CLEAR tap takes it away;
+    // + / - jump to the next / previous hit; ADD + LEFT / RIGHT nudge the selected hit (the cursor goes with it).
+    uint16_t hitCursor = 0;
+    bool songAddTap = false;
+    uint32_t songAddTick = 0;
+    float song_grid() const;
+    uint16_t song_cellOf(uint32_t t_) const;
+    uint16_t song_cellStart(uint32_t k_) const;
+    int16_t layerSong_beatInCell(uint16_t k_);
+    void layerSong_cursorMove(int8_t dir_);
+    void layerSong_cursorChanged();
+    void layerSong_cursorFollow();
+    void layerSong_beatJump(bool right_);
+    void layerSong_addAtCursor();
+    void layerSong_deleteAtCursor();
+    void layerSong_refreshData();
     void lcd_openSlotMap();                                             // custom: FILE / DRUMKIT slot map
     void lcd_closeSlotMap();
     void lcd_refreshSlotMap();

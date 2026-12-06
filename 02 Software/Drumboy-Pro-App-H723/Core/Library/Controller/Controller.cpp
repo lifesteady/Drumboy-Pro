@@ -472,6 +472,7 @@ void Controller::update() {
         gMainStep = 8;
         page_update();
         lcd_refreshSlotMap();   // custom: FILE / DRUMKIT slot map cells that changed
+        layerSong_cursorFollow();   // custom: HITS cursor follows the selected hit (recording, nudge, paste)
 
         // Custom: audition the sample chosen in the INST menu once the knob has settled.
         gMainStep = 9;
@@ -1817,6 +1818,7 @@ void Controller::keyboard_action() {
             for (uint8_t layerNum = 0; layerNum < kLayerLibrarySize; layerNum++) {
                 // Custom: remember which pads are held (Note Repeat).
                 if (keyboard.keyLayer.changeState[layerNum] == KEYSTATE_PRESS) {
+                    songAddTap = false;   // custom: ADD + pad is not an ADD tap
                     noteRepeatPads |= (uint16_t)(1u << layerNum);
                     noteRepeatStopTick[layerNum] = HAL_GetTick();
                 } else if (keyboard.keyLayer.changeState[layerNum] == KEYSTATE_RELEASE) {
@@ -1953,6 +1955,7 @@ void Controller::keyboard_action() {
                 switch (keyboard.keyLeft.changeState[i]) {
                     case KEYSTATE_PRESS:
                         gLastKey = (uint16_t)(100 + i);   // custom: for the crash / stuck screen
+                        if (i != KEY_ADD) songAddTap = false;
                         if ((page == PAGE_CHOP) && !alertFlag && chop_key(i)) break;   // custom: Chop page keys
                         if ((page == PAGE_NEW) && !alertFlag) { newSong_key(i); break; }   // custom: New song choices
                         if ((page == PAGE_BROWSE) && !alertFlag && browse_key(i)) break;   // custom: sound browser
@@ -2115,7 +2118,7 @@ void Controller::keyboard_action() {
                                             break;
 
                                         case LAYER_SONG_MENU:
-                                            layerSong_menuUp(0);
+                                            layerSong_beatJump(true);   // custom: + = the next hit
                                             break;
                                     }
                                 }
@@ -2188,7 +2191,7 @@ void Controller::keyboard_action() {
                                             break;
 
                                         case LAYER_SONG_MENU:
-                                            layerSong_menuDown(0);
+                                            layerSong_beatJump(false);   // custom: - = the previous hit
                                             break;
                                     }
                                 }
@@ -2257,7 +2260,7 @@ void Controller::keyboard_action() {
                                             break;
 
                                         case LAYER_SONG_MENU:
-                                            if (keyboard.shiftKeyPress) { undo_checkpoint(UNDO_NUDGE); layerSong_shiftSelectedBeat(false); } else layerSong_beatLeft();
+                                            if (keyboard.shiftKeyPress) { undo_checkpoint(UNDO_NUDGE); layerSong_shiftSelectedBeat(false); } else layerSong_cursorMove(-1);   // custom: the grid cursor
                                             break;
                                     }
                                 }
@@ -2326,7 +2329,7 @@ void Controller::keyboard_action() {
                                             break;
 
                                         case LAYER_SONG_MENU:
-                                            if (keyboard.shiftKeyPress) { undo_checkpoint(UNDO_NUDGE); layerSong_shiftSelectedBeat(true); } else layerSong_beatRight();
+                                            if (keyboard.shiftKeyPress) { undo_checkpoint(UNDO_NUDGE); layerSong_shiftSelectedBeat(true); } else layerSong_cursorMove(1);
                                             break;
                                     }
                                 }
@@ -2527,6 +2530,8 @@ void Controller::keyboard_action() {
                                             break;
 
                                         case LAYER_SONG_MENU:
+                                            songAddTap = true;   // custom: a tap (on release) puts a hit at the cursor
+                                            songAddTick = HAL_GetTick();
                                             if (layerLibrary[selectedLayerNum].bankLibrary[activeSongBank].lastActiveBeatNum == -1) {
                                                 undo_checkpoint(UNDO_SINGLE);   // custom: hold-ADD beat generator
                                                 layerBeatKeyFlag = true;
@@ -2754,6 +2759,10 @@ void Controller::keyboard_action() {
                                 break;
 
                             case KEY_ADD:
+                                // custom: HITS - a short ADD on its own (nothing else pressed or turned, the beat
+                                // generator didn't start) puts a hit in the cursor cell
+                                if (songAddTap && (menu == LAYER_SONG_MENU) && !alertFlag && (layerBeatKeyStage == 0) && ((HAL_GetTick() - songAddTick) < 500)) layerSong_addAtCursor();
+                                songAddTap = false;
                                 stopLongKeyTimer();
                                 keyboard.shiftKeyPress = false;
                                 if (menu == METRO_MENU) lcd_drawMetroMenu();   // custom: back to MODE / SAMPLE / VOLUME
@@ -2789,8 +2798,7 @@ void Controller::keyboard_action() {
                                 if (layerSongResetKeyFlag) {
                                     keyboard.longKeyCounter = 0;
                                     layerSongResetKeyFlag = false;
-                                    undo_checkpoint(UNDO_SINGLE);
-                                    layerSong_resetSelectedBeat();
+                                    layerSong_deleteAtCursor();   // custom: the hit in the cursor cell (undo inside)
                                 }
                                 if (rhythmUnlockKeyFlag) {
                                     keyboard.longKeyCounter = 0;
@@ -2930,6 +2938,7 @@ void Controller::keyboard_action() {
                 switch (keyboard.keyRight.changeState[i]) {
                     case KEYSTATE_PRESS:
                         gLastKey = (uint16_t)(200 + i);   // custom: for the crash / stuck screen
+                        songAddTap = false;
                         switch (i) {
                             case KEY_FILE:
                                 if (!alertFlag && keyboard.shiftKeyPress) { undo_cancelShiftActions(); newSong_open(); break; }   // custom: ADD + FILE = New song
@@ -3292,7 +3301,7 @@ void Controller::keyboard_upLong() {
             break;
 
         case LAYER_SONG_MENU:
-            layerSong_menuUp(0);
+            layerSong_beatJump(true);   // custom: held + keeps going
             break;
     }
 }
@@ -3370,7 +3379,7 @@ void Controller::keyboard_downLong() {
             break;
 
         case LAYER_SONG_MENU:
-            layerSong_menuDown(0);
+            layerSong_beatJump(false);
             break;
     }
 }
@@ -3602,6 +3611,7 @@ void Controller::encoder_action() {
             // 2. ACTION DISPATCH
             // Process only events promoted by encoder_read().
             if (enc.read) {
+                songAddTap = false;   // custom: ADD + knob is not an ADD tap
                 switch (enc.mode) {
                         // --- LOCAL MODE ---
                         // Use menu-bound function mapping.
@@ -9162,7 +9172,7 @@ uint32_t Controller::main_laneKey(uint8_t lane_) {
     mix(L.lfoLevel | (L.lfoPitch << 4) | (L.lfoStart << 8) | (L.lfoTiming << 12));
     for (uint8_t k = 0; k < 12; k++) mix((uint8_t)L.instLoadedData.nameShortL[k]);
     if ((L.playSampleSector >= 0) && (L.playSampleSector < kSampleSectorLibrarySize)) mix(sampleSectorLibrary[L.playSampleSector].size);
-    if ((int8_t)lane_ == mainExpanded) { mix(0xABCDu); mix((uint32_t)(int32_t)selectedBeatNum); mix(rhythm.swing); }
+    if ((int8_t)lane_ == mainExpanded) { mix(0xABCDu); mix((uint32_t)(int32_t)selectedBeatNum); mix(rhythm.swing); mix(hitCursor); mix(rhythm.quantize); mix(menu == LAYER_SONG_MENU); }   // custom: + HITS cursor
     return h;
 }
 
@@ -9285,6 +9295,14 @@ void Controller::main_renderColumn(uint16_t col_, uint16_t row0_, uint16_t rows_
     const bool shadeBar = ((tCol / barInterval) % 2) == 1;
     const bool pastEnd = (tCol >= songInterval);
     const bool playCol = ((int16_t)col_ == mainPlayCol);
+    // custom: HITS grid cursor - a bar under the expanded lane, one grid cell wide
+    bool curCol = false;
+    if ((menu == LAYER_SONG_MENU) && (mainExpanded >= 0) && (songInterval > 0)) {
+        const uint16_t k = song_cellOf(hitCursor);
+        uint32_t c1 = song_cellStart((uint32_t)k + 1);
+        if (c1 > songInterval) c1 = songInterval;
+        curCol = (tCol >= song_cellStart(k)) && (tNext <= c1) && (tCol < c1);
+    }
 
     // ruler
     for (uint16_t r = 0; r < kMainRuler; r++) buf[r] = cBlack;
@@ -9345,6 +9363,7 @@ void Controller::main_renderColumn(uint16_t col_, uint16_t row0_, uint16_t rows_
                         buf[y0 + r] = (edge || (r == top) || (r == bot)) ? bc : ((stacked && (r >= h / 2)) ? sc : hc);
                 }
             }
+            if (sel && curCol) { buf[y0 + h - 3] = kBankText; buf[y0 + h - 2] = kBankText; }   // custom: HITS cursor
             buf[y0 + h - 1] = cSep;
             continue;
         }
@@ -9382,6 +9401,7 @@ void Controller::main_renderColumn(uint16_t col_, uint16_t row0_, uint16_t rows_
             const RGB16Color sc = selHit ? kBankText : mix565(cBlack, bankBase((bkv >> 2) & 0x03), 0.6f + 0.4f * (av / 255.0f));
             for (uint16_t r = 0; r <= ah; r++) buf[floor - r] = (stacked && (r < ah / 2)) ? sc : ac;
         }
+        if (sel && curCol) { buf[y0 + h - 3] = kBankText; buf[y0 + h - 2] = kBankText; }   // custom: HITS cursor
         buf[y0 + h - 1] = cSep;   // lane separator
     }
     for (uint16_t r = mainLaneY[kLayerLibrarySize - 1] + mainLaneH[kLayerLibrarySize - 1] - kMainTop; r < kMainHeight; r++) buf[r] = cBlack;
@@ -9484,7 +9504,8 @@ void Controller::main_drawTransport() {
     /// @brief Row above the lanes: BAR / BEAT counter and an overview of the whole song with the visible window framed.
     // custom: counter = the playhead (also when stopped); while editing a hit in SEQ = that hit
     const bool editHit = !playActive && mainFollowHit && (menu == LAYER_SONG_MENU) && (selectedLayerNum >= 0) && (selectedBeatNum >= 0);
-    const uint32_t pos = editHit ? layerLibrary[selectedLayerNum].bankLibrary[activeSongBank].beatLibrary[selectedBeatNum].getStartInterval() : playInterval;
+    const bool editCell = !playActive && mainFollowHit && (menu == LAYER_SONG_MENU) && (selectedLayerNum >= 0);   // custom: the cursor's cell
+    const uint32_t pos = editHit ? layerLibrary[selectedLayerNum].bankLibrary[activeSongBank].beatLibrary[selectedBeatNum].getStartInterval() : (editCell ? hitCursor : playInterval);
     const uint16_t beatsPerBar = (barInterval / kMeasureInterval) ? (barInterval / kMeasureInterval) : 4;
     const uint16_t bar = (uint16_t)(pos / barInterval) + 1;
     const uint16_t beat = (uint16_t)((pos % barInterval) / kMeasureInterval) + 1;
@@ -9575,9 +9596,11 @@ void Controller::page_drawMain() {
     // stopping still shows the playhead.
     {
         static int16_t prevSel = -2, prevLayer = -2;
+        static uint16_t prevCursor = 0;
         static bool prevPlay = false;
         if (playActive || (prevPlay && !playActive)) mainFollowHit = false;
-        if ((menu == LAYER_SONG_MENU) && ((selectedBeatNum != prevSel) || (selectedLayerNum != prevLayer)) && (prevSel != -2) && !playActive) mainFollowHit = true;
+        if ((menu == LAYER_SONG_MENU) && ((selectedBeatNum != prevSel) || (selectedLayerNum != prevLayer) || (hitCursor != prevCursor)) && (prevSel != -2) && !playActive) mainFollowHit = true;   // custom: + the cursor
+        prevCursor = hitCursor;
         if (menu != LAYER_SONG_MENU) mainFollowHit = false;
         prevSel = selectedBeatNum;
         prevLayer = selectedLayerNum;
@@ -9586,6 +9609,8 @@ void Controller::page_drawMain() {
     if (playActive) anchor = playInterval;
     else if (mainFollowHit && (menu == LAYER_SONG_MENU) && (selectedLayerNum >= 0) && (selectedBeatNum >= 0))
         anchor = layerLibrary[selectedLayerNum].bankLibrary[activeSongBank].beatLibrary[selectedBeatNum].getStartInterval();
+    else if (mainFollowHit && (menu == LAYER_SONG_MENU) && (selectedLayerNum >= 0))
+        anchor = hitCursor;   // custom: the cursor on an empty cell
     else anchor = playInterval;
     uint32_t viewStart = (anchor / viewLen) * viewLen;
     if (viewStart >= song) viewStart = 0;
@@ -19818,8 +19843,8 @@ void Controller::lcd_drawLayerSongMenu(uint8_t layerNum_) {
 
     // 7. ACTIVE BEAT INDICATOR
     // Draw active beat cursor if a beat exists.
-    if (layerLibrary[layerNum_].bankLibrary[activeSongBank].lastActiveBeatNum != -1)
-        lcd_drawBeat(layerNum_, activeSongBank, 0, true);
+    if ((selectedBeatNum >= 0) && (selectedBeatNum <= layerLibrary[layerNum_].bankLibrary[activeSongBank].lastActiveBeatNum))   // custom: the selected hit
+        lcd_drawBeat(layerNum_, activeSongBank, (uint8_t)selectedBeatNum, true);
 }
 
 void Controller::lcd_drawLayerSong_BeatFillTypeData(uint8_t layerNum_) {
@@ -30760,6 +30785,8 @@ void Controller::layerSong_select(uint8_t layerNum_, uint8_t bankNum_) {
 
         // Default to first beat when bank has content; otherwise keep no selection.
         (layerLibrary[selectedLayerNum].bankLibrary[bankNum_].lastActiveBeatNum != -1) ? selectedBeatNum = 0 : selectedBeatNum = -1;
+        // custom: the grid cursor starts on that hit (an empty lane: the first cell)
+        hitCursor = (selectedBeatNum == 0) ? song_cellStart(song_cellOf(layerLibrary[selectedLayerNum].bankLibrary[bankNum_].beatLibrary[0].getStartInterval())) : 0;
 
         // 4. UI TRANSITION & RENDER
         // Animate and redraw Layer Song menu widgets.
@@ -30819,6 +30846,7 @@ void Controller::layerSong_menuLeft() {
 
 void Controller::layerSong_menuUp(uint8_t tab_) {
     /// @brief Increments Layer Song fill parameters based on active tab mapping.
+    if ((selectedLayerNum < 0) || (selectedBeatNum < 0) || (selectedBeatNum > layerLibrary[selectedLayerNum].bankLibrary[activeSongBank].lastActiveBeatNum)) return;   // custom: cursor on an empty cell
     undo_checkpoint(UNDO_FILL);   // custom
 
     Layer& layer = layerLibrary[selectedLayerNum];
@@ -30868,6 +30896,7 @@ void Controller::layerSong_menuUp(uint8_t tab_) {
 
 void Controller::layerSong_menuDown(uint8_t tab_) {
     /// @brief Decrements Layer Song fill parameters based on active tab mapping.
+    if ((selectedLayerNum < 0) || (selectedBeatNum < 0) || (selectedBeatNum > layerLibrary[selectedLayerNum].bankLibrary[activeSongBank].lastActiveBeatNum)) return;   // custom: cursor on an empty cell
     undo_checkpoint(UNDO_FILL);   // custom
 
     Layer& layer = layerLibrary[selectedLayerNum];
@@ -30913,6 +30942,167 @@ void Controller::layerSong_menuDown(uint8_t tab_) {
                 break;
         }
     }
+}
+
+/* Custom (after Randomwaves V1.10): HITS grid cursor ------------------------*/
+
+float Controller::song_grid() const {
+    /// @brief The cursor's cell in ticks: the RHYTHM QUANTIZE grid (triplets fractional); OFF and 1:64 use 1:16.
+    const float g = kQuantizeInterval[(rhythm.quantize < (sizeof(kQuantizeInterval) / sizeof(kQuantizeInterval[0]))) ? rhythm.quantize : 4];
+    return (g < 60.0f) ? 200.0f : g;
+}
+
+uint16_t Controller::song_cellStart(uint32_t k_) const {
+    return (uint16_t)((float)k_ * song_grid() + 0.5f);
+}
+
+uint16_t Controller::song_cellOf(uint32_t t_) const {
+    /// @brief The cell a tick lies in.
+    const float g = song_grid();
+    uint32_t k = (uint32_t)((float)t_ / g);
+    if ((k > 0) && (song_cellStart(k) > t_)) k--;
+    if (song_cellStart(k + 1) <= t_) k++;
+    return (uint16_t)k;
+}
+
+int16_t Controller::layerSong_beatInCell(uint16_t k_) {
+    /// @brief The hit in cell k_ of the selected lane (the selected one if it's there, else the first), or -1.
+    if (selectedLayerNum < 0) return -1;
+    const Bank& bank = layerLibrary[selectedLayerNum].bankLibrary[activeSongBank];
+    const uint32_t c0 = song_cellStart(k_), c1 = song_cellStart((uint32_t)k_ + 1);
+    if ((selectedBeatNum >= 0) && (selectedBeatNum <= bank.lastActiveBeatNum)) {
+        const uint16_t st = bank.beatLibrary[selectedBeatNum].getStartInterval();
+        if ((st >= c0) && (st < c1)) return selectedBeatNum;
+    }
+    for (int16_t i = 0; i <= bank.lastActiveBeatNum; i++) {
+        const uint16_t st = bank.beatLibrary[i].getStartInterval();
+        if (st >= c1) break;   // hits are sorted
+        if (st >= c0) return i;
+    }
+    return -1;
+}
+
+void Controller::layerSong_refreshData() {
+    /// @brief Every HITS knob value for the (new) selection.
+    if (selectedLayerNum < 0) return;
+    lcd_drawLayerSong_BeatFillTypeData(selectedLayerNum);
+    lcd_drawLayerSong_BeatFillPatternData(selectedLayerNum);
+    lcd_drawLayerSong_BeatFillTimeData(selectedLayerNum);
+    lcd_drawLayerSong_BeatFillLevelData(selectedLayerNum);
+    lcd_drawLayerSong_BeatFillGraphData(selectedLayerNum);
+    lcd_drawLayerSong_NoteGateData(selectedLayerNum);
+}
+
+void Controller::layerSong_cursorChanged() {
+    /// @brief The cursor on a cell: that cell's hit is selected (none on an empty cell).
+    if ((selectedLayerNum < 0) || (songInterval == 0)) return;
+    uint16_t k = song_cellOf(hitCursor);
+    if (song_cellStart(k) >= songInterval) k = 0;
+    hitCursor = song_cellStart(k);
+    const int16_t b = layerSong_beatInCell(k);
+    const Bank& bank = layerLibrary[selectedLayerNum].bankLibrary[activeSongBank];
+    if ((selectedBeatNum >= 0) && (selectedBeatNum <= bank.lastActiveBeatNum) && (selectedBeatNum != b)) lcd_drawBeat(selectedLayerNum, activeSongBank, selectedBeatNum, false);
+    selectedBeatNum = (int8_t)b;
+    if (b >= 0) lcd_drawBeat(selectedLayerNum, activeSongBank, (uint8_t)b, true);
+    layerSong_refreshData();
+}
+
+void Controller::layerSong_cursorMove(int8_t dir_) {
+    /// @brief LEFT / RIGHT: the cursor one cell back / on, wrapping at the song's ends.
+    if ((selectedLayerNum < 0) || (songInterval == 0)) return;
+    const uint16_t cells = song_cellOf(songInterval - 1) + 1;
+    int32_t k = (int32_t)song_cellOf(hitCursor) + dir_;
+    if (k < 0) k = cells - 1;
+    if (k >= (int32_t)cells) k = 0;
+    hitCursor = song_cellStart((uint32_t)k);
+    layerSong_cursorChanged();
+}
+
+void Controller::layerSong_cursorFollow() {
+    /// @brief Main loop: when the selected hit lands elsewhere (recording, nudge, paste, a bank), the cursor goes to it.
+    if ((menu != LAYER_SONG_MENU) || (selectedLayerNum < 0) || (songInterval == 0)) return;
+    if (hitCursor >= songInterval) hitCursor = 0;
+    const Bank& bank = layerLibrary[selectedLayerNum].bankLibrary[activeSongBank];
+    if ((selectedBeatNum < 0) || (selectedBeatNum > bank.lastActiveBeatNum)) return;
+    const uint16_t k = song_cellOf(bank.beatLibrary[selectedBeatNum].getStartInterval());
+    if (k != song_cellOf(hitCursor)) hitCursor = song_cellStart(k);
+}
+
+void Controller::layerSong_beatJump(bool right_) {
+    /// @brief + / -: the next / previous hit (wrapping); from an empty cell, the first hit after / last before it.
+    if (selectedLayerNum < 0) return;
+    const Bank& bank = layerLibrary[selectedLayerNum].bankLibrary[activeSongBank];
+    const int16_t last = bank.lastActiveBeatNum;
+    if (last < 0) return;
+    int16_t t;
+    if ((selectedBeatNum >= 0) && (selectedBeatNum <= last)) {
+        t = right_ ? ((selectedBeatNum < last) ? (selectedBeatNum + 1) : 0) : ((selectedBeatNum > 0) ? (selectedBeatNum - 1) : last);
+    } else if (right_) {
+        t = 0;
+        for (int16_t i = 0; i <= last; i++) if (bank.beatLibrary[i].getStartInterval() >= hitCursor) { t = i; break; }
+    } else {
+        t = last;
+        for (int16_t i = last; i >= 0; i--) if (bank.beatLibrary[i].getStartInterval() < hitCursor) { t = i; break; }
+    }
+    if ((selectedBeatNum >= 0) && (selectedBeatNum <= last) && (selectedBeatNum != t)) lcd_drawBeat(selectedLayerNum, activeSongBank, selectedBeatNum, false);
+    selectedBeatNum = (int8_t)t;
+    lcd_drawBeat(selectedLayerNum, activeSongBank, (uint8_t)t, true);
+    hitCursor = song_cellStart(song_cellOf(bank.beatLibrary[t].getStartInterval()));
+    layerSong_refreshData();
+}
+
+void Controller::layerSong_addAtCursor() {
+    /// @brief ADD tap: a hit (bank you're on, full velocity) at the start of an empty cursor cell, selected and heard.
+    /// The hit before keeps its fill / ghost (inserting used to reset it).
+    if ((selectedLayerNum < 0) || (songInterval == 0)) return;
+    const uint8_t l = (uint8_t)selectedLayerNum;
+    const uint16_t k = song_cellOf(hitCursor);
+    const uint16_t at = song_cellStart(k);
+    if (at >= songInterval) return;
+    if (layerSong_beatInCell(k) >= 0) return;   // the cell has a hit already
+    Bank& bank = layerLibrary[l].bankLibrary[activeSongBank];
+    if (bank.lastActiveBeatNum >= (int16_t)(kBeatLibrarySize - 1)) { undo_showText("FULL "); return; }
+    undo_checkpoint(UNDO_SINGLE);
+    int16_t prev = -1;
+    for (int16_t i = 0; i <= bank.lastActiveBeatNum; i++) { if (bank.beatLibrary[i].getStartInterval() < at) prev = i; else break; }
+    uint8_t pT = 0, pP = 0, pTi = 0, pL = 0;
+    if (prev >= 0) { const Beat& pb = bank.beatLibrary[prev]; pT = pb.getFillType(); pP = pb.getFillPattern(); pTi = pb.getFillTime(); pL = pb.getFillLevel(); }
+    // (from the main loop, as a recorded pad hit is; it draws, so interrupts stay on)
+    recordNote = 0; recordChord = 0; recordVel = 16;
+    layerSong_setBeat(l, activeSongBank, at, 0, 0, 0, 0, true);
+    if ((prev >= 0) && ((pT != 0) || (pP != 0))) {
+        layerSong_calculateBeatFill(l, activeSongBank, (uint8_t)prev, pT, pP, pTi, pL);
+        layerSong_calculatePlayBeatNum(l, activeSongBank, playInterval);
+    }
+    if (prev >= 0) lcd_drawBeat(l, activeSongBank, (uint8_t)prev, false);
+    layerSong_cursorChanged();
+    if (!liveSilent(l) && layerLibrary[l].samplePlay) layer_playBeat(l, vel_gain(16));   // hear it
+}
+
+void Controller::layerSong_deleteAtCursor() {
+    /// @brief CLEAR tap: takes away the hit in the cursor cell; the cursor goes to the hit before. The hit before keeps
+    /// its fill / ghost.
+    if ((selectedLayerNum < 0) || (songInterval == 0)) return;
+    const uint8_t l = (uint8_t)selectedLayerNum;
+    const int16_t b = layerSong_beatInCell(song_cellOf(hitCursor));
+    if (b < 0) return;
+    Bank& bank = layerLibrary[l].bankLibrary[activeSongBank];
+    undo_checkpoint(UNDO_SINGLE);
+    if ((selectedBeatNum >= 0) && (selectedBeatNum <= bank.lastActiveBeatNum) && (selectedBeatNum != b)) lcd_drawBeat(l, activeSongBank, selectedBeatNum, false);
+    selectedBeatNum = (int8_t)b;
+    const int16_t prev = b - 1;
+    uint8_t pT = 0, pP = 0, pTi = 0, pL = 0;
+    if (prev >= 0) { const Beat& pb = bank.beatLibrary[prev]; pT = pb.getFillType(); pP = pb.getFillPattern(); pTi = pb.getFillTime(); pL = pb.getFillLevel(); }
+    layerSong_resetSelectedBeat();   // selects the hit before (the last one when the first went)
+    if ((prev >= 0) && (prev <= bank.lastActiveBeatNum) && ((pT != 0) || (pP != 0))) {
+        layerSong_calculateBeatFill(l, activeSongBank, (uint8_t)prev, pT, pP, pTi, pL);
+    }
+    layerSong_calculatePlayBeatNum(l, activeSongBank, playInterval);
+    if ((selectedBeatNum >= 0) && (selectedBeatNum <= bank.lastActiveBeatNum)) {
+        hitCursor = song_cellStart(song_cellOf(bank.beatLibrary[selectedBeatNum].getStartInterval()));
+        lcd_drawBeat(l, activeSongBank, (uint8_t)selectedBeatNum, true);
+    }
+    layerSong_refreshData();
 }
 
 void Controller::layerSong_beatRight() {
@@ -31495,7 +31685,7 @@ void Controller::layerSong_resetSelectedBeat() {
     if (selectedLayerNum != -1) {
         Layer& layer = layerLibrary[selectedLayerNum];
         Bank& bank = layer.bankLibrary[activeSongBank];
-        if (bank.lastActiveBeatNum != -1) {
+        if ((bank.lastActiveBeatNum != -1) && (selectedBeatNum >= 0) && (selectedBeatNum <= bank.lastActiveBeatNum)) {   // custom: something selected
             // 2. PREVIOUS BEAT REPAIR
             // Adjust previous beat end interval after removing current beat.
             if (selectedBeatNum > 0) {
