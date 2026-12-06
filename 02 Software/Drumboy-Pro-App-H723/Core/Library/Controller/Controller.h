@@ -649,6 +649,14 @@ class Controller {
     void poly_killAll();
     void voices_step(int8_t dir_);
     bool bankMuted(uint8_t l_, uint8_t b_) const { return (layerLibrary[l_].muteBanks >> (b_ & 3)) & 1; }   // custom
+    // Custom (after Randomwaves V1.10): SOLO. STYLE + pad solos that pad in the bank you're on; while any pad is
+    // soloed, every other pad / bank is silent. Not saved. (The P / STYLE switch moved to ADD + STYLE + pad.)
+    bool soloActive = false;
+    bool bankSolo(uint8_t l_, uint8_t b_) const { return (layerLibrary[l_].soloBanks >> (b_ & 3)) & 1; }
+    bool bankSilent(uint8_t l_, uint8_t b_) const { return bankMuted(l_, b_) || (soloActive && !bankSolo(l_, b_)); }
+    bool liveSilent(uint8_t l_) const { return layerLibrary[l_].mute || (soloActive && !bankSolo(l_, liveBank)); }
+    void solo_toggle(uint8_t l_);
+    void solo_clearAll();
     void layerInst_setMuteAll(uint8_t layerNum_, bool mute_);           // custom: every bank of the pad
     void mute_afterLoad();                                              // custom: muted banks from the file (or the old one-for-all mute)
     bool extMuteValid = false;
@@ -1266,8 +1274,17 @@ class Controller {
     void metro_menuUp();
     void metro_menuDown();
 
-    void metro_setActive(bool active_);
-    void metro_setPrecount(bool precount_);
+    void metro_setActive(uint8_t active_);
+    void metro_setPrecount(uint8_t precount_);
+    void metro_setAccent(uint8_t accent_);                              // custom (V1.10): ACCENT / RATE / PITCH (ADD + knobs 4 / 1 / 3)
+    void metro_setRate(uint8_t rate_);
+    void metro_setPitch(uint8_t pitch_);
+    bool metro_tick(uint32_t position_);
+    void lcd_openSlotMap();                                             // custom: FILE / DRUMKIT slot map
+    void lcd_closeSlotMap();
+    void lcd_refreshSlotMap();
+    void metro_trigger(bool beat_, float gain_);
+    void metro_step(uint8_t tab_, int8_t dir_);
     void metro_setSample(uint8_t sample_);
     void metro_setVolume(uint8_t volume_);
 

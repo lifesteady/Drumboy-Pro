@@ -1990,6 +1990,23 @@ const char kDrumkitEnd[]                            = ".rwd";
 const uint16_t kDrumkitByteSize                     = 1500;
 const uint8_t kDrumkitLibrarySize                   = 100;
 
+/* Custom (after Randomwaves V1.10): FILE / DRUMKIT slot map ------------------*/
+// The bottom row (knobs 5-8) of FILE and DRUMKIT is one zone without its dividers: 100 slots, 2 rows of 50 in
+// groups of 10. GREEN saved, dark gray empty, MAGENTA missing / unreadable; the selected slot has a WHITE frame.
+const uint16_t kSlotMapAreaX                        = 131;  // between the dividers at x 130 and 830
+const uint16_t kSlotMapAreaY                        = 451;
+const uint16_t kSlotMapAreaWidth                    = 699;
+const uint16_t kSlotMapAreaHeight                   = 60;
+const uint16_t kSlotMapX                            = 157;
+const uint16_t kSlotMapY                            = 469;
+const uint16_t kSlotMapCellSize                     = 10;
+const uint16_t kSlotMapCellPitch                    = 12;
+const uint16_t kSlotMapGroupPitch                   = 132;
+const uint16_t kSlotMapRowPitch                     = 14;
+const uint8_t kSlotMapRowSize                       = 50;
+const uint8_t kSlotMapGroupSize                     = 10;
+const uint8_t kSlotMapSize                          = 100;
+
 const uint8_t kMinDrumkit                           = 0;
 const uint8_t kMaxDrumkit                           = 99;
 
@@ -2021,7 +2038,8 @@ const char kDataSong[kSongByteSize + 1]             = "lb                       
 const char kSystemPresetRef[]                       = "RW_DRUMBOYPRO_PRESET_SYS ";
 const char kSystemPresetFilename[]                  = "System/Preset/System.rwp";
 
-const uint8_t kSystemPresetDataSize                 = 21;
+const uint8_t kSystemPresetDataSize                 = 25;   // custom: + metronome ACCENT, RATE, PITCH and a mark (21-24)
+const uint8_t kSystemPresetMetroMark                = 0xC3;
 
 const char kEncoderPresetRef[]                      = "RW_DRUMBOYPRO_PRESET_ENC ";
 const char kEncoderPresetFilename[]                 = "System/Preset/Encoder.rwp";
@@ -2451,7 +2469,7 @@ const uint16_t kPageMfpWidth                        = 61;
 const uint16_t kPageMfpHeight                       = 11;
 
 // Shown on the boot screen so it's always clear which build is running.
-const char kFirmwareBootText[]                      = "[ CUSTOM FW V4.00 | ANALYZING SDCARD ]";
+const char kFirmwareBootText[]                      = "[ CUSTOM FW V4.01 | ANALYZING SDCARD ]";
 
 const uint8_t kMinSwing                             = 50;
 const uint8_t kMaxSwing                             = 75;
@@ -2529,8 +2547,34 @@ const uint8_t kMaxMetroSample                       = 4;
 const uint8_t kMinMetroVolume                       = 0;
 const uint8_t kMaxMetroVolume                       = 100;
 
-const bool kInitialMetroActive                      = true;
-const bool kInitialMetroPrecount                    = true;
+// Custom (from Randomwaves V1.10): MODE 0 OFF / 1 RECORD (clicks while recording, as before) / 2 ALWAYS;
+// PRECOUNT 0 OFF / 1, 2, 4 bars; RATE how often it clicks; ACCENT how much quieter the beats are than the
+// bar click; PITCH -12 .. +12 semitones. Old settings (on / off) keep their meaning.
+const uint8_t kMaxMetroMode                         = 2;
+const uint8_t kMaxMetroPrecount                     = 3;
+const uint8_t kMetroPrecountBars[]                  = {0, 1, 2, 4};
+const char kMetroModeName[3][11]                    = {"       OFF", "    RECORD", "    ALWAYS"};
+const char kMetroPrecountName[4][11]                = {"       OFF", "     1 BAR", "    2 BARS", "    4 BARS"};
+const uint8_t kMaxMetroAccent                       = 100;
+const uint8_t kInitialMetroAccent                   = 0;
+const uint8_t kMaxMetroRate                         = 4;    // 1:1 / 1:2 / 1:4 / 1:8 / 1:16
+const uint8_t kInitialMetroRate                     = 2;    // 1:4: a click on every beat
+const uint8_t kMetroRateDiv[]                       = {1, 1, 1, 2, 4};  // clicks per beat
+const uint8_t kMetroRateEvery[]                     = {0, 2, 1, 1, 1};  // 1 every beat, 2 the main pulses, 0 the bar click only
+const char kMetroRateName[5][11]                    = {"       1:1", "       1:2", "       1:4", "       1:8", "      1:16"};
+const uint8_t kMetroPitchZero                       = 12;   // PITCH -12 .. +12 semitones stored 0 .. 24
+const uint8_t kMaxMetroPitch                        = 24;
+// RATE 1:2: the main pulses of the bar - in threes when MEASURE divides by 3 (6: 1, 4), else in twos, an odd
+// MEASURE ending in a group of three (5: 1, 3; 7: 1, 3, 5). beat_ = 0-based beat in the bar.
+inline bool metroMainPulse(uint16_t beat_, uint8_t measure_) {
+    if (beat_ == 0) return true;
+    if ((measure_ % 3) == 0) return (beat_ % 3) == 0;
+    if ((measure_ % 2) == 0) return (beat_ % 2) == 0;
+    return ((beat_ % 2) == 0) && (beat_ != (uint16_t)(measure_ - 1));
+}
+
+const uint8_t kInitialMetroActive                   = 1;    // RECORD
+const uint8_t kInitialMetroPrecount                 = 1;    // 1 bar
 const uint8_t kInitialMetroSample                   = 0;
 const uint8_t kInitialMetroVolume                   = 75;
 
@@ -2563,8 +2607,11 @@ struct MetronomeVolumeTransition {
 };
 
 struct Metronome {
-    bool active                                     = kInitialMetroActive;
-    bool precount                                   = kInitialMetroPrecount;
+    uint8_t active                                  = kInitialMetroActive;     // custom: MODE (kMetroModeName)
+    uint8_t precount                                = kInitialMetroPrecount;   // custom: kMetroPrecountBars index
+    uint8_t accent                                  = kInitialMetroAccent;     // custom
+    uint8_t rate                                    = kInitialMetroRate;       // custom
+    uint8_t pitch                                   = kMetroPitchZero;         // custom
     uint8_t sample                                  = kInitialMetroSample;
     uint8_t volume                                  = kInitialMetroVolume;
 
@@ -2575,8 +2622,9 @@ struct Metronome {
     MixerInMode mixerInMode                         = kInitialMetronomeMixerInMode;
 
     bool precountState                              = false;
-    uint16_t precounter                             = 0;
-    uint16_t precounterMax                          = kMeasureInterval * kInitialMeasure;
+    uint32_t precounter                             = 0;   // custom: 32-bit (PRECOUNT up to 4 bars)
+    uint32_t precounterMax                          = kMeasureInterval * kInitialMeasure;
+    float pitchRate                                 = 1.0f;   // custom: PITCH as a playback rate
 
     bool countDownFlag                              = false;
     int8_t countDown                                = kInitialMeasure;
@@ -7856,6 +7904,7 @@ struct Layer {
     uint8_t muteGroup                               = 0;                // custom: 0 off, 1-4: a hit cuts the other drums in its group
     bool poly                                       = false;            // custom: VOICES POLY - a new hit lets the last one ring out
     uint8_t muteBanks                               = 0;                // custom: muted pad banks (bit 0 = A ... bit 3 = D); 'mute' = the live bank's bit
+    uint8_t soloBanks                               = 0;                // custom: SOLO pad banks (STYLE + pad; not saved)
     uint8_t spFilter                                = kSpFilterDefault; // custom: SP-1200 output filter (SP_CH12 / SP_CH36 / SP_CH78)
     uint8_t spSweep                                 = kSpSweepDefault;  // custom: how far the CH 1-2 filter closes (0-100)
     uint8_t sliceCount                              = 0;                // custom: slicer drum - cue markers in its sample (0: none)
@@ -8023,6 +8072,8 @@ const float kFadeVolumeMultiplier[50]               = {0.98f, 0.96f, 0.94f, 0.92
 
 struct MetroPlayData {
     bool active;
+    float pos;      // custom: PITCH - read position and step
+    float rate;
 
     uint8_t sample;
     bool barMeasure;

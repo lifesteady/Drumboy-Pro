@@ -6,6 +6,12 @@
 __attribute__((section(".RAM_D2"), aligned(8))) static uint8_t gPolyTailRaw[sizeof(LayerPlayData) * kPolyTails];
 static LayerPlayData* const polyTail = reinterpret_cast<LayerPlayData*>(gPolyTailRaw);
 
+// Custom (after Randomwaves V1.10): FILE / DRUMKIT slot map. The state of every slot (FileStatus) as the
+// library scan and each slot check found it, and what each cell on screen shows. Also in D2 (cleared in initialize()).
+__attribute__((section(".RAM_D2"))) static uint8_t gFileSlotState[kFileLibrarySize];
+__attribute__((section(".RAM_D2"))) static uint8_t gKitSlotState[kDrumkitLibrarySize];
+__attribute__((section(".RAM_D2"))) static uint8_t gSlotMapDrawn[kSlotMapSize];
+
 // Custom: crash / stuck screen. The fault handler (Core/Src/fault.c) and SysTick call in here.
 extern Controller controller;
 extern "C" {
@@ -267,6 +273,9 @@ void Controller::initialize() {
     // Initialize timing base and DSP modules with startup defaults.
     dwt_initialize();  // High-resolution microsecond timing for profiling
     memset(gPolyTailRaw, 0, sizeof(gPolyTailRaw));   // custom: POLY voices start silent
+    memset(gFileSlotState, FILE_NONE, sizeof(gFileSlotState));   // custom: slot map
+    memset(gKitSlotState, FILE_NONE, sizeof(gKitSlotState));
+    memset(gSlotMapDrawn, 0xFF, sizeof(gSlotMapDrawn));
     for (uint8_t t = 0; t < kPolyTails; t++) polyTail[t].relGain = 1.0f;
 
     // Initialize individual DSP modules to default states
@@ -462,6 +471,7 @@ void Controller::update() {
         // Custom: redraw an open full-screen page when its settings changed (rate limited).
         gMainStep = 8;
         page_update();
+        lcd_refreshSlotMap();   // custom: FILE / DRUMKIT slot map cells that changed
 
         // Custom: audition the sample chosen in the INST menu once the knob has settled.
         gMainStep = 9;
@@ -655,7 +665,7 @@ void Controller::update() {
                 const uint8_t v = (uint8_t)(1 + (mv * 15 + 63) / 127);
 
                 // Trigger audio if layer is active and unmuted
-                if ((mv > 0) && (!layer.mute) && (layer.samplePlay))
+                if ((mv > 0) && (!liveSilent(layerNum)) && (layer.samplePlay))
                     layer_playBeat(layerNum, vel_gain(v));
 
                 // Write note to the current sequencer step if Recording is enabled
@@ -960,8 +970,14 @@ void Controller::loadSystemPreset() {
 
                         // 5. METRONOME PARAMETER APPLY
                         // Apply persisted metronome state and related parameters.
-                        metro_setActive((bool)dataSystemPreset[12]);
-                        metro_setPrecount((bool)dataSystemPreset[13]);
+                        // custom: MODE 0-2 / PRECOUNT 0-3 (old files: 0 / 1 = OFF / RECORD, OFF / 1 BAR)
+                        metro_setActive((dataSystemPreset[12] <= kMaxMetroMode) ? dataSystemPreset[12] : kInitialMetroActive);
+                        metro_setPrecount((dataSystemPreset[13] <= kMaxMetroPrecount) ? dataSystemPreset[13] : kInitialMetroPrecount);
+                        if (dataSystemPreset[24] == kSystemPresetMetroMark) {
+                            metro_setAccent((dataSystemPreset[21] <= kMaxMetroAccent) ? dataSystemPreset[21] : kInitialMetroAccent);
+                            metro_setRate((dataSystemPreset[22] <= kMaxMetroRate) ? dataSystemPreset[22] : kInitialMetroRate);
+                            metro_setPitch((dataSystemPreset[23] <= kMaxMetroPitch) ? dataSystemPreset[23] : kMetroPitchZero);
+                        }
                         metro_setSample(dataSystemPreset[14]);
                         metro_setVolume(dataSystemPreset[15]);
 
@@ -1022,6 +1038,10 @@ void Controller::saveSystemPreset() {
             dataSystemPreset[13] = (uint8_t)metronome.precount;
             dataSystemPreset[14] = metronome.sample;
             dataSystemPreset[15] = metronome.volume;
+            dataSystemPreset[21] = metronome.accent;   // custom
+            dataSystemPreset[22] = metronome.rate;
+            dataSystemPreset[23] = metronome.pitch;
+            dataSystemPreset[24] = kSystemPresetMetroMark;
 
             // I/O & Hardware Sync Settings
             dataSystemPreset[16] = io.syncIn;
@@ -1409,7 +1429,7 @@ void Controller::calculateSongInterval() {
     rhythm.measureTotal = rhythm.measure * rhythm.bar;
 
     // Align metronome precounter with one full bar.
-    metronome.precounterMax = barInterval;
+    metronome.precounterMax = barInterval * kMetroPrecountBars[(metronome.precount <= kMaxMetroPrecount) ? metronome.precount : 1];   // custom: 1 / 2 / 4 bars
 
     // 3. LFO PHASE SYNCHRONIZATION
     // Recalculate per-sample phase increment for each LFO.
@@ -1818,7 +1838,9 @@ void Controller::keyboard_action() {
                             fillKeyUsed = true;   // custom: FILL + pad = PERFORM effect (was: drum fill on / off)
                             perform_pad(layerNum, true);
                         } else if (keyboard.styleKeyPress) {
-                            layerInst_setStyle(layerNum, !layerLibrary[layerNum].style);
+                            // custom: STYLE + pad = SOLO (the bank you're on); ADD + STYLE + pad = the P / STYLE switch
+                            if (keyboard.shiftKeyPress) layerInst_setStyle(layerNum, !layerLibrary[layerNum].style);
+                            else solo_toggle(layerNum);
                         } else if ((keyboard.lfoKeyPress) && (!alertFlag)) {
                             lfoKeyUsed = true;
                             lfo_select(layerNum);
@@ -1859,14 +1881,14 @@ void Controller::keyboard_action() {
                                 page_markDirty(PAGE_GROOVE);
                                 lcd_drawRhythm_GrooveData();
                                 Layer& layer = layerLibrary[layerNum];
-                                if ((!layer.mute) && (layer.samplePlay)) layer_playBeat(layerNum, 1.0f);
+                                if ((!liveSilent(layerNum)) && (layer.samplePlay)) layer_playBeat(layerNum, 1.0f);
                             }
                         } else if ((page == PAGE_LFO) && (menu == LFO_MENU) && (!alertFlag)) {
                             // Custom: on the LFO page a pad adds/removes that drum on the target row.
                             // The drum still sounds (so you hear what you picked) but nothing is recorded.
                             lfo_toggleTarget(layerNum);
                             Layer& layer = layerLibrary[layerNum];
-                            if ((!layer.mute) && (layer.samplePlay)) layer_playBeat(layerNum, 1.0f);
+                            if ((!liveSilent(layerNum)) && (layer.samplePlay)) layer_playBeat(layerNum, 1.0f);
                         } else if (padBankKeyPress && !alertFlag) {
                             // custom: KNOB + pad 1-4 = bank A-D
                             padBankKeyUsed = true;
@@ -1882,7 +1904,7 @@ void Controller::keyboard_action() {
                             // sequencer repeats it on every following grid line while the pad is held.
                             Layer& layer = layerLibrary[layerNum];
                             const uint8_t v = vel_pad();
-                            if ((!layer.mute) && (layer.samplePlay)) layer_playBeat(layerNum, vel_gain(v));
+                            if ((!liveSilent(layerNum)) && (layer.samplePlay)) layer_playBeat(layerNum, vel_gain(v));
                             const float step = noteRepeat_step();
                             int32_t idx = (int32_t)((float)playInterval / step + 0.5f);
                             int32_t at = (int32_t)((float)idx * step + 0.5f);
@@ -1900,7 +1922,7 @@ void Controller::keyboard_action() {
                             Layer& layer = layerLibrary[layerNum];
                             lastPadLayer = layerNum;   // custom: Notes mode opens on this drum
                             const uint8_t v = vel_pad();   // custom: PAD VELOCITY + HUMANIZE
-                            if ((!layer.mute) && (layer.samplePlay)) layer_playBeat(layerNum, vel_gain(v));
+                            if ((!liveSilent(layerNum)) && (layer.samplePlay)) layer_playBeat(layerNum, vel_gain(v));
                             if (recordActive) {
                                 undo_checkpoint(UNDO_RECORD);   // custom: one undo step per take
                                 if (!metronome.precountState) {
@@ -2397,6 +2419,7 @@ void Controller::keyboard_action() {
                                     }
                                 } else {
                                     keyboard.shiftKeyPress = true;
+                                    if (menu == METRO_MENU) lcd_drawMetroMenu();   // custom: RATE / PITCH / ACCENT layer
                                     switch (menu) {
                                         case FILE_MENU:
                                             switch (menuTab) {
@@ -2535,9 +2558,7 @@ void Controller::keyboard_action() {
                                         if (layerLibrary[i].fill) layerInst_setFill(i, false);
                                     }
                                 } else if (keyboard.styleKeyPress) {
-                                    for (uint8_t i = 0; i < kLayerLibrarySize; i++) {
-                                        if (layerLibrary[i].style) layerInst_setStyle(i, false);
-                                    }
+                                    solo_clearAll();   // custom: STYLE + CLEAR = every SOLO off
                                 } else {
                                     switch (menu) {
                                         case RHYTHM_MENU:
@@ -2735,6 +2756,7 @@ void Controller::keyboard_action() {
                             case KEY_ADD:
                                 stopLongKeyTimer();
                                 keyboard.shiftKeyPress = false;
+                                if (menu == METRO_MENU) lcd_drawMetroMenu();   // custom: back to MODE / SAMPLE / VOLUME
                                 masterUnmuteKeyFlag = false;
                                 hpUnmuteKeyFlag = false;
                                 loUnmuteKeyFlag = false;
@@ -3997,14 +4019,15 @@ void Controller::encoder_incValue(uint8_t encoderNum_) {
             // Metronome functions
 
         case ENC_METRO_ACTIVE:
-            metro_setActive(!metronome.active);
+            metro_step(0, 1);   // custom: MODE (ADD: RATE)
             break;
 
         case ENC_METRO_PRECOUNT:
-            metro_setPrecount(!metronome.precount);
+            metro_step(1, 1);
             break;
 
         case ENC_METRO_SAMPLE:
+            if (keyboard.shiftKeyPress) { metro_step(2, 1); break; }   // custom: ADD: PITCH
             (metronome.sample < kMaxMetroSample) ? metro_setSample(metronome.sample + 1) : metro_setSample(kMinMetroSample);
             break;
 
@@ -4667,14 +4690,15 @@ void Controller::encoder_decValue(uint8_t encoderNum_) {
             // Metronome functions
 
         case ENC_METRO_ACTIVE:
-            metro_setActive(!metronome.active);
+            metro_step(0, -1);   // custom: MODE (ADD: RATE)
             break;
 
         case ENC_METRO_PRECOUNT:
-            metro_setPrecount(!metronome.precount);
+            metro_step(1, -1);
             break;
 
         case ENC_METRO_SAMPLE:
+            if (keyboard.shiftKeyPress) { metro_step(2, -1); break; }   // custom: ADD: PITCH
             (metronome.sample > kMinMetroSample) ? metro_setSample(metronome.sample - 1) : metro_setSample(kMaxMetroSample);
             break;
 
@@ -6106,7 +6130,7 @@ void Controller::route_pad(uint8_t layerNum_) {
         return;
     }
     Layer& layer = layerLibrary[layerNum_];
-    if ((!layer.mute) && (layer.samplePlay)) layer_playBeat(layerNum_, 1.0f);
+    if ((!liveSilent(layerNum_)) && (layer.samplePlay)) layer_playBeat(layerNum_, 1.0f);
     page_markDirty(PAGE_ROUTE);
     for (uint8_t k = 1; k < 4; k++) lcd_drawRoute_Data(k);
 }
@@ -9131,7 +9155,7 @@ uint32_t Controller::main_laneKey(uint8_t lane_) {
         mix(bank.beatLibrary[j].stack);   // custom: second sound
         mix(bank.beatLibrary[j].gate);   // custom: velocity / gate changes redraw the lane
     }
-    mix(L.mute | (L.fill << 1) | (L.style << 2) | (L.samplePlay << 3) | ((uint32_t)L.muteBanks << 4));
+    mix(L.mute | (L.fill << 1) | (L.style << 2) | (L.samplePlay << 3) | ((uint32_t)L.muteBanks << 4) | ((uint32_t)L.soloBanks << 8) | ((uint32_t)soloActive << 12));
     mix(L.playSampleSector); mix(L.start); mix(L.end);
     mix(L.envAttack | ((uint32_t)L.envHold << 16)); mix(L.envDecay); mix(L.swingExtra);
     mix((uint32_t)(L.resolution == kLayerResolutionSp1200) | ((uint32_t)L.poly << 1));   // custom: SP tag, POLY
@@ -9395,11 +9419,11 @@ void Controller::main_drawLabels(uint8_t lane_) {
     char num[4];
     snprintf(num, sizeof(num), "%02u", lane_ + 1);
     auto mfp = [&](uint16_t yy) {
-        const bool on[3] = {L.mute, L.fill, L.style};
+        const bool on[3] = {L.mute, L.fill, bankSolo(lane_, liveBank)};   // custom: S = SOLO
         for (uint8_t k = 0; k < 3; k++) {
             lcd.setFont(FONT_07x09);
             lcd.setForeColor(on[k] ? ((k == 0) ? kThemeAmber : kThemeHeader) : mix565(0x0000, kThemeLine, 0.6f));
-            lcd.drawText(&"MFS"[k], 1, 182 + k * 15, yy);   // custom: S = STYLE, like the key
+            lcd.drawText(&"MFS"[k], 1, 182 + k * 15, yy);   // custom: S = SOLO, like the key
         }
     };
     lcd.setAlignment(LEFT);
@@ -9742,7 +9766,7 @@ void Controller::noteRepeat_pitchHit(int8_t pad_, bool record_, uint16_t at_) {
     Layer& layer = layerLibrary[pitchLayer];
     pendingNote[pitchLayer] = note;
     pendingChord[pitchLayer] = pitch_chordNow();   // custom: Notes CHORD
-    if ((!layer.mute) && (layer.samplePlay)) layer_playBeat(pitchLayer, vel_gain(vel));
+    if ((!liveSilent(pitchLayer)) && (layer.samplePlay)) layer_playBeat(pitchLayer, vel_gain(vel));
     pendingNote[pitchLayer] = 0;
     pendingChord[pitchLayer] = 0;
     if (record_) {
@@ -9779,7 +9803,7 @@ void Controller::noteRepeat_tick() {
         noteRepeatLast[l] = (int32_t)playInterval;
         Layer& layer = layerLibrary[l];
         const uint8_t v = vel_pad();   // custom: humanize makes rolls breathe
-        if ((!layer.mute) && (layer.samplePlay)) layer_playBeat(l, vel_gain(v));
+        if ((!liveSilent(l)) && (layer.samplePlay)) layer_playBeat(l, vel_gain(v));
         if (recordActive) { recordVel = v; layerSong_recordBeat(l, activeSongBank, playInterval, 0, 0, 0, 0, true); recordVel = 16; }
     }
 }
@@ -9806,7 +9830,7 @@ void Controller::noteRepeat_stopped() {
         noteRepeatStopTick[l] += period;
         if ((int32_t)(now - noteRepeatStopTick[l]) > (int32_t)period) noteRepeatStopTick[l] = now;   // don't burst after a stall
         Layer& layer = layerLibrary[l];
-        if ((!layer.mute) && (layer.samplePlay)) layer_playBeat(l, vel_gain(vel_pad()));
+        if ((!liveSilent(l)) && (layer.samplePlay)) layer_playBeat(l, vel_gain(vel_pad()));
     }
 }
 
@@ -10098,7 +10122,7 @@ void Controller::pitch_pad(uint8_t pad_) {
     pendingNote[pitchLayer] = note;
     pendingChord[pitchLayer] = pitch_chordNow();   // custom: Notes CHORD
     playNoteTag = (uint8_t)(pad_ + 1);   // custom: POLY - this pad's note can be let go on its own
-    if ((!layer.mute) && (layer.samplePlay)) layer_playBeat(pitchLayer, vel_gain(vel));
+    if ((!liveSilent(pitchLayer)) && (layer.samplePlay)) layer_playBeat(pitchLayer, vel_gain(vel));
     playNoteTag = 0;
     pendingNote[pitchLayer] = 0;
     pendingChord[pitchLayer] = 0;
@@ -12451,7 +12475,7 @@ SdResult Controller::sd_getFileLibrary() {
     // Iterate through all possible file slots defined by the kFileLibrarySize constant.
     for (uint8_t i = 0; i < kFileLibrarySize; i++) {
         char fileName[50];
-        char fileNum[3];
+        char fileNum[4];   // custom: "%03d" needs 4 bytes
 
         // 3. FILENAME CONSTRUCTION
         // Generate a formatted 3-digit number (e.g., 001, 002) to create the full path.
@@ -12462,11 +12486,15 @@ SdResult Controller::sd_getFileLibrary() {
 
         // 4. HEADER VALIDATION
         // Attempt to open the project file. If successful, verify the file header and occupancy marker.
+        FileStatus state = FILE_MISSING;   // custom: slot map
         if (f_open(&sd.file, fileName, FA_READ) == FR_OK) {
+            state = FILE_INCOMPATIBLE;
             // Read the unique file reference string (kFileRef) to verify compatibility.
             if (f_read(&sd.file, refRead, strlen(kFileRef), &sd.bytesread) == 0) {
                 // Read the single character status marker immediately following the header.
-                if (f_read(&sd.file, &data, 1, &sd.bytesread) == FR_OK) {
+                const bool known = (strncmp(kFileRef, refRead, strlen(kFileRef)) == 0);
+                if ((f_read(&sd.file, &data, 1, &sd.bytesread) == FR_OK) && (sd.bytesread == 1)) {
+                    if (known) state = (data == '*') ? FILE_ACTIVE : FILE_INACTIVE;
                     // 5. VALIDITY CHECK
                     // An asterisk '*' indicates that this project slot contains active user data.
                     if (data == '*') {
@@ -12475,6 +12503,8 @@ SdResult Controller::sd_getFileLibrary() {
                 }
             }
         }
+
+        gFileSlotState[i] = (uint8_t)state;
 
         // 6. RESOURCE CLEANUP
         // Ensure the file is closed before the next iteration to avoid FatFS handle overflows.
@@ -12507,7 +12537,7 @@ SdResult Controller::sd_getDrumkitLibrary() {
     // Iterate through all possible drumkit slots defined by kDrumkitLibrarySize.
     for (uint8_t i = 0; i < kDrumkitLibrarySize; i++) {
         char fileName[50];
-        char fileNum[3];
+        char fileNum[4];   // custom: "%03d" needs 4 bytes
 
         // 3. FILENAME GENERATION
         // Format the current index into a 3-digit string (e.g., Drumkit_001.rwd).
@@ -12518,11 +12548,15 @@ SdResult Controller::sd_getDrumkitLibrary() {
 
         // 4. HEADER VALIDATION
         // Attempt to open the drumkit file. If it exists, verify its internal marker.
+        FileStatus state = FILE_MISSING;   // custom: slot map
         if (f_open(&sd.file, fileName, FA_READ) == FR_OK) {
+            state = FILE_INCOMPATIBLE;
             // Read the reference header string to ensure file type compatibility.
             if (f_read(&sd.file, refRead, strlen(kDrumkitRef), &sd.bytesread) == 0) {
                 // Read the occupancy marker character immediately after the header.
-                if (f_read(&sd.file, &data, 1, &sd.bytesread) == FR_OK) {
+                const bool known = (strncmp(kDrumkitRef, refRead, strlen(kDrumkitRef)) == 0);
+                if ((f_read(&sd.file, &data, 1, &sd.bytesread) == FR_OK) && (sd.bytesread == 1)) {
+                    if (known) state = (data == '*') ? FILE_ACTIVE : FILE_INACTIVE;
                     // 5. VALIDITY CHECK
                     // An asterisk '*' confirms this slot is active and contains user data.
                     if (data == '*') {
@@ -12531,6 +12565,8 @@ SdResult Controller::sd_getDrumkitLibrary() {
                 }
             }
         }
+
+        gKitSlotState[i] = (uint8_t)state;
 
         // 6. RESOURCE CLEANUP
         // Close the file handle before the next iteration to avoid reaching the FatFS handle limit.
@@ -12797,6 +12833,8 @@ SdResult Controller::sd_checkFile(uint8_t fileNum_) {
 
     // 7. RESOURCE CLEANUP
     // Always close the file handle to free up FatFS resources for the next operation.
+    if (fileNum_ < kFileLibrarySize) gFileSlotState[fileNum_] = (uint8_t)fileStatus;   // custom: slot map
+
     f_close(&sd.file);
     result = SD_OK;
     return result;
@@ -13875,6 +13913,8 @@ SdResult Controller::sd_checkDrumkit(uint8_t kitNum_) {
 
     // 7. RESOURCE CLEANUP
     // Always close the file handle to free up FatFS resources for the next operation.
+    if (kitNum_ < kDrumkitLibrarySize) gKitSlotState[kitNum_] = (uint8_t)drumkitStatus;   // custom: slot map
+
     f_close(&sd.file);
     result = SD_OK;
     return result;
@@ -16072,6 +16112,8 @@ void Controller::lcd_transitionMenu() {
             for (uint8_t i = 0; i <= kMaxMenu4Tab; i++) {
                 lcd_clearFileBox(i);
             }
+            // custom: slot map - FILE <-> DRUMKIT draws its own again; other menus get the bottom dividers back
+            if ((menu != FILE_MENU) && (menu != DRUMKIT_MENU)) lcd_closeSlotMap();
             break;
 
         case MIXER_MENU:
@@ -16500,11 +16542,11 @@ void Controller::lcd_drawGlobalMenuData(uint8_t encoderNum_) {
                 // Metronome functions
 
             case ENC_METRO_ACTIVE:
-                (metronome.active) ? textPtr = kDataOn : textPtr = kDataOff;
+                textPtr = kMetroModeName[(metronome.active <= kMaxMetroMode) ? metronome.active : 0];   // custom
                 break;
 
             case ENC_METRO_PRECOUNT:
-                (metronome.precount) ? textPtr = kDataOn : textPtr = kDataOff;
+                textPtr = kMetroPrecountName[(metronome.precount <= kMaxMetroPrecount) ? metronome.precount : 0];
                 break;
 
             case ENC_METRO_SAMPLE:
@@ -17358,6 +17400,8 @@ void Controller::lcd_drawFileMenu() {
     lcd_drawFile_LoadData();
     lcd_drawFile_SaveData();
     lcd_drawFile_ClearData();
+
+    lcd_openSlotMap();   // custom: the slot map under knobs 5-8
 }
 
 void Controller::lcd_drawFile_NewData() {
@@ -17464,6 +17508,71 @@ void Controller::lcd_drawDrumkitMenu() {
     lcd_drawDrumkit_LoadData();
     lcd_drawDrumkit_SaveData();
     lcd_drawDrumkit_ClearData();
+
+    lcd_openSlotMap();   // custom: the slot map under knobs 5-8
+}
+
+/* Lcd Slot Map Functions (custom, after Randomwaves V1.10) ------------------*/
+
+void Controller::lcd_openSlotMap() {
+    /// @brief FILE / DRUMKIT: the bottom row (knobs 5-8) becomes one zone without its dividers; every cell is drawn.
+    lcd.setBackColor(BLACK);
+    lcd.clearRect(kSlotMapAreaX, kSlotMapAreaY, kSlotMapAreaWidth, kSlotMapAreaHeight);
+    memset(gSlotMapDrawn, 0xFF, sizeof(gSlotMapDrawn));
+    lcd_refreshSlotMap();
+}
+
+void Controller::lcd_closeSlotMap() {
+    /// @brief Leaving FILE / DRUMKIT: the zone is cleared and the bottom row gets its dividers back.
+    lcd.setBackColor(BLACK);
+    lcd.clearRect(kSlotMapAreaX, kSlotMapAreaY, kSlotMapAreaWidth, kSlotMapAreaHeight);
+    lcd.setForeColor(kThemeLine);
+    for (uint8_t i = 5; i <= kMaxMenu8Tab; i++) lcd.drawVLine(kMenuLineX[i], kMenuLineY[i], kMenuLineHeight);
+}
+
+void Controller::lcd_refreshSlotMap() {
+    /// @brief Main loop: redraws the cells whose state or selection changed. GREEN saved, dark gray empty,
+    /// MAGENTA missing / unreadable; the selected slot has a WHITE frame. 100 slots: 2 rows of 50 in groups of 10.
+    if ((menu != FILE_MENU) && (menu != DRUMKIT_MENU)) return;
+    if ((page != PAGE_NONE) || alertFlag) {   // something covers the screen: draw it all again afterwards
+        memset(gSlotMapDrawn, 0xFF, sizeof(gSlotMapDrawn));
+        return;
+    }
+    const bool kit = (menu == DRUMKIT_MENU);
+    const uint8_t* state = kit ? gKitSlotState : gFileSlotState;
+    const int16_t selected = kit ? (int16_t)drumkitMenuCounter : (int16_t)fileMenuCounter;
+    const LcdFont font = lcd.getFont();
+    const LcdAlign align = lcd.getAlignment();
+
+    // A cell clears its frame ring too, which covers 2 px of a neighbour's frame: cells first, frame last.
+    bool changed = false;
+    for (uint8_t n = 0; n < kSlotMapSize; n++) {
+        const uint8_t code = (uint8_t)(state[n] | ((n == selected) ? 0x80 : 0x00));
+        if (code == gSlotMapDrawn[n]) continue;
+        gSlotMapDrawn[n] = code;
+        changed = true;
+        const uint8_t k = n % kSlotMapRowSize;
+        const uint16_t x = kSlotMapX + ((k / kSlotMapGroupSize) * kSlotMapGroupPitch) + ((k % kSlotMapGroupSize) * kSlotMapCellPitch);
+        const uint16_t y = kSlotMapY + ((n / kSlotMapRowSize) * kSlotMapRowPitch);
+        lcd.setBackColor(BLACK);
+        lcd.clearRect(x - 2, y - 2, kSlotMapCellSize + 4, kSlotMapCellSize + 4);
+        switch ((FileStatus)state[n]) {
+            case FILE_ACTIVE: lcd.setForeColor(GREEN); break;
+            case FILE_INACTIVE: lcd.setForeColor(GRAY_25); break;
+            case FILE_NONE: lcd.setForeColor(GRAY_25); break;   // not scanned yet
+            default: lcd.setForeColor(MAGENTA); break;           // missing / unreadable
+        }
+        lcd.fillRect(x, y, kSlotMapCellSize, kSlotMapCellSize);
+    }
+    if (changed && (selected >= 0) && (selected < (int16_t)kSlotMapSize)) {
+        const uint8_t k = (uint8_t)selected % kSlotMapRowSize;
+        const uint16_t x = kSlotMapX + ((k / kSlotMapGroupSize) * kSlotMapGroupPitch) + ((k % kSlotMapGroupSize) * kSlotMapCellPitch);
+        const uint16_t y = kSlotMapY + (((uint8_t)selected / kSlotMapRowSize) * kSlotMapRowPitch);
+        lcd.setForeColor(WHITE);
+        lcd.drawRect(x - 2, y - 2, kSlotMapCellSize + 4, kSlotMapCellSize + 4);
+    }
+    lcd.setFont(font);
+    lcd.setAlignment(align);
 }
 
 void Controller::lcd_drawDrumkit_NewData() {
@@ -17858,10 +17967,12 @@ void Controller::lcd_drawMetroMenu() {
     // 3. HEADER DRAW
     // Draw headers for active/precount/sample/volume fields.
     lcd_setMenuHeaderState(CYAN);
-    lcd.drawText(kHeaderActive, kMenuHeaderTextSize, kMenuHeaderX[0], kMenuHeaderY[0]);
+    // custom: ADD held shows the second layer: RATE / PITCH / ACCENT
+    const bool add = keyboard.shiftKeyPress;
+    lcd.drawText(add ? "RATE      " : "MODE      ", kMenuHeaderTextSize, kMenuHeaderX[0], kMenuHeaderY[0]);
     lcd.drawText(kHeaderPrecount, kMenuHeaderTextSize, kMenuHeaderX[1], kMenuHeaderY[1]);
-    lcd.drawText(kHeaderSample, kMenuHeaderTextSize, kMenuHeaderX[2], kMenuHeaderY[2]);
-    lcd.drawText(kHeaderVolume, kMenuHeaderTextSize, kMenuHeaderX[3], kMenuHeaderY[3]);
+    lcd.drawText(add ? "PITCH     " : kHeaderSample, kMenuHeaderTextSize, kMenuHeaderX[2], kMenuHeaderY[2]);
+    lcd.drawText(add ? "ACCENT    " : kHeaderVolume, kMenuHeaderTextSize, kMenuHeaderX[3], kMenuHeaderY[3]);
     // custom: the mix volumes share this menu (bottom knobs)
     lcd.drawText("MASTER VOL", kMenuHeaderTextSize, kMenuHeaderX[4], kMenuHeaderY[4]);
     lcd.drawText("PHONES VOL", kMenuHeaderTextSize, kMenuHeaderX[5], kMenuHeaderY[5]);
@@ -17873,7 +17984,7 @@ void Controller::lcd_drawMetroMenu() {
     lcd_setMenuSignState(CYAN);
     lcd.drawText("   ", kMenuSignTextSize, kMenuSignBoxX[0], kMenuSignBoxY[0]);
     lcd.drawText("   ", kMenuSignTextSize, kMenuSignBoxX[1], kMenuSignBoxY[1]);
-    lcd.drawText("   ", kMenuSignTextSize, kMenuSignBoxX[2], kMenuSignBoxY[2]);
+    lcd.drawText(add ? " ST" : "   ", kMenuSignTextSize, kMenuSignBoxX[2], kMenuSignBoxY[2]);
     lcd.drawText("  %", kMenuSignTextSize, kMenuSignBoxX[3], kMenuSignBoxY[3]);
     lcd.drawText("   ", kMenuSignTextSize, kMenuSignBoxX[4], kMenuSignBoxY[4]);
     lcd.drawText(" DB", kMenuSignTextSize, kMenuSignBoxX[5], kMenuSignBoxY[5]);
@@ -17898,8 +18009,9 @@ void Controller::lcd_drawMetro_ActiveData() {
 
     // 2. VALUE DRAW
     // Draw ON/OFF state.
-    const char* textPtr;
-    (metronome.active) ? textPtr = kDataOn : textPtr = kDataOff;
+    // custom: MODE (ADD: RATE)
+    const char* textPtr = keyboard.shiftKeyPress ? kMetroRateName[(metronome.rate <= kMaxMetroRate) ? metronome.rate : kInitialMetroRate]
+                                                 : kMetroModeName[(metronome.active <= kMaxMetroMode) ? metronome.active : 0];
     lcd.drawText(textPtr, kMenuDataTextSize, kMenuDataX[0], kMenuDataY[0]);
 }
 
@@ -17912,8 +18024,7 @@ void Controller::lcd_drawMetro_PrecountData() {
 
     // 2. VALUE DRAW
     // Draw ON/OFF state.
-    const char* textPtr;
-    (metronome.precount) ? textPtr = kDataOn : textPtr = kDataOff;
+    const char* textPtr = kMetroPrecountName[(metronome.precount <= kMaxMetroPrecount) ? metronome.precount : 0];   // custom
     lcd.drawText(textPtr, kMenuDataTextSize, kMenuDataX[1], kMenuDataY[1]);
 }
 
@@ -17926,6 +18037,15 @@ void Controller::lcd_drawMetro_SampleData() {
 
     // 2. VALUE DRAW
     // Draw selected metronome sample text.
+    if (keyboard.shiftKeyPress) {   // custom: ADD: PITCH in semitones
+        char t[12];
+        const int p = (int)metronome.pitch - (int)kMetroPitchZero;
+        char n[6];
+        if (p == 0) snprintf(n, sizeof(n), "0"); else snprintf(n, sizeof(n), "%+d", p);
+        snprintf(t, sizeof(t), "%10s", n);
+        lcd.drawText(t, kMenuDataTextSize, kMenuDataX[2], kMenuDataY[2]);
+        return;
+    }
     lcd.drawText(kMetroSampleDataLibrary[metronome.sample].nameLongR, kMenuDataTextSize, kMenuDataX[2], kMenuDataY[2]);
 }
 
@@ -17938,7 +18058,7 @@ void Controller::lcd_drawMetro_VolumeData() {
 
     // 2. VALUE DRAW
     // Draw current metronome volume text.
-    lcd.drawText(kNumberDataLibrary[metronome.volume].nameLongR, kMenuDataTextSize, kMenuDataX[3], kMenuDataY[3]);
+    lcd.drawText(kNumberDataLibrary[keyboard.shiftKeyPress ? metronome.accent : metronome.volume].nameLongR, kMenuDataTextSize, kMenuDataX[3], kMenuDataY[3]);   // custom: ADD: ACCENT
 }
 
 /* Lcd Io Menu Functions -----------------------------------------------------*/
@@ -20100,7 +20220,7 @@ void Controller::lcd_drawLayerTab_Style(uint8_t layerNum_) {
 
     // 3. FILL STATE DRAW
     // Fill box when state is active, clear when inactive.
-    if (!layerLibrary[layerNum_].style) lcd.setForeColor(BLACK);
+    if (!bankSolo(layerNum_, liveBank)) lcd.setForeColor(BLACK);   // custom: the S box shows SOLO
     lcd.fillRect(kLayerBoxStyleX + 1, kLayerBoxY[layerNum_] + 1, kLayerBoxWidth - 2, kLayerBoxHeight - 2);
 }
 
@@ -20324,7 +20444,7 @@ void Controller::lcd_drawCountDown() {
 
             // 3. DRAW & DECREMENT
             // Draw current countdown value then decrement by one.
-            char kCountDownData[2];
+            char kCountDownData[4];   // custom: "%02d" needs 3 bytes
             sprintf(kCountDownData, "%02d", metronome.countDown);
             lcd.drawText(kCountDownData, 2, 163, 112);
             metronome.countDown -= 1;
@@ -20993,8 +21113,8 @@ void Controller::mix_item(uint8_t k_, char* label_, char* value_, float* level_)
         case 4: strcpy(label_, "METRONOME"); snprintf(value_, 16, "%u%%", metronome.volume); *level_ = metronome.volume / 100.0f; break;
         case 5: strcpy(label_, "LIMITER"); mix_trim(t, kMixerLimiterDataLibrary[mixer.limiter].nameLongR, sizeof(t)); snprintf(value_, 16, "%s DB", t); break;
         case 6: strcpy(label_, "LINE IN GOES TO"); mix_trim(value_, kMixerLiMixerInDataLibrary[mixer.liMixerIn].nameLongR, 16); break;
-        case 7: strcpy(label_, "METRONOME"); strcpy(value_, metronome.active ? "ON" : "OFF"); break;
-        case 8: strcpy(label_, "PRECOUNT"); strcpy(value_, metronome.precount ? "ON" : "OFF"); break;
+        case 7: strcpy(label_, "METRONOME"); mix_trim(value_, kMetroModeName[(metronome.active <= kMaxMetroMode) ? metronome.active : 0], 16); break;   // custom: OFF / RECORD / ALWAYS
+        case 8: strcpy(label_, "PRECOUNT"); mix_trim(value_, kMetroPrecountName[(metronome.precount <= kMaxMetroPrecount) ? metronome.precount : 0], 16); break;
         case 9: strcpy(label_, "METRONOME SOUND"); mix_trim(value_, kMetroSampleDataLibrary[metronome.sample].nameLongR, 16); break;
         case 10: case 11: {
             const bool in = (k_ == 10);
@@ -21028,8 +21148,8 @@ void Controller::mix_change(int8_t step_) {
         case 4: metro_setVolume((uint8_t)clampStep(metronome.volume, kMinMetroVolume, kMaxMetroVolume)); break;
         case 5: mixer_setLimiter((uint8_t)clampStep(mixer.limiter, kMinMixerLimiter, kMaxMixerLimiter)); break;
         case 6: mixer_setLiIn((uint8_t)clampStep(mixer.liMixerIn, kMinMixerLiMixerIn, kMaxMixerLiMixerIn)); break;
-        case 7: metro_setActive(step_ > 0); break;
-        case 8: metro_setPrecount(step_ > 0); break;
+        case 7: metro_setActive((uint8_t)clampStep(metronome.active, 0, kMaxMetroMode)); break;   // custom
+        case 8: metro_setPrecount((uint8_t)clampStep(metronome.precount, 0, kMaxMetroPrecount)); break;
         case 9: metro_setSample((uint8_t)clampStep(metronome.sample, kMinMetroSample, kMaxMetroSample)); break;
         case 10: if (sh) io_setSyncInPpqn((uint8_t)clampStep(io.syncInPpqn, kMinIoSyncPpqn, kMaxIoSyncPpqn)); else io_setSyncIn((uint8_t)clampStep(io.syncIn, kMinIoSyncIn, kMaxIoSyncIn)); break;
         case 11: if (sh) io_setSyncOutPpqn((uint8_t)clampStep(io.syncOutPpqn, kMinIoSyncPpqn, kMaxIoSyncPpqn)); else io_setSyncOut((uint8_t)clampStep(io.syncOut, kMinIoSyncOut, kMaxIoSyncOut)); break;
@@ -21046,8 +21166,8 @@ bool Controller::mix_key(uint8_t key_) {
         case KEY_LEFT: mixSel = (uint8_t)((mixSel + 13) % 14); break;
         case KEY_RIGHT: mixSel = (uint8_t)((mixSel + 1) % 14); break;
         case KEY_CENTER:
-            if (mixSel == 7) metro_setActive(!metronome.active);
-            else if (mixSel == 8) metro_setPrecount(!metronome.precount);
+            if (mixSel == 7) metro_setActive((metronome.active >= kMaxMetroMode) ? 0 : metronome.active + 1);   // custom: CENTER cycles
+            else if (mixSel == 8) metro_setPrecount((metronome.precount >= kMaxMetroPrecount) ? 0 : metronome.precount + 1);
             else return false;
             break;
         default: return false;
@@ -23905,6 +24025,9 @@ void Controller::metro_reset() {
     metro_setPrecount(kInitialMetroPrecount);
     metro_setSample(kInitialMetroSample);
     metro_setVolume(kInitialMetroVolume);
+    metro_setAccent(kInitialMetroAccent);   // custom
+    metro_setRate(kInitialMetroRate);
+    metro_setPitch(kMetroPitchZero);
 }
 
 void Controller::metro_menuRight() {
@@ -23939,19 +24062,14 @@ void Controller::metro_menuUp() {
     // 1. TAB-BASED PARAMETER DISPATCH
     // Route encoder-up action to tab-specific metronome setting.
     switch (menuTab) {
-        case 0:
-            metro_setActive(!metronome.active);
-            break;
-
-        case 1:
-            metro_setPrecount(!metronome.precount);
-            break;
-
+        case 0: case 1: metro_step(menuTab, 1); break;   // custom: MODE (ADD: RATE) / PRECOUNT
         case 2:
+            if (keyboard.shiftKeyPress) { metro_step(2, 1); break; }   // custom: ADD: PITCH
             (metronome.sample < kMaxMetroSample) ? metro_setSample(metronome.sample + 1) : metro_setSample(kMinMetroSample);
             break;
 
         case 3:
+            if (keyboard.shiftKeyPress) { metro_step(3, 1); break; }   // custom: ADD: ACCENT
             if (metronome.volume < kMaxMetroVolume) metro_setVolume(metronome.volume + 1);
             break;
         case 4: if (mixer.masterVolume < kMaxMixerMasterVolume) mixer_setMasterVolume(mixer.masterVolume + 1); break;   // custom
@@ -23967,19 +24085,14 @@ void Controller::metro_menuDown() {
     // 1. TAB-BASED PARAMETER DISPATCH
     // Route encoder-down action to tab-specific metronome setting.
     switch (menuTab) {
-        case 0:
-            metro_setActive(!metronome.active);
-            break;
-
-        case 1:
-            metro_setPrecount(!metronome.precount);
-            break;
-
+        case 0: case 1: metro_step(menuTab, -1); break;   // custom: MODE (ADD: RATE) / PRECOUNT
         case 2:
+            if (keyboard.shiftKeyPress) { metro_step(2, -1); break; }   // custom: ADD: PITCH
             (metronome.sample > kMinMetroSample) ? metro_setSample(metronome.sample - 1) : metro_setSample(kMaxMetroSample);
             break;
 
         case 3:
+            if (keyboard.shiftKeyPress) { metro_step(3, -1); break; }   // custom: ADD: ACCENT
             if (metronome.volume > kMinMetroVolume) metro_setVolume(metronome.volume - 1);
             break;
         case 4: if (mixer.masterVolume > kMinMixerMasterVolume) mixer_setMasterVolume(mixer.masterVolume - 1); break;   // custom
@@ -23989,13 +24102,97 @@ void Controller::metro_menuDown() {
     }
 }
 
-void Controller::metro_setActive(bool active_) {
+void Controller::metro_step(uint8_t tab_, int8_t dir_) {
+    /// @brief Custom: one knob / +- step on the METRO menu's top row. MODE, PRECOUNT and RATE wrap; PITCH and ACCENT stop at the ends.
+    const bool add = keyboard.shiftKeyPress;
+    auto wrap = [&](uint8_t v, uint8_t max) -> uint8_t { return (dir_ > 0) ? ((v >= max) ? 0 : v + 1) : ((v == 0 || v > max) ? max : v - 1); };
+    switch (tab_) {
+        case 0: if (add) metro_setRate(wrap(metronome.rate, kMaxMetroRate)); else metro_setActive(wrap(metronome.active, kMaxMetroMode)); break;
+        case 1: metro_setPrecount(wrap(metronome.precount, kMaxMetroPrecount)); break;
+        case 2: if ((dir_ > 0) ? (metronome.pitch < kMaxMetroPitch) : (metronome.pitch > 0)) metro_setPitch((uint8_t)(metronome.pitch + dir_)); break;
+        case 3: if ((dir_ > 0) ? (metronome.accent < kMaxMetroAccent) : (metronome.accent > 0)) metro_setAccent((uint8_t)(metronome.accent + dir_)); break;
+    }
+}
+
+void Controller::metro_setAccent(uint8_t accent_) {
+    /// @brief Custom: ACCENT 0-100 - how much quieter the beat clicks are than the bar click.
+    metronome.accent = (accent_ <= kMaxMetroAccent) ? accent_ : kMaxMetroAccent;
+    page_markDirty(PAGE_MIX);
+    if ((menu == METRO_MENU) && keyboard.shiftKeyPress) lcd_drawMetro_VolumeData();
+    if (systemPresetSaveActive) {
+        stopSystemPresetTimer();
+        startSystemPresetTimer();
+    }
+}
+
+void Controller::metro_setRate(uint8_t rate_) {
+    /// @brief Custom: RATE 1:1 / 1:2 / 1:4 / 1:8 / 1:16.
+    metronome.rate = (rate_ <= kMaxMetroRate) ? rate_ : kInitialMetroRate;
+    page_markDirty(PAGE_MIX);
+    if ((menu == METRO_MENU) && keyboard.shiftKeyPress) lcd_drawMetro_ActiveData();
+    if (systemPresetSaveActive) {
+        stopSystemPresetTimer();
+        startSystemPresetTimer();
+    }
+}
+
+void Controller::metro_setPitch(uint8_t pitch_) {
+    /// @brief Custom: PITCH -12 .. +12 semitones (stored 0-24); the click is resampled.
+    metronome.pitch = (pitch_ <= kMaxMetroPitch) ? pitch_ : kMetroPitchZero;
+    metronome.pitchRate = exp2f(((float)metronome.pitch - (float)kMetroPitchZero) / 12.0f);
+    page_markDirty(PAGE_MIX);
+    if ((menu == METRO_MENU) && keyboard.shiftKeyPress) lcd_drawMetro_SampleData();
+    if (systemPresetSaveActive) {
+        stopSystemPresetTimer();
+        startSystemPresetTimer();
+    }
+}
+
+void Controller::metro_trigger(bool beat_, float gain_) {
+    /// @brief Custom: starts one click (interruptPlay). beat_ false = bar click sample, true = beat click sample.
+    /// Interrupts off so the audio interrupt never sees half a click set up.
+    const uint32_t primask = __get_PRIMASK();
+    __disable_irq();
+    metroPlayData.active = true;
+    metroPlayData.sample = metronome.sample;
+    metroPlayData.barMeasure = beat_;
+    metroPlayData.counter = 0;
+    metroPlayData.pos = 0.0f;
+    metroPlayData.rate = metronome.pitchRate;
+    metroPlayData.counterMax = kMetroSize - 1;
+    metroPlayData.volumeMultiplier = kLayerVolumeCoef * metronome.volumeFloat * mixer.masterVolumeFloat * gain_;
+    metroPlayData.mixerInMode = MIXER_IN_SEND;   // the metronome is always dry
+    __set_PRIMASK(primask);
+}
+
+bool Controller::metro_tick(uint32_t position_) {
+    /// @brief Custom (after Randomwaves V1.10): the click for one sequencer position. Returns true on every beat
+    /// (bar or beat, clicked or not) so the precount countdown follows the beats whatever the RATE.
+    if (io.sync.slaveMode) return false;
+    if ((position_ % barInterval) == 0) {
+        metro_trigger(false, 1.0f);
+        return true;
+    }
+    const uint8_t r = (metronome.rate <= kMaxMetroRate) ? metronome.rate : kInitialMetroRate;
+    const float beat = 1.0f - 0.0075f * (float)metronome.accent;
+    if ((position_ % measureInterval) == 0) {
+        const uint8_t every = kMetroRateEvery[r];
+        const uint16_t beatInBar = (uint16_t)((position_ % barInterval) / measureInterval);
+        if ((every == 1) || ((every == 2) && metroMainPulse(beatInBar, rhythm.measure))) metro_trigger(true, beat);
+        return true;
+    }
+    const uint8_t div = kMetroRateDiv[r];
+    if ((div > 1) && ((position_ % (measureInterval / div)) == 0)) metro_trigger(true, beat * 0.55f);
+    return false;
+}
+
+void Controller::metro_setActive(uint8_t active_) {
     page_markDirty(PAGE_MIX);   // custom: Mix / Sync page follows the knobs
     /// @brief Sets metronome active state and refreshes dependent UI/global state.
 
     // 1. DATA UPDATE
     // Store active enable state.
-    metronome.active = active_;
+    metronome.active = (active_ <= kMaxMetroMode) ? active_ : kInitialMetroActive;
 
     // 2. UI & GLOBAL REFRESH
     // Refresh Metronome tab data (if visible) and global summary field.
@@ -24010,13 +24207,13 @@ void Controller::metro_setActive(bool active_) {
     }
 }
 
-void Controller::metro_setPrecount(bool precount_) {
+void Controller::metro_setPrecount(uint8_t precount_) {
     page_markDirty(PAGE_MIX);   // custom: Mix / Sync page follows the knobs
     /// @brief Sets metronome precount state and recalculates song interval timing.
 
     // 1. DATA & TIMING UPDATE
     // Store precount state and recompute interval math used by transport.
-    metronome.precount = precount_;
+    metronome.precount = (precount_ <= kMaxMetroPrecount) ? precount_ : kInitialMetroPrecount;
     calculateSongInterval();
 
     // 2. UI & GLOBAL REFRESH
@@ -30413,8 +30610,30 @@ void Controller::mute_afterLoad() {
         Layer& L = layerLibrary[l];
         L.muteBanks = extMuteValid ? (uint8_t)(extMuteBanks[l] & 0x0F) : (L.mute ? 0x0F : 0x00);
         L.mute = bankMuted(l, liveBank);
+        L.soloBanks = 0;   // custom: SOLO isn't saved
     }
+    soloActive = false;
     extMuteValid = false;
+}
+
+void Controller::solo_toggle(uint8_t l_) {
+    /// @brief Custom: SOLO on / off for pad l_ in the bank you're on.
+    if (l_ >= kLayerLibrarySize) return;
+    layerLibrary[l_].soloBanks ^= (uint8_t)(1u << (liveBank & 3));
+    bool any = false;
+    for (uint8_t l = 0; l < kLayerLibrarySize; l++) any = any || (layerLibrary[l].soloBanks != 0);
+    soloActive = any;
+    lcd_drawLayerTab_Style(l_);
+    if (page != PAGE_NONE) page_markDirty(page);
+}
+
+void Controller::solo_clearAll() {
+    /// @brief Custom: every SOLO off (STYLE + CLEAR).
+    for (uint8_t l = 0; l < kLayerLibrarySize; l++) {
+        if (layerLibrary[l].soloBanks) { layerLibrary[l].soloBanks = 0; lcd_drawLayerTab_Style(l); }
+    }
+    soloActive = false;
+    if (page != PAGE_NONE) page_markDirty(page);
 }
 
 void Controller::layerInst_setFill(uint8_t layerNum_, bool fill_) {
@@ -31796,7 +32015,8 @@ void Controller::record() {
             usePrecount = true;
             metronome.precountState = true;
             metronome.precounter = 0;
-            metronome.countDown = rhythm.measure;
+            metronome.countDown = (int8_t)(rhythm.measure * kMetroPrecountBars[metronome.precount]);   // custom: 1 / 2 / 4 bars
+            metronome.precounterMax = barInterval * kMetroPrecountBars[metronome.precount];
 
             // Clear any stale pending hits from a previous precount take.
             for (uint8_t i = 0; i < kLayerLibrarySize; i++) precountPendingBeat[i] = false;
@@ -32320,29 +32540,19 @@ void Controller::processAudioMetronome() {
     // 2. SAMPLE LOOP PROCESSING
     // Fetch PCM data, normalize to float, and mix into output buffer.
     for (uint16_t i = 0; i < I2S_BLOCK_SIZE; i++) {
-        // --- PCM Data Acquisition and Normalization ---
-        // Fetch raw 16-bit PCM data from the metronome library based on measure type
-        int16_t data16Bit = (int16_t)kMetronomeDataLibrary[metroPlayData.sample][metroPlayData.barMeasure][metroPlayData.counter];
-
-        // Convert 16-bit integer to float range [-1.0, 1.0] and apply volume multiplier
-        float dataFloat = (float)data16Bit * NORMALIZE_FACTOR_16BIT;
-        float sample = dataFloat * metroPlayData.volumeMultiplier;
-
-        // Mix the processed sample into the local metronome buffer
-        audioMetronome[i] += sample;
-
-        // --- Playback State Management ---
-        // Advance sample index and stop when end of click sample is reached.
-        if (metroPlayData.counter < metroPlayData.counterMax) {
-            metroPlayData.counter++;
-        } else {
-            // End of sample reached: Reset counter and deactivate metronome trigger
+        // custom: PITCH - read between the samples at metroPlayData.rate
+        const int16_t* src = (const int16_t*)kMetronomeDataLibrary[metroPlayData.sample][metroPlayData.barMeasure];
+        const uint32_t idx = (uint32_t)metroPlayData.pos;
+        if (idx >= metroPlayData.counterMax) {
             metroPlayData.counter = 0;
             metroPlayData.active = false;
-
-            // Terminate processing for the remainder of the block to save CPU cycles
             break;
         }
+        const float fr = metroPlayData.pos - (float)idx;
+        const float a0 = (float)src[idx];
+        const float a1 = (float)src[idx + 1];
+        audioMetronome[i] += (a0 + (a1 - a0) * fr) * NORMALIZE_FACTOR_16BIT * metroPlayData.volumeMultiplier;
+        metroPlayData.pos += metroPlayData.rate;
     }
 }
 
@@ -34216,28 +34426,8 @@ void Controller::interruptPlay() {
         // Handle the "get ready" timeline before normal song playback starts.
 
         if (metronome.precountState) {
-            // Trigger Bar/Measure clicks based on pre-counter position
-            if ((metronome.precounter % barInterval == 0) && (!io.sync.slaveMode)) {
-                // Initialize Bar Click (Higher Pitch/Accent)
-                metroPlayData.active = true;
-                metroPlayData.sample = metronome.sample;
-                metroPlayData.barMeasure = 0;
-                metroPlayData.counter = 0;
-                metroPlayData.counterMax = kMetroSize - 1;
-                metroPlayData.volumeMultiplier = kLayerVolumeCoef * metronome.volumeFloat * mixer.masterVolumeFloat;
-                metroPlayData.mixerInMode = MIXER_IN_SEND;   // custom: the metronome is always dry
-                metronome.countDownFlag = true;
-            } else if ((metronome.precounter % measureInterval == 0) && (!io.sync.slaveMode)) {
-                // Initialize Measure Click (Standard Pitch)
-                metroPlayData.active = true;
-                metroPlayData.sample = metronome.sample;
-                metroPlayData.barMeasure = 1;
-                metroPlayData.counter = 0;
-                metroPlayData.counterMax = kMetroSize - 1;
-                metroPlayData.volumeMultiplier = kLayerVolumeCoef * metronome.volumeFloat * mixer.masterVolumeFloat;
-                metroPlayData.mixerInMode = MIXER_IN_SEND;   // custom: the metronome is always dry
-                metronome.countDownFlag = true;
-            }
+            // custom: bar / beat / RATE clicks (metro_tick); the countdown follows every beat
+            if (metro_tick(metronome.precounter)) metronome.countDownFlag = true;
 
             // Increment pre-count or transition to active playback
             if (metronome.precounter < metronome.precounterMax) {
@@ -34286,23 +34476,9 @@ void Controller::interruptPlay() {
                 io.midi.txStartPending = false;
             }
 
-            // Handle metronome clicks during active recording sessions
-            if ((recordActive) && (metronome.active) && (playInterval != songInterval)) {
-                if ((playInterval % barInterval == 0) && (!io.sync.slaveMode)) {
-                    metroPlayData.active = true;
-                    metroPlayData.sample = metronome.sample;
-                    metroPlayData.barMeasure = 0;
-                    metroPlayData.counter = 0;
-                    metroPlayData.counterMax = kMetroSize - 1;
-                    metroPlayData.volumeMultiplier = kLayerVolumeCoef * metronome.volumeFloat * mixer.masterVolumeFloat;
-                } else if ((playInterval % measureInterval == 0) && (!io.sync.slaveMode)) {
-                    metroPlayData.active = true;
-                    metroPlayData.sample = metronome.sample;
-                    metroPlayData.barMeasure = 1;
-                    metroPlayData.counter = 0;
-                    metroPlayData.counterMax = kMetroSize - 1;
-                    metroPlayData.volumeMultiplier = kLayerVolumeCoef * metronome.volumeFloat * mixer.masterVolumeFloat;
-                }
+            // custom: metronome MODE - RECORD clicks while recording, ALWAYS whenever playing
+            if (((metronome.active == 2) || ((metronome.active == 1) && recordActive)) && (playInterval != songInterval)) {
+                metro_tick(playInterval);
             }
 
             // 3. LAYER BEAT PROCESSING
@@ -34311,7 +34487,7 @@ void Controller::interruptPlay() {
                 Layer& layer = layerLibrary[i];
                 // Custom: slicer drum in SYNC - the loop plays itself, each slice at its own place
                 // in BEATS, whatever the tempo (slices keep their speed; the gaps move).
-                if (layer.sliceSync && slicerOn(i) && !layer.mute && layer.samplePlay && (layer.sliceBeats > 0)) {
+                if (layer.sliceSync && slicerOn(i) && !liveSilent(i) && layer.samplePlay && (layer.sliceBeats > 0)) {
                     const uint32_t L = (uint32_t)layer.sliceBeats * kMeasureInterval;
                     const uint32_t len = layer.sampleLoadedData.sampleSize;
                     const uint32_t pos = playInterval % L;
@@ -34339,7 +34515,7 @@ void Controller::interruptPlay() {
                     // Trigger simple beats at the main beat interval.
                     if ((beat.getFillType() == 0) && (beat.getFillPattern() <= 2) && (beat.getFillTarget() == NULL_FILL_TARGET)) {
                         if (beat.getStartInterval() == playInterval) {
-                            if (!bankMuted(i, beat.getBank()) && bank_samplePlay(i, beat.getBank())) {   // custom: the hit's pad bank (and its own mute)
+                            if (!bankSilent(i, beat.getBank()) && bank_samplePlay(i, beat.getBank())) {   // custom: the hit's pad bank (and its own mute)
                                 switch (beat.getFillPattern()) {
                                     case 0:
                                         fillVolMultiplier = kNumberDataLibrary[100].powMultiplier;
@@ -34356,12 +34532,12 @@ void Controller::interruptPlay() {
                             swingDelayTicks[i] = groove_swingDelay(i, playInterval);   // custom per-drum swing
                             pendingNote[i] = beat.note;                                  // custom Pitch mode note
                             pendingChord[i] = beat.getChord();                           // custom: Notes CHORD
-                            if ((i == pitchLayer) && (page == PAGE_PITCH) && (fillVolMultiplier > 0.0f) && !bankMuted(i, beat.getBank())) pitchPlayNote = beat.note;   // custom: light its pad
+                            if ((i == pitchLayer) && (page == PAGE_PITCH) && (fillVolMultiplier > 0.0f) && !bankSilent(i, beat.getBank())) pitchPlayNote = beat.note;   // custom: light its pad
                             pendingStep[i] = (int16_t)(beat.getStartInterval() / (kMeasureInterval / 4));   // custom: slicer STEP
                             if (beat.getGate() && songInterval) { gateOff[i] = (uint16_t)((playInterval + beat.getGate()) % songInterval); gateArmed[i] = true; }
                             else gateArmed[i] = false;
                             if (fillVolMultiplier > 0.0f) layer_playBank(layer.number, fillVolMultiplier * vel_gain(beat.getVel()), beat.getBank());   // custom: velocity, pad bank
-                            if (beat.hasStack() && !bankMuted(i, beat.getStackBank()) && bank_samplePlay(i, beat.getStackBank()) && (beat.getFillPattern() < 2)) {   // custom: second voice
+                            if (beat.hasStack() && !bankSilent(i, beat.getStackBank()) && bank_samplePlay(i, beat.getStackBank()) && (beat.getFillPattern() < 2)) {   // custom: second voice
                                 const float sm = kNumberDataLibrary[(beat.getFillPattern() == 1) ? 50 : 100].powMultiplier;
                                 playVoice = 1;
                                 layer_playBank(layer.number, sm * vel_gain(beat.getStackVel()), beat.getStackBank());
@@ -34384,13 +34560,13 @@ void Controller::interruptPlay() {
                     else if ((beat.getFillTarget() != NULL_FILL_TARGET) && (playBeatMicroNum != -1)) {
                         BeatMicro& beatMicro = bank.beatFillLibrary[beat.getFillTarget()].beatMicroLibrary[playBeatMicroNum];
                         if (beatMicro.getInterval() == playInterval) {
-                            if (!bankMuted(i, beat.getBank()) && bank_samplePlay(i, beat.getBank()) && ((playBeatMicroNum == 0) || ((playBeatMicroNum != 0) && (layer.fill)))) {
+                            if (!bankSilent(i, beat.getBank()) && bank_samplePlay(i, beat.getBank()) && ((playBeatMicroNum == 0) || ((playBeatMicroNum != 0) && (layer.fill)))) {
                                 fillVolMultiplier = kNumberDataLibrary[beatMicro.getLevel()].powMultiplier;
                                 pendingNote[i] = beat.note;   // custom: rolls keep their note
                                 pendingChord[i] = beat.getChord();   // and their chord
                                 pendingStep[i] = (int16_t)(beat.getStartInterval() / (kMeasureInterval / 4));   // and their slice
                                 if (fillVolMultiplier > 0.0f) layer_playBank(layer.number, fillVolMultiplier * vel_gain(beat.getVel()), beat.getBank());
-                                if (beat.hasStack() && !bankMuted(i, beat.getStackBank()) && bank_samplePlay(i, beat.getStackBank()) && (fillVolMultiplier > 0.0f)) {   // custom: second voice
+                                if (beat.hasStack() && !bankSilent(i, beat.getStackBank()) && bank_samplePlay(i, beat.getStackBank()) && (fillVolMultiplier > 0.0f)) {   // custom: second voice
                                     playVoice = 1;
                                     layer_playBank(layer.number, fillVolMultiplier * vel_gain(beat.getStackVel()), beat.getStackBank());
                                     playVoice = 0;
