@@ -2836,7 +2836,7 @@ void Controller::keyboard_action() {
                                             fillCopy.note = beatRef.note;
                                             fillCopy.bank = beatRef.getBank();
                                             fillCopy.stack = beatRef.stack;
-                                            fillCopy.chord = beatRef.getChord();
+                                            fillCopy.chord = beatRef.stackSpare;   // chord + SYNTH ACCENT / SLIDE / ARP
                                         }
                                     } else {
                                         layerFillCopyKeyFlag = false;
@@ -2870,7 +2870,7 @@ void Controller::keyboard_action() {
                                             pb.note = fillCopy.note;
                                             pb.setBank(fillCopy.bank);
                                             pb.stack = fillCopy.stack;
-                                            pb.setChord(fillCopy.chord);
+                                            pb.stackSpare = fillCopy.chord;
                                             layerSong_setSelectedBeatFill(fillCopy.type, fillCopy.pattern, fillCopy.time, fillCopy.level);
                                             layerSong_refreshData();
                                         }
@@ -10945,7 +10945,7 @@ void Controller::pitch_saveNotes(uint8_t fileNum_) {
     // RWN3: every hit with a note or gate, plus every hit past the 64 the song file can hold.
     auto wantedAt = [](const Bank& bank_, int16_t j_) {
         const Beat& b = bank_.beatLibrary[j_];
-        return b.getActive() && ((b.note != 0) || (b.gate != 0) || b.hasStack() || b.getChord() || (j_ >= (int16_t)kFileBeatsPerBank));   // custom: + stacked sound (RWN4), chord (RWN5)
+        return b.getActive() && ((b.note != 0) || (b.gate != 0) || b.hasStack() || (b.stackSpare != 0) || (j_ >= (int16_t)kFileBeatsPerBank));   // custom: + SYNTH ACCENT / SLIDE / ARP   // custom: + stacked sound (RWN4), chord (RWN5)
     };
     uint16_t n = 0;
     for (uint8_t l = 0; l < kLayerLibrarySize; l++)
@@ -19859,8 +19859,8 @@ void Controller::lcd_drawLayerSongMenu(uint8_t layerNum_) {
     lcd.drawText(kHeaderPattern, kMenuHeaderTextSize, kMenuHeaderX[1], kMenuHeaderY[1]);
     lcd.drawText(kHeaderTiming, kMenuHeaderTextSize, kMenuHeaderX[4], kMenuHeaderY[4]);
     lcd.drawText(kHeaderVelocity, kMenuHeaderTextSize, kMenuHeaderX[5], kMenuHeaderY[5]);
-    lcd.drawText("NOTE      ", kMenuHeaderTextSize, kMenuHeaderX[6], kMenuHeaderY[6]);   // custom
-    lcd.drawText("GATE      ", kMenuHeaderTextSize, kMenuHeaderX[7], kMenuHeaderY[7]);   // custom
+    lcd.drawText("NOTE      ", kMenuHeaderTextSize, kMenuHeaderX[6], kMenuHeaderY[6]);   // custom (ADD on a SYNTH hit: ARP)
+    lcd.drawText("GATE      ", kMenuHeaderTextSize, kMenuHeaderX[7], kMenuHeaderY[7]);   // custom (ADD on a SYNTH hit: ACCENT / SLIDE)
     lcd.drawText("BANK      ", kMenuHeaderTextSize, kMenuHeaderX[2], kMenuHeaderY[2]);   // custom: pad bank of the hit
     layerSong_drawKnob4Header();   // custom: knob 4 - FIT TO TEMPO (turn right); ADD held: QUANTIZE
 
@@ -31089,9 +31089,25 @@ void Controller::layerSong_drawKnob4Header() {
         lcd_setMenuHeaderState(CYAN);
     }
     lcd.drawText(t, 12, kMenuHeaderX[3], kMenuHeaderY[3]);
+    // knobs 7 / 8: NOTE / GATE, or on a SYNTH hit with ADD held ARP / ACCENT + SLIDE
+    if (selectedLayerNum >= 0) {
+        const bool syn = layerSong_synthHit();
+        lcd_setMenuHeaderState((keyboard.shiftKeyPress && syn) ? kThemeAmber : CYAN);
+        lcd.drawText((keyboard.shiftKeyPress && syn) ? "ARP       " : "NOTE      ", kMenuHeaderTextSize, kMenuHeaderX[6], kMenuHeaderY[6]);
+        lcd.drawText((keyboard.shiftKeyPress && syn) ? "ACC/SLIDE " : "GATE      ", kMenuHeaderTextSize, kMenuHeaderX[7], kMenuHeaderY[7]);
+        lcd_drawLayerSong_NoteGateData((uint8_t)selectedLayerNum);
+    }
     if (prot) lcd.setProtect(true, kPageX, kPageY, kPageWidth, kPageHeight);
     lcd.setFont(font);
     lcd.setAlignment(align);
+}
+
+bool Controller::layerSong_synthHit() {
+    /// @brief Custom: the selected hit plays a SYNTH pad bank (its ACCENT / SLIDE / ARP apply).
+    if ((selectedLayerNum < 0) || (selectedLayerNum >= kLayerLibrarySize)) return false;
+    const Bank& bank = layerLibrary[selectedLayerNum].bankLibrary[activeSongBank];
+    if ((selectedBeatNum < 0) || (selectedBeatNum > bank.lastActiveBeatNum)) return synth_on((uint8_t)selectedLayerNum, layerLive[selectedLayerNum]);
+    return synth_on((uint8_t)selectedLayerNum, bank.beatLibrary[selectedBeatNum].getBank());
 }
 
 void Controller::layerSong_cursorMove(int8_t dir_) {
@@ -31565,9 +31581,12 @@ void Controller::lcd_drawLayerSong_NoteGateData(uint8_t layerNum_) {
         if (slicerOn(layerNum_)) {   // custom: slicer drum - the hit's slice
             if (b.note > 0) snprintf(t, sizeof(t), "  SLICE %2d", b.note); else snprintf(t, sizeof(t), "%10s", "BY STEP");
         } else if (b.note) snprintf(t, sizeof(t), "%5s %+3d", nm, b.note); else snprintf(t, sizeof(t), "%10s", nm);
+        const bool synFx = keyboard.shiftKeyPress && synth_on(layerNum_, b.getBank());   // custom: ADD on a SYNTH hit
+        if (synFx) snprintf(t, sizeof(t), "%10s", kSynthArpName[(b.getArpIndex() <= kSynthArpIndexMax) ? b.getArpIndex() : 0]);
         lcd.drawText(t, kMenuDataTextSize, kMenuDataX[6], kMenuDataY[6]);
         const uint16_t g = b.getGate();
-        if (g == 0) snprintf(t, sizeof(t), "%10s", "RING OUT");
+        if (synFx) snprintf(t, sizeof(t), "%10s", kSynthAccentName[b.getAccentSlide()]);
+        else if (g == 0) snprintf(t, sizeof(t), "%10s", "RING OUT");
         else snprintf(t, sizeof(t), "%7u/32", (unsigned)((g + 50) / 100));
         lcd.drawText(t, kMenuDataTextSize, kMenuDataX[7], kMenuDataY[7]);
         // custom: the hit's pad bank, in the bank's colour; EMPTY when that bank has no sound on this pad
@@ -31593,13 +31612,22 @@ void Controller::layerSong_noteKnob(int8_t step_) {
     if ((selectedBeatNum < 0) || (selectedBeatNum > bank.lastActiveBeatNum)) return;
     undo_checkpoint(UNDO_FILL);
     Beat& b = bank.beatLibrary[selectedBeatNum];
+    if (keyboard.shiftKeyPress && synth_on((uint8_t)selectedLayerNum, b.getBank())) {   // custom: ADD on a SYNTH hit = ARP
+        undo_cancelShiftActions();
+        int16_t a = (int16_t)b.getArpIndex() + step_;
+        if (a < 0) a = 0;
+        if (a > kSynthArpIndexMax) a = kSynthArpIndexMax;
+        b.setArpIndex((uint8_t)a);
+        lcd_drawLayerSong_NoteGateData(selectedLayerNum);
+        return;
+    }
     int16_t n = (int16_t)b.note + step_;
     const bool sl = slicerOn((uint8_t)selectedLayerNum);   // custom: slicer drum - 0 = by step, 1-16 = slice
     if (n < (sl ? 0 : -36)) n = sl ? 0 : -36;
     if (n > (sl ? (int16_t)layerLibrary[selectedLayerNum].sliceCount : 36)) n = sl ? layerLibrary[selectedLayerNum].sliceCount : 36;
     b.note = (int8_t)n;
     Layer& layer = layerLibrary[selectedLayerNum];
-    if (!playActive && !layer.mute && layer.samplePlay) {
+    if (!playActive && !layer.mute && bank_samplePlay((uint8_t)selectedLayerNum, b.getBank())) {   // custom: + SYNTH pads, the hit's bank
         pendingNote[selectedLayerNum] = b.note;
         pendingStep[selectedLayerNum] = (int16_t)(b.getStartInterval() / (kMeasureInterval / 4));
         layer_playBeat(selectedLayerNum, vel_gain(b.getVel()));
@@ -31615,6 +31643,15 @@ void Controller::layerSong_gateKnob(int8_t step_) {
     if ((selectedBeatNum < 0) || (selectedBeatNum > bank.lastActiveBeatNum)) return;
     undo_checkpoint(UNDO_FILL);
     Beat& b = bank.beatLibrary[selectedBeatNum];
+    if (keyboard.shiftKeyPress && synth_on((uint8_t)selectedLayerNum, b.getBank())) {   // custom: ADD on a SYNTH hit = ACCENT / SLIDE
+        undo_cancelShiftActions();
+        int16_t a = (int16_t)b.getAccentSlide() + step_;
+        if (a < 0) a = 0;
+        if (a > 3) a = 3;
+        b.setAccentSlide((uint8_t)a);
+        lcd_drawLayerSong_NoteGateData(selectedLayerNum);
+        return;
+    }
     int32_t g = (int32_t)((b.getGate() + 50) / 100) + step_;
     if (g < 0) g = 0;
     if (g > 40) g = 40;
@@ -34817,6 +34854,7 @@ void Controller::interruptPlay() {
                             swingDelayTicks[i] = groove_swingDelay(i, playInterval);   // custom per-drum swing
                             pendingNote[i] = beat.note;                                  // custom Pitch mode note
                             pendingChord[i] = beat.getChord();                           // custom: Notes CHORD
+                            pendingSynth[i] = beat.getSynthFx();                         // custom: SYNTH ACCENT / SLIDE / ARP
                             if ((i == pitchLayer) && (page == PAGE_PITCH) && (fillVolMultiplier > 0.0f) && !bankSilent(i, beat.getBank())) pitchPlayNote = beat.note;   // custom: light its pad
                             pendingStep[i] = (int16_t)(beat.getStartInterval() / (kMeasureInterval / 4));   // custom: slicer STEP
                             if (beat.getGate() && songInterval) { gateOff[i] = (uint16_t)((playInterval + beat.getGate()) % songInterval); gateArmed[i] = true; }
@@ -34831,6 +34869,7 @@ void Controller::interruptPlay() {
                             swingDelayTicks[i] = 0;
                             pendingNote[i] = 0;
                             pendingChord[i] = 0;
+                            pendingSynth[i] = 0;
                             pendingStep[i] = -1;
 
                             // Advance to the next beat index
@@ -34849,6 +34888,7 @@ void Controller::interruptPlay() {
                                 fillVolMultiplier = kNumberDataLibrary[beatMicro.getLevel()].powMultiplier;
                                 pendingNote[i] = beat.note;   // custom: rolls keep their note
                                 pendingChord[i] = beat.getChord();   // and their chord
+                                pendingSynth[i] = (uint8_t)(beat.getSynthFx() & 0x04);   // custom: SYNTH rolls keep ACCENT only
                                 pendingStep[i] = (int16_t)(beat.getStartInterval() / (kMeasureInterval / 4));   // and their slice
                                 if (fillVolMultiplier > 0.0f) layer_playBank(layer.number, fillVolMultiplier * vel_gain(beat.getVel()), beat.getBank());
                                 if (beat.hasStack() && !bankSilent(i, beat.getStackBank()) && bank_samplePlay(i, beat.getStackBank()) && (fillVolMultiplier > 0.0f)) {   // custom: second voice
@@ -34858,6 +34898,7 @@ void Controller::interruptPlay() {
                                 }
                                 pendingNote[i] = 0;
                                 pendingChord[i] = 0;
+                                pendingSynth[i] = 0;
                                 pendingStep[i] = -1;
                             }
 
@@ -36300,8 +36341,12 @@ void Controller::interruptLimitAlert() {
 static SynthSet* const gSynthSet = (SynthSet*)RAM_SYNTH_SET_ADDRESS;
 static SynthSlot* const gSynthSlot = (SynthSlot*)RAM_SYNTH_SLOT_ADDRESS;
 static float* const gSynthPluck = (float*)RAM_SYNTH_PLUCK_ADDRESS;
+// file buffer of the .rws / preset reads and writes: in SDRAM, not internal RAM (RAM_D1 has no room for it).
+// Under 512 bytes, so FatFs copies through its own sector buffer and the SD DMA never touches SDRAM.
+static uint8_t* const gSynthIo = (uint8_t*)(RAM_SYNTH_ADDRESS + 0x1E00);
+static_assert(0x1E00 + 0x200 <= (RAM_SYNTH_PLUCK_ADDRESS - RAM_SYNTH_ADDRESS), "synth file buffer overlaps the PLUCK lines");
 static_assert(kLayerLibrarySize * kPadBankCount * sizeof(SynthSet) <= 0x800, "synth settings overlap the slots");
-static_assert(kLayerLibrarySize * sizeof(SynthSlot) <= 0x1800, "synth slots overlap the PLUCK lines");
+static_assert(kLayerLibrarySize * sizeof(SynthSlot) <= 0x1400, "synth slots overlap the user presets");
 static_assert(RAM_BANKSOUND_ADDRESS + kLayerLibrarySize * kPadBankCount * sizeof(Sound) <= RAM_SYNTH_ADDRESS, "pad banks overlap the synth");
 
 static inline SynthSet& synthSetOf(uint8_t l_, uint8_t b_) { return gSynthSet[(l_ % kLayerLibrarySize) * kPadBankCount + (b_ % kPadBankCount)]; }
@@ -36320,7 +36365,7 @@ void Controller::synth_init() {
     memset((void*)gSynthSlot, 0, kLayerLibrarySize * sizeof(SynthSlot));
     for (uint8_t l = 0; l < kLayerLibrarySize; l++) gSynthSlot[l].v.rng.seed(0x1234567u + (l * 7919u));
     memset((void*)gSynthPluck, 0, kLayerLibrarySize * kPluckLine * sizeof(float));
-    *(volatile uint8_t*)(RAM_SYNTH_ADDRESS + 0x1A00) = 0;   // no presets of your own until the card is read (synth_presetsLoad)
+    *(volatile uint8_t*)(RAM_SYNTH_ADDRESS + 0x1C00) = 0;   // no presets of your own until the card is read (synth_presetsLoad)
 }
 
 void Controller::synth_resetAll() {
@@ -36366,6 +36411,54 @@ void Controller::synth_trigger(uint8_t l_, float gain_, uint8_t b_) {
     if (note > 84) note = 84;
     nt.noteLog2Hz = log2f(65.406f) + ((float)note * (1.0f / 12.0f));   // C2 = 65.4 Hz
     nt.gateSamples = 0;   // the hit's GATE ends the note through synth_release
+
+    // stage 2: the hit's ACCENT / SLIDE / ARP (sequencer hits; pads and MIDI have none)
+    const uint8_t fx = pendingSynth[l_];
+    const bool melodic = (eng >= kSynthDrumEngines);
+    const float samplesPerTick = (60.0f * AUDIO_SAMPLE_RATE) / ((float)((rhythm.tempo > 0) ? rhythm.tempo : 120) * (float)kMeasureInterval);
+    if (fx & 0x04) {   // ACCENT: louder and brighter
+        nt.level *= 1.4f;
+        float add[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+        switch (eng) {
+            case 5: add[1] = 0.15f; break;   // SHAPE
+            case 6: add[1] = 0.20f; break;   // INDEX
+            case 7: add[1] = 0.15f; break;   // DEPTH
+            case 8: add[0] = 0.15f; break;   // FOLD
+            case 9: add[1] = 0.20f; break;   // BRIGHT
+            default: break;
+        }
+        for (uint8_t k = 0; k < 4; k++)
+            if (kSynthEngineLibrary[eng].param[k].type == SPT_PCT) nt.p[k] = (nt.p[k] + add[k] > 1.0f) ? 1.0f : (nt.p[k] + add[k]);
+    }
+    nt.slide = melodic && ((fx & 0x08) != 0);
+    nt.holdSamples = nt.slide ? (uint32_t)(4.0f * kMeasureInterval * samplesPerTick) : 0;   // until the next note, 4 beats at most
+    const uint8_t arpRaw = (uint8_t)((fx >> 4) & 0x07);
+    if (arpRaw > 0) {
+        // the hit's chord (Notes scale) is the pool, 2 octaves for modes 5-7; no chord = the note repeats
+        nt.arpMode = (arpRaw <= 4) ? arpRaw : (uint8_t)(arpRaw - 4);
+        const bool twoOct = (arpRaw >= 5);
+        int8_t offs[4] = {0, 0, 0, 0};
+        const uint8_t c = chord_offsets(pendingNote[l_], pendingChord[l_], offs);
+        uint8_t n = 0;
+        for (uint8_t o = 0; o < (twoOct ? 2 : 1); o++) {
+            nt.arpPool[n++] = (int8_t)(12 * o);
+            for (uint8_t k = 0; (k < c) && (n < 10); k++) nt.arpPool[n++] = (int8_t)(offs[k] + 12 * o);
+        }
+        for (uint8_t a = 1; a < n; a++)   // low to high (the scale may fold a chord note down an octave)
+            for (uint8_t b2 = a; (b2 > 0) && (nt.arpPool[b2 - 1] > nt.arpPool[b2]); b2--) { const int8_t t = nt.arpPool[b2]; nt.arpPool[b2] = nt.arpPool[b2 - 1]; nt.arpPool[b2 - 1] = t; }
+        nt.arpPoolSize = n;
+        // it runs for the hit's GATE, or one beat
+        uint32_t ticks = kMeasureInterval;
+        if (gateArmed[l_] && (songInterval > 0)) ticks = (uint32_t)(((uint32_t)gateOff[l_] + songInterval - playInterval) % songInterval);
+        if (ticks == 0) ticks = kMeasureInterval;
+        const uint32_t stepTicks = (fx & 0x80) ? (kMeasureInterval / 8) : (kMeasureInterval / 4);   // 1/32 or 1/16
+        uint32_t steps = ticks / stepTicks;
+        if (steps < 1) steps = 1;
+        if (steps > 64) steps = 64;
+        nt.arpSteps = (uint8_t)steps;
+        nt.stepSamples = (uint32_t)((float)stepTicks * samplesPerTick);
+        if (nt.stepSamples < 64) nt.stepSamples = 64;
+    }
     // MIDI out velocity, as a sample hit
     {
         int16_t mv = (gain_ > 0.0001f) ? (int16_t)(127.0f + 4.0f * 20.0f * log10f(gain_) + 0.5f) : 1;
@@ -36451,10 +36544,30 @@ bool Controller::synth_render(uint8_t i_, float* out_) {
     SynthVoice v;   // working copy on the interrupt stack (16 KB reserved): SDRAM is not cached
     memcpy(&v, (const void*)&S.v, sizeof(v));
 
-    // 1. NOTE REQUEST: a sounding note first fades out in ~1 ms (engine, parameters and level change at once)
+    // 1. NOTE REQUEST: a sounding note first fades out in ~1 ms (engine, parameters and level change at once);
+    // after a SLIDE note the next note of the same engine glides in instead (no new attack)
     if (S.pending) {
         const bool sounding = v.active && (v.stage != SENV_OFF) && (v.env > 1.0e-3f);
-        if (!sounding) {
+        const bool legato = sounding && v.slideOut && (v.stage != SENV_RELEASE) && (S.note.engine == v.engine) && !v.declick;
+        if (legato) {
+            SynthNote nt;
+            const uint32_t primask = __get_PRIMASK();
+            __disable_irq();
+            memcpy(&nt, (const void*)&S.note, sizeof(nt));
+            S.pending = 0;
+            S.release = 0;
+            __set_PRIMASK(primask);
+            v.hzTarget = exp2f(nt.noteLog2Hz);
+            v.baseHz = v.hzTarget;
+            v.glideK = blockCoef(kSynthSlideMs * 0.33f);
+            v.level = nt.level * kSynthLevelCoef;
+            v.lvl = v.level;
+            v.slideOut = nt.slide;
+            v.holdLeft = nt.holdSamples;
+            v.arpSteps = 0;
+            if (v.slideOut) { if (v.stage != SENV_ATTACK) v.stage = SENV_HOLD; }
+            else if (v.stage == SENV_HOLD) { v.stage = SENV_DECAY; v.decExp = 1.0f; v.decU = 0.0f; v.decPeak = v.env; }
+        } else if (!sounding) {
             SynthNote nt;
             const uint32_t primask = __get_PRIMASK();   // the sequencer interrupt may publish a newer note meanwhile
             __disable_irq();
@@ -36477,6 +36590,21 @@ bool Controller::synth_render(uint8_t i_, float* out_) {
             v.decDu = 1.0f / v.decaySamples;
             v.relMul = decayMul(6.0f);
             v.gateLeft = nt.gateSamples;
+            v.baseHz = v.hz;
+            v.hzTarget = v.hz;
+            v.glideK = 0.0f;
+            v.slideOut = nt.slide;
+            v.holdLeft = nt.holdSamples;
+            v.arpMode = nt.arpMode;
+            v.arpPoolSize = (nt.arpPoolSize >= 1) ? nt.arpPoolSize : 1;
+            for (uint8_t k = 0; k < 10; k++) v.arpPool[k] = nt.arpPool[k];
+            v.arpSteps = (nt.arpMode > 0) ? nt.arpSteps : 0;
+            v.arpStep = 0;
+            v.stepLen = nt.stepSamples;
+            v.stepLeft = nt.stepSamples;
+            v.stepGate = (uint32_t)((float)nt.stepSamples * 0.7f);
+            v.arpRnd = (uint32_t)(nt.noteLog2Hz * 1000.0f) * 2654435761u + 1u;
+            if (v.arpSteps > 0) v.gateLeft = v.stepGate;
             const float A = v.p[0], B = v.p[1], C = v.p[2], D = v.p[3];
             switch (v.engine) {
                 case 0:   // KICK
@@ -36536,7 +36664,9 @@ bool Controller::synth_render(uint8_t i_, float* out_) {
     // GATE end / pad let go, MUTE or SOLO of another pad: release now
     if (S.release || bankSilent(i_, v.bank)) {
         S.release = 0;
-        if ((v.stage == SENV_ATTACK) || (v.stage == SENV_DECAY)) {
+        v.arpSteps = 0;
+        v.slideOut = false;
+        if ((v.stage == SENV_ATTACK) || (v.stage == SENV_DECAY) || (v.stage == SENV_HOLD)) {
             v.stage = SENV_RELEASE;
             v.relMul = decayMul(30.0f);
         }
@@ -36567,10 +36697,42 @@ bool Controller::synth_render(uint8_t i_, float* out_) {
         }
     }
 
+    // SLIDE: the pitch glides per block
+    if (v.glideK > 0.0f) {
+        v.hz += v.glideK * (v.hzTarget - v.hz);
+        if (fabsf(v.hzTarget - v.hz) < (v.hzTarget * 1.0e-4f)) { v.hz = v.hzTarget; v.glideK = 0.0f; }
+    }
     float A = v.p[0], B = v.p[1], C = v.p[2], D = v.p[3];
-    const float hz = v.hz;
+    float hz = v.hz;
     const float lvl = v.lvl;
     for (uint16_t n = 0; n < kN; n++) {
+        // ARP: the next note of the hit
+        if (v.arpSteps > 1) {
+            if (v.stepLeft > 0) v.stepLeft--;
+            if ((v.stepLeft == 0) && ((uint8_t)(v.arpStep + 1) < v.arpSteps)) {
+                v.arpStep++;
+                v.stepLeft = v.stepLen;
+                const uint8_t ps = v.arpPoolSize, k = v.arpStep;
+                int8_t semi = 0;
+                switch (v.arpMode) {
+                    case 1: semi = v.arpPool[k % ps]; break;
+                    case 2: semi = v.arpPool[ps - 1 - (k % ps)]; break;
+                    case 3: {
+                        const uint8_t period = (ps > 1) ? (uint8_t)((2 * ps) - 2) : 1;
+                        const uint8_t q = (uint8_t)(k % period);
+                        semi = v.arpPool[(q < ps) ? q : (period - q)];
+                    } break;
+                    default:
+                        v.arpRnd = (v.arpRnd * 1664525u) + 1013904223u;
+                        semi = v.arpPool[(v.arpRnd >> 24) % ps];
+                        break;
+                }
+                v.hz = v.baseHz * exp2f((float)semi * (1.0f / 12.0f));
+                hz = v.hz;
+                synthStart(v, line);
+                v.gateLeft = ((uint8_t)(v.arpStep + 1) < v.arpSteps) ? v.stepGate : 0;
+            }
+        }
         if (v.gateLeft > 0) {
             if (--v.gateLeft == 0) v.stage = SENV_RELEASE;
         }
@@ -36579,8 +36741,11 @@ bool Controller::synth_render(uint8_t i_, float* out_) {
                 v.env += v.attInc;
                 if (v.env >= 1.0f) {
                     v.env = 1.0f;
-                    v.stage = SENV_DECAY;
+                    v.stage = v.slideOut ? SENV_HOLD : SENV_DECAY;
                 }
+                break;
+            case SENV_HOLD:   // SLIDE: full level until the next note glides in (or the time is up)
+                if ((v.holdLeft > 0) && (--v.holdLeft == 0)) v.stage = SENV_RELEASE;
                 break;
             case SENV_DECAY:
                 v.decExp *= v.decMul;
@@ -36724,8 +36889,9 @@ bool Controller::synth_render(uint8_t i_, float* out_) {
     }
     for (uint8_t k = 0; k < 4; k++) v.p[k] += dP[k] * kN;
 
-    // 3. END OF THE NOTE
-    if (v.stage == SENV_OFF) {
+    // 3. END OF THE NOTE (an arpeggio waits for its next step even when a step has died out)
+    const bool arpWaits = (v.arpSteps > 1) && ((uint8_t)(v.arpStep + 1) < v.arpSteps);
+    if ((v.stage == SENV_OFF) && !arpWaits) {
         v.declick = false;
         v.active = false;
         v.env = 0.0f;
@@ -36922,7 +37088,7 @@ void Controller::synth_save(bool kit_, uint8_t num_) {
     f_close(&sd.file);
     if (!any) { f_unlink(path); return; }
     if (f_open(&sd.file, path, FA_WRITE | FA_CREATE_ALWAYS) != FR_OK) return;
-    static uint8_t rec[sizeof(SynthSet)] __attribute__((aligned(32)));
+    uint8_t* const rec = gSynthIo;   // custom: SDRAM, not RAM_D1
     memcpy(rec, "RWS1", 4);
     f_write(&sd.file, rec, 4, &sd.byteswritten);
     for (uint8_t l = 0; l < kLayerLibrarySize; l++)
@@ -36940,7 +37106,7 @@ void Controller::synth_load(bool kit_, uint8_t num_) {
     synth_resetAll();
     f_close(&sd.file);
     if (f_open(&sd.file, path, FA_READ) != FR_OK) return;
-    static uint8_t rec[sizeof(SynthSet)] __attribute__((aligned(32)));
+    uint8_t* const rec = gSynthIo;   // custom: SDRAM, not RAM_D1
     if ((f_read(&sd.file, rec, 4, &sd.bytesread) == FR_OK) && (sd.bytesread == 4) && (memcmp(rec, "RWS1", 4) == 0)) {
         for (uint8_t l = 0; l < kLayerLibrarySize; l++)
             for (uint8_t b = 0; b < kPadBankCount; b++) {
@@ -37013,9 +37179,10 @@ static const uint8_t kSynthFactoryCount = (uint8_t)(sizeof(kSynthFactory) / size
 static const uint8_t kSynthUserMax = 20;
 
 // your own presets in SDRAM (after the slots): count + records
-#define RAM_SYNTH_USER_ADDRESS                      (RAM_SYNTH_ADDRESS + 0x1A00)
+#define RAM_SYNTH_USER_ADDRESS                      (RAM_SYNTH_ADDRESS + 0x1C00)
 static_assert(RAM_SYNTH_SLOT_ADDRESS + kLayerLibrarySize * sizeof(SynthSlot) <= RAM_SYNTH_USER_ADDRESS, "synth slots overlap the user presets");
-static_assert(RAM_SYNTH_USER_ADDRESS + 4 + kSynthUserMax * sizeof(SynthPreset) <= RAM_SYNTH_PLUCK_ADDRESS, "user presets overlap the PLUCK lines");
+static_assert(RAM_SYNTH_USER_ADDRESS + 4 + kSynthUserMax * sizeof(SynthPreset) <= RAM_SYNTH_ADDRESS + 0x1E00, "user presets overlap the synth file buffer");
+static_assert(5 + 20 * 19 <= 0x200, "preset file larger than the synth file buffer");
 static volatile uint8_t* const gSynthUserCount = (volatile uint8_t*)RAM_SYNTH_USER_ADDRESS;
 static SynthPreset* const gSynthUser = (SynthPreset*)(RAM_SYNTH_USER_ADDRESS + 4);
 static int16_t gSynthPresetSel = -1;   // the preset shown (combined list: factory, then your own); -1 = none yet
@@ -37036,8 +37203,9 @@ void Controller::synth_presetsLoad() {
     *gSynthUserCount = 0;
     f_close(&sd.file);
     if (f_open(&sd.file, kSynthUserPath, FA_READ) != FR_OK) return;
-    static uint8_t buf[4 + 20 * 19] __attribute__((aligned(32)));
-    if ((f_read(&sd.file, buf, sizeof(buf), &sd.bytesread) == FR_OK) && (sd.bytesread >= 5) && (memcmp(buf, "RWU1", 4) == 0)) {
+    uint8_t* const buf = gSynthIo;   // custom: SDRAM, not RAM_D1
+    const uint32_t bufSize = 4 + 20 * 19;
+    if ((f_read(&sd.file, buf, bufSize, &sd.bytesread) == FR_OK) && (sd.bytesread >= 5) && (memcmp(buf, "RWU1", 4) == 0)) {
         uint8_t n = buf[4];
         if (n > kSynthUserMax) n = kSynthUserMax;
         if ((uint32_t)(5 + n * sizeof(SynthPreset)) > sd.bytesread) n = (uint8_t)((sd.bytesread - 5) / sizeof(SynthPreset));
@@ -37054,7 +37222,7 @@ void Controller::synth_presetsLoad() {
 }
 
 void Controller::synth_presetsSave() {
-    static uint8_t buf[5 + 20 * 19] __attribute__((aligned(32)));
+    uint8_t* const buf = gSynthIo;   // custom: SDRAM, not RAM_D1
     const uint8_t n = (*gSynthUserCount <= kSynthUserMax) ? *gSynthUserCount : kSynthUserMax;
     memcpy(buf, "RWU1", 4);
     buf[4] = n;

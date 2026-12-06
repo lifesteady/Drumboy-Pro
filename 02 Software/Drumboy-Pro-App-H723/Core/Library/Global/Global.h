@@ -2471,7 +2471,7 @@ const uint16_t kPageMfpWidth                        = 61;
 const uint16_t kPageMfpHeight                       = 11;
 
 // Shown on the boot screen so it's always clear which build is running.
-const char kFirmwareBootText[]                      = "[ CUSTOM FW V4.12 | ANALYZING SDCARD ]";
+const char kFirmwareBootText[]                      = "[ CUSTOM FW V4.13 | ANALYZING SDCARD ]";
 
 const uint8_t kMinSwing                             = 50;
 const uint8_t kMaxSwing                             = 75;
@@ -7655,7 +7655,9 @@ struct Beat {
                                                            //         [15:12] 16 - velocity (0 = full, so old songs play full)
     uint8_t stack                                   = 0;   // custom: a second sound on this hit (second voice):
                                                            //         [7] on, [5:4] its pad bank, [3:0] its velocity - 1
-    uint8_t stackSpare                              = 0;   // custom: [1:0] Notes chord (0 none, 1 TRIAD, 2 7TH, 3 9TH)
+    uint8_t stackSpare                              = 0;   // custom: [1:0] Notes chord (0 none, 1 TRIAD, 2 7TH, 3 9TH),
+                                                           //         SYNTH pads: [2] ACCENT, [3] SLIDE, [6:4] ARP (0 off, 1 UP, 2 DOWN,
+                                                           //         3 UP-DOWN, 4 RANDOM, 5-7 UP / DOWN / UP-DOWN over 2 octaves), [7] ARP 1/32
 
     bool hasStack() const noexcept { return (stack & 0x80) != 0; }
     uint8_t getStackBank() const noexcept { return (uint8_t)((stack >> 4) & 0x03); }
@@ -7664,6 +7666,18 @@ struct Beat {
     void clearStack() noexcept { stack = 0; }
     uint8_t getChord() const noexcept { return (uint8_t)(stackSpare & 0x03); }   // custom: Notes chord
     void setChord(uint8_t c_) noexcept { stackSpare = (uint8_t)((stackSpare & 0xFC) | (c_ & 0x03)); }
+    // custom: SYNTH pad hits (Global/Synth.h)
+    uint8_t getSynthFx() const noexcept { return (uint8_t)(stackSpare & 0xFC); }
+    uint8_t getAccentSlide() const noexcept { return (uint8_t)((stackSpare >> 2) & 0x03); }   // 0 -, 1 ACCENT, 2 SLIDE, 3 both
+    void setAccentSlide(uint8_t v_) noexcept { stackSpare = (uint8_t)((stackSpare & 0xF3) | ((v_ & 0x03) << 2)); }
+    uint8_t getArpIndex() const noexcept {   // the ARP knob's list: 0 OFF, then each mode at 1/16 and 1/32
+        const uint8_t m = (uint8_t)((stackSpare >> 4) & 0x07);
+        return (m == 0) ? 0 : (uint8_t)((m * 2) - ((stackSpare & 0x80) ? 0 : 1));
+    }
+    void setArpIndex(uint8_t i_) noexcept {
+        const uint8_t m = (uint8_t)((i_ + 1) / 2), fast = ((i_ > 0) && ((i_ % 2) == 0)) ? 0x80 : 0x00;
+        stackSpare = (uint8_t)((stackSpare & 0x0F) | ((m & 0x07) << 4) | fast);
+    }
 
     // custom: velocity 1..16 and gate length share the gate field (no extra memory)
     uint16_t getGate() const noexcept { return gate & 0x0FFF; }

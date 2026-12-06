@@ -893,7 +893,8 @@ class Controller {
     bool strumFlip = false;                                             // UP-DOWN: the next chord goes the other way
     uint32_t strumRng = 0x9E3779B9u;                                    // RANDOM order and looser timing
     uint32_t strum_rand();
-    uint8_t pendingChord[kLayerLibrarySize] = {0};                      // custom: chord for the hit being triggered
+    uint8_t pendingChord[kLayerLibrarySize] = {0};
+    uint8_t pendingSynth[kLayerLibrarySize] = {0};                      // custom: the hit's SYNTH ACCENT / SLIDE / ARP bits (Beat::getSynthFx)                      // custom: chord for the hit being triggered
     int16_t pitch_degNote(int16_t d_);
     uint8_t pitch_chordNow();
     uint8_t chord_offsets(int8_t root_, uint8_t size_, int8_t* offs_);
@@ -1306,6 +1307,7 @@ class Controller {
     uint32_t addReleaseTick = 0;
     bool pageSwap = false;   // custom: a menu change about to open another page - closing the old one skips the lanes redraw   // custom: when ADD was let go (FIT TO TEMPO ignores knob 4 just after ADD + knob 4)
     void layerSong_drawKnob4Header();
+    bool layerSong_synthHit();
     bool songAddTap = false;
     uint32_t songAddTick = 0;
     float song_grid() const;
