@@ -3015,25 +3015,25 @@ void Controller::keyboard_action() {
 
                             case KEY_FILTER_0:
                                 // Custom: pressing FILTER 1 again while in its menu toggles the Filter page.
-                                if (!alertFlag) (menu == FILTER_0_MENU) ? page_toggle(PAGE_FILTER_0) : filter_select(0);
+                                if (!alertFlag) { if (menu == FILTER_0_MENU) page_toggle(PAGE_FILTER_0); else { filter_select(0); page_open(PAGE_FILTER_0); } }   // custom: one press opens the page (as V1.10), again = the lanes
                                 break;
 
                             case KEY_FILTER_1:
-                                if (!alertFlag) (menu == FILTER_1_MENU) ? page_toggle(PAGE_FILTER_1) : filter_select(1);
+                                if (!alertFlag) { if (menu == FILTER_1_MENU) page_toggle(PAGE_FILTER_1); else { filter_select(1); page_open(PAGE_FILTER_1); } }   // custom: one press opens the page (as V1.10), again = the lanes
                                 break;
 
                             case KEY_EQ:
                                 // Custom: pressing EQ again while in its menu toggles the EQ page.
-                                if (!alertFlag) (menu == EQ_MENU) ? page_toggle(PAGE_EQ) : eq_select();
+                                if (!alertFlag) { if (menu == EQ_MENU) page_toggle(PAGE_EQ); else { eq_select(); page_open(PAGE_EQ); } }   // custom: one press opens the page (as V1.10), again = the lanes
                                 break;
 
                             case KEY_EFFECT_0:
                                 // Custom: pressing EFFECT 1 again while in its menu toggles the Effect page.
-                                if (!alertFlag) (menu == EFFECT_0_MENU) ? page_toggle(PAGE_EFFECT_0) : effect_select(0);
+                                if (!alertFlag) { if (menu == EFFECT_0_MENU) page_toggle(PAGE_EFFECT_0); else { effect_select(0); page_open(PAGE_EFFECT_0); } }   // custom: one press opens the page (as V1.10), again = the lanes
                                 break;
 
                             case KEY_EFFECT_1:
-                                if (!alertFlag) (menu == EFFECT_1_MENU) ? page_toggle(PAGE_EFFECT_1) : effect_select(1);
+                                if (!alertFlag) { if (menu == EFFECT_1_MENU) page_toggle(PAGE_EFFECT_1); else { effect_select(1); page_open(PAGE_EFFECT_1); } }   // custom: one press opens the page (as V1.10), again = the lanes
                                 break;
 
                             case KEY_REVERB:
@@ -3041,7 +3041,8 @@ void Controller::keyboard_action() {
                                     // Custom: first press opens the Reverb menu; pressing it again
                                     // swaps the song grid for the Reverb page (and back).
                                     // custom: ... then once more for the Echo page, and once more back to the song
-                                    if (menu != REVERB_MENU) reverb_select();
+                                    // custom: one press opens the Reverb page straight away (as V1.10)
+                                    if (menu != REVERB_MENU) { reverb_select(); page_open(PAGE_REVERB); }
                                     else if (page == PAGE_REVERB) { echoKnobsDrawn = false; page_open(PAGE_ECHO); }
                                     else if (page == PAGE_ECHO) {
                                         page_close();
@@ -9314,10 +9315,10 @@ void Controller::main_renderColumn(uint16_t col_, uint16_t row0_, uint16_t rows_
     // custom: HITS grid cursor - a bar under the expanded lane, one grid cell wide
     bool curCol = false;
     if ((menu == LAYER_SONG_MENU) && (mainExpanded >= 0) && (songInterval > 0)) {
-        const uint16_t k = song_cellOf(hitCursor);
-        uint32_t c1 = song_cellStart((uint32_t)k + 1);
+        // from the selected hit (or the empty cell's start), one cell long - so it moves with the hit
+        uint32_t c1 = (uint32_t)hitCursor + (uint32_t)(song_grid() + 0.5f);
         if (c1 > songInterval) c1 = songInterval;
-        curCol = (tCol >= song_cellStart(k)) && (tNext <= c1) && (tCol < c1);
+        curCol = (tNext > hitCursor) && (tNext <= c1);   // starts in the column the hit is drawn in
     }
 
     // ruler
@@ -30804,7 +30805,7 @@ void Controller::layerSong_select(uint8_t layerNum_, uint8_t bankNum_) {
         // Default to first beat when bank has content; otherwise keep no selection.
         (layerLibrary[selectedLayerNum].bankLibrary[bankNum_].lastActiveBeatNum != -1) ? selectedBeatNum = 0 : selectedBeatNum = -1;
         // custom: the grid cursor starts on that hit (an empty lane: the first cell)
-        hitCursor = (selectedBeatNum == 0) ? song_cellStart(song_cellOf(layerLibrary[selectedLayerNum].bankLibrary[bankNum_].beatLibrary[0].getStartInterval())) : 0;
+        hitCursor = (selectedBeatNum == 0) ? layerLibrary[selectedLayerNum].bankLibrary[bankNum_].beatLibrary[0].getStartInterval() : 0;
 
         // 4. UI TRANSITION & RENDER
         // Animate and redraw Layer Song menu widgets.
@@ -31021,7 +31022,10 @@ void Controller::layerSong_cursorChanged() {
     const Bank& bank = layerLibrary[selectedLayerNum].bankLibrary[activeSongBank];
     if ((selectedBeatNum >= 0) && (selectedBeatNum <= bank.lastActiveBeatNum) && (selectedBeatNum != b)) lcd_drawBeat(selectedLayerNum, activeSongBank, selectedBeatNum, false);
     selectedBeatNum = (int8_t)b;
-    if (b >= 0) lcd_drawBeat(selectedLayerNum, activeSongBank, (uint8_t)b, true);
+    if (b >= 0) {
+        lcd_drawBeat(selectedLayerNum, activeSongBank, (uint8_t)b, true);
+        hitCursor = bank.beatLibrary[b].getStartInterval();   // the cursor sits under the hit itself (off-grid too)
+    }
     layerSong_refreshData();
 }
 
@@ -31042,8 +31046,8 @@ void Controller::layerSong_cursorFollow() {
     if (hitCursor >= songInterval) hitCursor = 0;
     const Bank& bank = layerLibrary[selectedLayerNum].bankLibrary[activeSongBank];
     if ((selectedBeatNum < 0) || (selectedBeatNum > bank.lastActiveBeatNum)) return;
-    const uint16_t k = song_cellOf(bank.beatLibrary[selectedBeatNum].getStartInterval());
-    if (k != song_cellOf(hitCursor)) hitCursor = song_cellStart(k);
+    // exactly under the hit, so it moves with every nudge (with QUANTIZE OFF too, where a nudge is a tiny step)
+    hitCursor = bank.beatLibrary[selectedBeatNum].getStartInterval();
 }
 
 void Controller::layerSong_beatJump(bool right_) {
@@ -31065,7 +31069,7 @@ void Controller::layerSong_beatJump(bool right_) {
     if ((selectedBeatNum >= 0) && (selectedBeatNum <= last) && (selectedBeatNum != t)) lcd_drawBeat(selectedLayerNum, activeSongBank, selectedBeatNum, false);
     selectedBeatNum = (int8_t)t;
     lcd_drawBeat(selectedLayerNum, activeSongBank, (uint8_t)t, true);
-    hitCursor = song_cellStart(song_cellOf(bank.beatLibrary[t].getStartInterval()));
+    hitCursor = bank.beatLibrary[t].getStartInterval();
     layerSong_refreshData();
 }
 
@@ -31117,7 +31121,7 @@ void Controller::layerSong_deleteAtCursor() {
     }
     layerSong_calculatePlayBeatNum(l, activeSongBank, playInterval);
     if ((selectedBeatNum >= 0) && (selectedBeatNum <= bank.lastActiveBeatNum)) {
-        hitCursor = song_cellStart(song_cellOf(bank.beatLibrary[selectedBeatNum].getStartInterval()));
+        hitCursor = bank.beatLibrary[selectedBeatNum].getStartInterval();
         lcd_drawBeat(l, activeSongBank, (uint8_t)selectedBeatNum, true);
     }
     layerSong_refreshData();
