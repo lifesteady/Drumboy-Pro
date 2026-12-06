@@ -21259,8 +21259,9 @@ void Controller::page_drawMix() {
         lcd.drawText("MIX / SYNC", 10, 30, 133);
         lcd.setForeColor(kThemeLine);
         lcd.drawHLine(30, 177, 900);
-        static const char* const tips[] = {"LEFT/RIGHT: SELECT", "+/-: CHANGE", "ADD + +/-: PPQN / MIDI CHANNEL", "CENTER: ON/OFF", "MIXER: BACK TO ROUTE"};
-        page_drawTips(tips, 5, 422);
+        static const char* const tips[] = {"LEFT/RIGHT: SELECT", "+/-: CHANGE", "ADD + +/-: PPQN / MIDI CHANNEL", "CENTER: ON/OFF",
+                                           "HOLD ADD: KNOB 1 RATE, KNOB 3 PITCH, KNOB 4 ACCENT", "MIXER: BACK TO ROUTE"};   // custom: the metronome's ADD layer
+        page_drawTips(tips, 6, 422);
     }
     mix_item(mixSel, lab, val, &lv);
     snprintf(text, sizeof(text), "%s   %s", lab, val);
