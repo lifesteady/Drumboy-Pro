@@ -76,7 +76,7 @@ struct alignas(4) SynthSet {
     uint8_t attack;                                 // kSynthTimeMs index
     uint8_t decay;
     uint8_t param[kSynthEngineTotal][4];            // A-D of every engine (each keeps its own)
-    uint8_t spare[4];
+    uint8_t spare[4];                               // [0] factory preset + 1 while unedited (lane name), 0 = none
 };
 static_assert(sizeof(SynthSet) == 48, "SynthSet is a file record");
 

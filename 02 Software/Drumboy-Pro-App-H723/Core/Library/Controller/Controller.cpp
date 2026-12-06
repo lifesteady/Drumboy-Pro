@@ -9204,6 +9204,7 @@ uint32_t Controller::main_laneKey(uint8_t lane_) {
     uint32_t h = 2166136261u;
     auto mix = [&h](uint32_t v) { h ^= v; h *= 16777619u; };
     mix((uint32_t)(uint8_t)bank.lastActiveBeatNum);
+    mix(synth_laneSig(lane_));   // custom: the pad's SYNTH (label)
     for (int16_t j = 0; j <= bank.lastActiveBeatNum; j++) {
         mix(bank.beatLibrary[j].data);
         mix(((uint32_t)bank.beatLibrary[j].startInterval << 16) | bank.beatLibrary[j].endInterval);
@@ -9481,7 +9482,10 @@ void Controller::main_drawLabels(uint8_t lane_) {
     for (int8_t k = 11; (k >= 0) && (name[k] == ' '); k--) name[k] = 0;
     const char* nm = name;
     while (*nm == ' ') nm++;
-    const bool empty = (*nm == 0) || (*nm == '-');
+    char synDetail[40];
+    const bool syn = synth_laneName(lane_, name, sizeof(name), synDetail, sizeof(synDetail));   // custom: SYNTH pad
+    if (syn) nm = name;
+    const bool empty = !syn && ((*nm == 0) || (*nm == '-'));
     char num[4];
     snprintf(num, sizeof(num), "%02u", lane_ + 1);
     auto mfp = [&](uint16_t yy) {
@@ -9504,7 +9508,8 @@ void Controller::main_drawLabels(uint8_t lane_) {
         lcd.setFont(FONT_07x09);
         lcd.setForeColor(kThemeInk);
         char line[40];
-        if (L.samplePlay) {
+        if (syn) snprintf(line, sizeof(line), "%s", synDetail);   // custom
+        else if (L.samplePlay) {
             char smp[kFileNameSize + 1] = {0};
             strncpy(smp, L.sampleLoadedData.nameLong, kFileNameSize);
             char* dot = strrchr(smp, '.'); if (dot) *dot = 0;
@@ -9528,17 +9533,18 @@ void Controller::main_drawLabels(uint8_t lane_) {
         lcd.setSpacing(1);
         lcd.setForeColor(empty ? kThemeLine : (L.mute ? kThemeMid : kThemeInk));
         const char* shown = empty ? "------" : nm;
-        const bool spTag = !empty && (L.resolution == kLayerResolutionSp1200);   // custom: SP tag after a shorter name
-        const uint8_t maxCh = spTag ? 7 : 10;
+        const bool spTag = !empty && !syn && (L.resolution == kLayerResolutionSp1200);   // custom: SP tag after a shorter name
+        const uint8_t maxCh = (spTag || syn) ? 7 : 10;   // custom: SYN tag too
         lcd.drawText(shown, strlen(shown) > maxCh ? maxCh : strlen(shown), 62, ty);
-        if (spTag) {
-            lcd.setForeColor(L.mute ? kThemeMid : kThemeAccent);
-            lcd.fillRect(143, ty - 1, 24, 16);
+        if (spTag || syn) {
+            const RGB16Color tagCol = L.mute ? kThemeMid : (syn ? kThemeAmber : kThemeAccent);
+            lcd.setForeColor(tagCol);
+            lcd.fillRect(syn ? 137 : 143, ty - 1, syn ? 30 : 24, 16);
             lcd.setFont(FONT_07x09);
             lcd.setSpacing(1);
             lcd.setForeColor(BLACK);
-            lcd.setBackColor(L.mute ? kThemeMid : kThemeAccent);
-            lcd.drawText("SP", 2, 148, ty + 3);
+            lcd.setBackColor(tagCol);
+            lcd.drawText(syn ? "SYN" : "SP", syn ? 3 : 2, syn ? 140 : 148, ty + 3);
             lcd.setBackColor(bg);
         }
         mfp(y + (h - 9) / 2);
@@ -36952,7 +36958,7 @@ void Controller::synth_knob(uint8_t k_, int8_t dir_) {
         case 0: {   // SAMPLE / engine
             const bool wasOn = synth_on(l, b);
             changed = step(s.engine, 0, kSynthEngineTotal, dir_);
-            if (changed) synthPut(l, b, s);
+            if (changed) { s.spare[0] = 0; synthPut(l, b, s); }
             if (changed && wasOn) synth_release(l);
             if (changed) pageFullRedraw = true;
         } break;
@@ -36968,6 +36974,7 @@ void Controller::synth_knob(uint8_t k_, int8_t dir_) {
         } break;
     }
     if (!changed) return;
+    s.spare[0] = 0;   // edited: the lane shows the engine
     synthPut(l, b, s);
     synth_drawKnobs();
     page_markDirty(PAGE_SYNTH);
@@ -37262,6 +37269,7 @@ void Controller::synth_presetApply(int16_t i_) {
     s.attack = (p.attack <= kSynthMaxAttack) ? p.attack : 0;
     s.decay = ((p.decay >= kSynthMinDecay) && (p.decay <= kSynthMaxDecay)) ? p.decay : kSynthDefaultDecay;
     for (uint8_t k = 0; k < 4; k++) s.param[p.engine][k] = (p.p[k] <= kSynthEngineLibrary[p.engine].param[k].max) ? p.p[k] : kSynthEngineLibrary[p.engine].param[k].def;
+    s.spare[0] = (i_ < kSynthFactoryCount) ? (uint8_t)(i_ + 1) : 0;   // the lane shows a factory preset's name
     synthPut(l, b, s);
     gSynthPresetSel = i_;
     pageFullRedraw = true;
@@ -37351,4 +37359,31 @@ void Controller::synth_drawPresetLine() {
     lcd.clearRect(30, 300, 470, 12);
     lcd.setForeColor(kThemeAmber);
     lcd.drawText(text, strlen(text), 30, 302);
+}
+
+uint32_t Controller::synth_laneSig(uint8_t l_) {
+    /// @brief Custom: what the lane label of pad l_ shows of its SYNTH (the bank you're on), for the lane key.
+    if (l_ >= kLayerLibrarySize) return 0;
+    const uint8_t b = layerLive[l_];
+    SynthSet s;
+    synthGet(l_, b, s);
+    if ((s.engine < 1) || (s.engine > kSynthEngineTotal)) return 0;
+    return 0x53000000u | ((uint32_t)b << 20) | ((uint32_t)s.engine << 12) | ((uint32_t)s.spare[0] << 4) ^ s.pitch;
+}
+
+bool Controller::synth_laneName(uint8_t l_, char* out_, uint8_t n_, char* detail_, uint8_t dn_) {
+    /// @brief Custom: lane label of a SYNTH pad (the bank you're on): the factory preset while unedited, else the
+    /// engine; detail line "SYNTH ENGINE  PITCH C4". False for a SAMPLE pad.
+    if (l_ >= kLayerLibrarySize) return false;
+    SynthSet s;
+    synthGet(l_, layerLive[l_], s);
+    if ((s.engine < 1) || (s.engine > kSynthEngineTotal)) return false;
+    const uint8_t eng = (uint8_t)(s.engine - 1);
+    const uint8_t pi = s.spare[0];
+    if ((pi >= 1) && (pi <= kSynthFactoryCount) && (kSynthFactory[pi - 1].engine == eng)) snprintf(out_, n_, "%s", kSynthFactory[pi - 1].name);
+    else snprintf(out_, n_, "%s", kSynthEngineLibrary[eng].name);
+    char nn[8];
+    synthNoteName((s.pitch <= kSynthPitchMax) ? s.pitch : kSynthDefaultPitch, nn, sizeof(nn));
+    snprintf(detail_, dn_, "SYNTH %s  PITCH %s", kSynthEngineLibrary[eng].name, nn);
+    return true;
 }

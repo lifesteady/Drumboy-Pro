@@ -665,6 +665,8 @@ class Controller {
     bool spKnobsDrawn = false;
     // Custom: SYNTH pads (after Randomwaves V1.10) - Global/Synth.h, settings and voices in SDRAM
     bool synth_on(uint8_t l_, uint8_t b_);
+    uint32_t synth_laneSig(uint8_t l_);                                 // custom: lane key part (engine, preset, pitch)
+    bool synth_laneName(uint8_t l_, char* out_, uint8_t n_, char* detail_, uint8_t dn_);   // custom: lane label of a SYNTH pad
     void synth_init();
     void synth_resetAll();
     void synth_trigger(uint8_t l_, float gain_, uint8_t b_);
