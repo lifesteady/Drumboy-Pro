@@ -108,6 +108,7 @@ struct SynthNote {
     int8_t arpPool[10];                             // semitones above the note, low to high
     uint32_t stepSamples;                           // one ARP note
     uint32_t holdSamples;                           // SLIDE: hold at most this long
+    uint32_t delaySamples;                          // STRUM: wait this long before starting (counted down by the audio)
 };
 const char kSynthArpName[15][11]                    = {"OFF", "UP", "UP 32", "DOWN", "DOWN 32", "UP-DOWN", "U-D 32", "RANDOM", "RAND 32",
                                                        "UP 2OCT", "UP 2O 32", "DOWN 2OCT", "DOWN 2O 32", "U-D 2OCT", "U-D 2O 32"};
@@ -210,7 +211,7 @@ struct SynthSlot {
 // After the pad banks (RAM_BANKSOUND_ADDRESS, static_assert in Controller.cpp), before the images (0xC0FB9640).
 #define RAM_SYNTH_ADDRESS                           0xC0FA0000
 #define RAM_SYNTH_SET_ADDRESS                       RAM_SYNTH_ADDRESS                                // 10 pads x 4 banks x 48
-#define RAM_SYNTH_SLOT_ADDRESS                      (RAM_SYNTH_ADDRESS + 0x800)                     // 10 slots (to + 0x1C00)
+#define RAM_SYNTH_SLOT_ADDRESS                      (RAM_SYNTH_ADDRESS + 0x800)                     // 10 slots (to + 0x1E00)
 #define RAM_SYNTH_PLUCK_ADDRESS                     (RAM_SYNTH_ADDRESS + 0x2000)                    // 10 x 2048 floats = 80 KB
 const uint32_t kSynthRegionEnd                      = RAM_SYNTH_PLUCK_ADDRESS + (10u * kPluckLine * 4u);
 // CHORD voices: a shared pool for the other notes of a synth chord (the pad's own voice plays the root), in the free

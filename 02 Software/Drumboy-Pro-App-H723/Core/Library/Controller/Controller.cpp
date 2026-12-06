@@ -36364,7 +36364,7 @@ static SynthSet* const gSynthSet = (SynthSet*)RAM_SYNTH_SET_ADDRESS;
 static SynthSlot* const gSynthSlot = (SynthSlot*)RAM_SYNTH_SLOT_ADDRESS;
 static float* const gSynthPluck = (float*)RAM_SYNTH_PLUCK_ADDRESS;
 static_assert(kLayerLibrarySize * kPadBankCount * sizeof(SynthSet) <= 0x800, "synth settings overlap the slots");
-static_assert(kLayerLibrarySize * sizeof(SynthSlot) <= 0x1400, "synth slots overlap the user presets");
+static_assert(kLayerLibrarySize * sizeof(SynthSlot) <= 0x1600, "synth slots overlap the user presets");
 static_assert(RAM_BANKSOUND_ADDRESS + kLayerLibrarySize * kPadBankCount * sizeof(Sound) <= RAM_SYNTH_ADDRESS, "pad banks overlap the synth");
 
 static volatile uint8_t* const gPoolOwner = (volatile uint8_t*)RAM_SYNTH_POOL_ADDRESS;   // [0..5] pad (0xFF none), [8] next to take
@@ -36396,7 +36396,7 @@ void Controller::synth_init() {
     memset((void*)gSynthSlot, 0, kLayerLibrarySize * sizeof(SynthSlot));
     for (uint8_t l = 0; l < kLayerLibrarySize; l++) gSynthSlot[l].v.rng.seed(0x1234567u + (l * 7919u));
     memset((void*)gSynthPluck, 0, kLayerLibrarySize * kPluckLine * sizeof(float));
-    *(volatile uint8_t*)(RAM_SYNTH_ADDRESS + 0x1C00) = 0;
+    *(volatile uint8_t*)(RAM_SYNTH_ADDRESS + 0x1E00) = 0;
     // CHORD pool
     memset((void*)gPoolSlot, 0, kSynthChordVoices * sizeof(SynthSlot));
     for (uint8_t p = 0; p < kSynthChordVoices; p++) { gPoolOwner[p] = 0xFF; gPoolSlot[p].v.rng.seed(0x9E3779B9u + (p * 104729u)); }
@@ -36513,6 +36513,26 @@ void Controller::synth_trigger(uint8_t l_, float gain_, uint8_t b_) {
         chordN = chord_offsets(pendingNote[l_], pendingChord[l_], chordOffs);
         if (chordN > 0) nt.level *= 0.62f;
     }
+    // STRUM (Notes ADD + knob 7 / 8): when each note starts, as chord_spawn does for samples. Tone 0 is the root.
+    uint32_t strumAt[5] = {0, 0, 0, 0, 0};
+    const uint8_t strumMs = kStrumMs[(pitchStrum < kStrumCount) ? pitchStrum : 0];
+    if ((chordN > 0) && (strumMs > 0)) {
+        const float gapTicks = (float)strumMs * (float)rhythm.tempo / 75.0f;   // 800 ticks a beat
+        uint8_t order[5] = {0, 1, 2, 3, 4};   // order[p] = tone played p-th
+        const uint8_t cnt = (uint8_t)(chordN + 1);
+        uint8_t mode = (pitchStrumOrder < kStrumOrderCount) ? pitchStrumOrder : STRUM_UP;
+        if (mode == STRUM_ALT) { mode = strumFlip ? STRUM_DOWN : STRUM_UP; strumFlip = !strumFlip; }
+        if (mode == STRUM_DOWN) for (uint8_t q = 0; q < cnt; q++) order[q] = (uint8_t)(cnt - 1 - q);
+        if (mode == STRUM_RANDOM) for (uint8_t q = cnt - 1; q > 0; q--) { const uint8_t r = (uint8_t)(strum_rand() % (q + 1)); const uint8_t x = order[q]; order[q] = order[r]; order[r] = x; }
+        float tAcc = 0.0f;
+        for (uint8_t q = 0; q < cnt; q++) {
+            strumAt[order[q]] = (uint32_t)((tAcc * samplesPerTick) + 0.5f);
+            float g = gapTicks;
+            if (mode == STRUM_RANDOM) g *= 0.55f + 0.9f * (float)(strum_rand() % 1000) / 1000.0f;   // looser: 55-145% gaps
+            tAcc += g;
+        }
+    }
+    nt.delaySamples = strumAt[0];
     const uint32_t primask = __get_PRIMASK();
     __disable_irq();
     memcpy((void*)&gSynthSlot[l_].note, &nt, sizeof(nt));
@@ -36528,6 +36548,7 @@ void Controller::synth_trigger(uint8_t l_, float gain_, uint8_t b_) {
         SynthNote cn = nt;
         cn.noteLog2Hz += (float)chordOffs[k] * (1.0f / 12.0f);
         cn.slide = false;
+        cn.delaySamples = strumAt[k + 1];
         memcpy((void*)&gPoolSlot[use].note, &cn, sizeof(cn));
         gPoolOwner[use] = l_;
         gPoolSlot[use].release = 0;
@@ -36623,9 +36644,19 @@ bool Controller::synth_renderSlot(void* slot_, float* line, uint8_t i_, bool own
     SynthVoice v;   // working copy on the interrupt stack (16 KB reserved): SDRAM is not cached
     memcpy(&v, (const void*)&S.v, sizeof(v));
 
+    // 0. STRUM: a waiting note counts down first (the voice goes on sounding meanwhile)
+    bool strumWait = false;
+    if (S.pending) {
+        const uint32_t d = S.note.delaySamples;
+        if (d > 0) {
+            S.note.delaySamples = (d > kN) ? (d - kN) : 0;
+            strumWait = true;
+        }
+    }
+
     // 1. NOTE REQUEST: a sounding note first fades out in ~1 ms (engine, parameters and level change at once);
     // after a SLIDE note the next note of the same engine glides in instead (no new attack)
-    if (S.pending) {
+    if (S.pending && !strumWait) {
         const bool sounding = v.active && (v.stage != SENV_OFF) && (v.env > 1.0e-3f);
         const bool legato = sounding && v.slideOut && (v.stage != SENV_RELEASE) && (S.note.engine == v.engine) && !v.declick;
         if (legato) {
@@ -37272,7 +37303,7 @@ static const uint8_t kSynthFactoryCount = (uint8_t)(sizeof(kSynthFactory) / size
 static const uint8_t kSynthUserMax = 20;
 
 // your own presets in SDRAM (after the slots): count + records
-#define RAM_SYNTH_USER_ADDRESS                      (RAM_SYNTH_ADDRESS + 0x1C00)
+#define RAM_SYNTH_USER_ADDRESS                      (RAM_SYNTH_ADDRESS + 0x1E00)   // 404 bytes, before the PLUCK lines (+ 0x2000)
 static_assert(RAM_SYNTH_SLOT_ADDRESS + kLayerLibrarySize * sizeof(SynthSlot) <= RAM_SYNTH_USER_ADDRESS, "synth slots overlap the user presets");
 static_assert(RAM_SYNTH_USER_ADDRESS + 4 + kSynthUserMax * sizeof(SynthPreset) <= RAM_SYNTH_PLUCK_ADDRESS, "user presets overlap the PLUCK lines");
 static volatile uint8_t* const gSynthUserCount = (volatile uint8_t*)RAM_SYNTH_USER_ADDRESS;
