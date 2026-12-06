@@ -36351,6 +36351,13 @@ static_assert(kLayerLibrarySize * kPadBankCount * sizeof(SynthSet) <= 0x800, "sy
 static_assert(kLayerLibrarySize * sizeof(SynthSlot) <= 0x1400, "synth slots overlap the user presets");
 static_assert(RAM_BANKSOUND_ADDRESS + kLayerLibrarySize * kPadBankCount * sizeof(Sound) <= RAM_SYNTH_ADDRESS, "pad banks overlap the synth");
 
+static volatile uint8_t* const gPoolOwner = (volatile uint8_t*)RAM_SYNTH_POOL_ADDRESS;   // [0..5] pad (0xFF none), [8] next to take
+static SynthSlot* const gPoolSlot = (SynthSlot*)RAM_SYNTH_POOL_SLOT_ADDRESS;
+static float* const gPoolPluck = (float*)RAM_SYNTH_POOL_PLUCK_ADDRESS;
+static_assert(RAM_SYNTH_POOL_SLOT_ADDRESS + kSynthChordVoices * sizeof(SynthSlot) <= RAM_SYNTH_POOL_PLUCK_ADDRESS, "chord slots overlap their PLUCK lines");
+static_assert(RAM_SYNTH_POOL_PLUCK_ADDRESS + kSynthChordVoices * kPluckLine * 4u <= SDRAM_END_ADDRESS, "chord voices past the end of SDRAM");
+static_assert(RAM_SYNTH_POOL_ADDRESS >= 0xC0FF2EA4, "chord voices overlap the screen images");
+
 static inline SynthSet& synthSetOf(uint8_t l_, uint8_t b_) { return gSynthSet[(l_ % kLayerLibrarySize) * kPadBankCount + (b_ % kPadBankCount)]; }
 // SDRAM is Device memory here: a record is edited in RAM and moved whole, so the compiler never merges byte
 // accesses into an unaligned one on SDRAM (the V4.11-4.13 boot crash). synth_on reads a single byte.
@@ -36373,7 +36380,12 @@ void Controller::synth_init() {
     memset((void*)gSynthSlot, 0, kLayerLibrarySize * sizeof(SynthSlot));
     for (uint8_t l = 0; l < kLayerLibrarySize; l++) gSynthSlot[l].v.rng.seed(0x1234567u + (l * 7919u));
     memset((void*)gSynthPluck, 0, kLayerLibrarySize * kPluckLine * sizeof(float));
-    *(volatile uint8_t*)(RAM_SYNTH_ADDRESS + 0x1C00) = 0;   // no presets of your own until the card is read (synth_presetsLoad)
+    *(volatile uint8_t*)(RAM_SYNTH_ADDRESS + 0x1C00) = 0;
+    // CHORD pool
+    memset((void*)gPoolSlot, 0, kSynthChordVoices * sizeof(SynthSlot));
+    for (uint8_t p = 0; p < kSynthChordVoices; p++) { gPoolOwner[p] = 0xFF; gPoolSlot[p].v.rng.seed(0x9E3779B9u + (p * 104729u)); }
+    gPoolOwner[8] = 0;
+    memset((void*)gPoolPluck, 0, kSynthChordVoices * kPluckLine * sizeof(float));   // no presets of your own until the card is read (synth_presetsLoad)
 }
 
 void Controller::synth_resetAll() {
@@ -36384,6 +36396,7 @@ void Controller::synth_resetAll() {
         for (uint8_t b = 0; b < kPadBankCount; b++) synthPut(l, b, d);
         gSynthSlot[l].release = 1;
     }
+    for (uint8_t p = 0; p < kSynthChordVoices; p++) gPoolSlot[p].release = 1;
 }
 
 void Controller::synth_trigger(uint8_t l_, float gain_, uint8_t b_) {
@@ -36476,11 +36489,34 @@ void Controller::synth_trigger(uint8_t l_, float gain_, uint8_t b_) {
         if (mv > 127) mv = 127;
         midiTxVel[l_] = (uint8_t)mv;
     }
+    // CHORD (no ARP): the other notes of the hit's chord (Notes scale) on the shared CHORD voices, the root on the
+    // pad's own voice; each note a little quieter so a chord sits with single notes
+    int8_t chordOffs[4] = {0, 0, 0, 0};
+    uint8_t chordN = 0;
+    if ((nt.arpMode == 0) && (pendingChord[l_] > 0)) {
+        chordN = chord_offsets(pendingNote[l_], pendingChord[l_], chordOffs);
+        if (chordN > 0) nt.level *= 0.62f;
+    }
     const uint32_t primask = __get_PRIMASK();
     __disable_irq();
     memcpy((void*)&gSynthSlot[l_].note, &nt, sizeof(nt));
     gSynthSlot[l_].release = 0;
     gSynthSlot[l_].pending = 1;
+    for (uint8_t p = 0; p < kSynthChordVoices; p++) if (gPoolOwner[p] == l_) gPoolSlot[p].release = 1;   // the pad's last chord ends
+    for (uint8_t k = 0; k < chordN; k++) {
+        // a free CHORD voice, else one of this pad's (its last chord), else the next in turn
+        int8_t use = -1;
+        for (uint8_t p = 0; (p < kSynthChordVoices) && (use < 0); p++) if (!gPoolSlot[p].pending && !gPoolSlot[p].v.active) use = (int8_t)p;
+        for (uint8_t p = 0; (p < kSynthChordVoices) && (use < 0); p++) if ((gPoolOwner[p] == l_) && !gPoolSlot[p].pending) use = (int8_t)p;
+        if (use < 0) { use = (int8_t)(gPoolOwner[8] % kSynthChordVoices); gPoolOwner[8] = (uint8_t)((use + 1) % kSynthChordVoices); }
+        SynthNote cn = nt;
+        cn.noteLog2Hz += (float)chordOffs[k] * (1.0f / 12.0f);
+        cn.slide = false;
+        memcpy((void*)&gPoolSlot[use].note, &cn, sizeof(cn));
+        gPoolOwner[use] = l_;
+        gPoolSlot[use].release = 0;
+        gPoolSlot[use].pending = 1;
+    }
     // the lane's routing comes from its active hit: a synth-only pad needs it set (processAudioLanes)
     BeatPlayData& aBD = layerPlayData[l_].activeBeatPlayData;
     if (!aBD.active) aBD.mixerInMode = layerLibrary[l_].mixerInMode;
@@ -36490,7 +36526,9 @@ void Controller::synth_trigger(uint8_t l_, float gain_, uint8_t b_) {
 
 void Controller::synth_release(uint8_t l_) {
     /// @brief The hit's GATE ended (or the pad was let go): the synth note of that pad releases.
-    if (l_ < kLayerLibrarySize) gSynthSlot[l_].release = 1;
+    if (l_ >= kLayerLibrarySize) return;
+    gSynthSlot[l_].release = 1;
+    for (uint8_t p = 0; p < kSynthChordVoices; p++) if (gPoolOwner[p] == l_) gPoolSlot[p].release = 1;   // and its chord notes
 }
 
 namespace {
@@ -36546,11 +36584,26 @@ ALWAYSINLINE float synthDriveOs(SynthVoice& v_, float y_, float mix_) {
 }  // namespace
 
 bool Controller::synth_render(uint8_t i_, float* out_) {
-    /// @brief Audio interrupt: one block of pad i_'s synth voice into out_ (overwritten). False when silent.
+    /// @brief Audio interrupt: one block of pad i_'s synth - its own voice and its CHORD notes - into out_
+    /// (overwritten). False when silent.
+    bool any = synth_renderSlot(&gSynthSlot[i_], gSynthPluck + ((uint32_t)i_ * kPluckLine), i_, true, out_);
+    for (uint8_t p = 0; p < kSynthChordVoices; p++) {
+        if (gPoolOwner[p] != i_) continue;
+        if (!gPoolSlot[p].pending && !gPoolSlot[p].v.active) continue;
+        float tmp[I2S_BLOCK_SIZE];
+        if (!synth_renderSlot(&gPoolSlot[p], gPoolPluck + ((uint32_t)p * kPluckLine), i_, false, tmp)) continue;
+        if (!any) { memcpy(out_, tmp, sizeof(tmp)); any = true; }
+        else for (uint16_t n = 0; n < I2S_BLOCK_SIZE; n++) out_[n] += tmp[n];
+    }
+    return any;
+}
+
+bool Controller::synth_renderSlot(void* slot_, float* line, uint8_t i_, bool own_, float* out_) {
+    /// @brief Audio interrupt: one block of one voice (a pad's own or a CHORD voice playing for pad i_) into out_
+    /// (overwritten). False when silent.
     using namespace dsp;
-    SynthSlot& S = gSynthSlot[i_];
+    SynthSlot& S = *(SynthSlot*)slot_;
     if (!S.pending && !S.v.active) return false;
-    float* line = gSynthPluck + ((uint32_t)i_ * kPluckLine);
     SynthVoice v;   // working copy on the interrupt stack (16 KB reserved): SDRAM is not cached
     memcpy(&v, (const void*)&S.v, sizeof(v));
 
@@ -36906,7 +36959,7 @@ bool Controller::synth_render(uint8_t i_, float* out_) {
         v.declick = false;
         v.active = false;
         v.env = 0.0f;
-        io.midi.txTriggerNoteOff[i_] = true;
+        if (own_) io.midi.txTriggerNoteOff[i_] = true;
     }
     memcpy((void*)&S.v, &v, sizeof(v));
     return true;

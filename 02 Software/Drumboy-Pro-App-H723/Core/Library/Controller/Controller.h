@@ -672,6 +672,7 @@ class Controller {
     void synth_trigger(uint8_t l_, float gain_, uint8_t b_);
     void synth_release(uint8_t l_);
     bool synth_render(uint8_t i_, float* out_);
+    bool synth_renderSlot(void* slot_, float* line_, uint8_t pad_, bool own_, float* out_);   // custom: one voice (pad or CHORD pool)
     bool padPlayable(uint8_t l_) { return layerLibrary[l_].samplePlay || synth_on(l_, layerLive[l_]); }
     void synth_knob(uint8_t k_, int8_t dir_);
     void synth_drawKnobs();

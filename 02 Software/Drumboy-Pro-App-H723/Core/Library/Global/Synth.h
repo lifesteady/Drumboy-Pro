@@ -213,6 +213,12 @@ struct SynthSlot {
 #define RAM_SYNTH_SLOT_ADDRESS                      (RAM_SYNTH_ADDRESS + 0x800)                     // 10 slots (to + 0x1C00)
 #define RAM_SYNTH_PLUCK_ADDRESS                     (RAM_SYNTH_ADDRESS + 0x2000)                    // 10 x 2048 floats = 80 KB
 const uint32_t kSynthRegionEnd                      = RAM_SYNTH_PLUCK_ADDRESS + (10u * kPluckLine * 4u);
+// CHORD voices: a shared pool for the other notes of a synth chord (the pad's own voice plays the root), in the free
+// SDRAM after the screen images (0xC0FF2EA4 - 0xC0FFFFF0, Global.h): a header, the slots, then their PLUCK lines.
+const uint8_t kSynthChordVoices                     = 6;
+#define RAM_SYNTH_POOL_ADDRESS                      0xC0FF2EB0                                      // just after the images (0xC0FF2EA4)
+#define RAM_SYNTH_POOL_SLOT_ADDRESS                 (RAM_SYNTH_POOL_ADDRESS + 0x20)                 // header: owners, next
+#define RAM_SYNTH_POOL_PLUCK_ADDRESS                0xC0FF3C00                                      // 6 x 2048 floats = 48 KB, to 0xC0FFFC00
 static_assert(kSynthRegionEnd <= 0xC0FB9640, "synth SDRAM overlaps the images");
 
 #endif
