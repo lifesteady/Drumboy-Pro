@@ -2984,7 +2984,7 @@ void Controller::keyboard_action() {
                                         // otherwise the last pad you played.
                                         if ((selectedLayerNum >= 0) && (selectedLayerNum < kLayerLibrarySize)) pitchLayer = (uint8_t)selectedLayerNum;
                                         else if (lastPadLayer < kLayerLibrarySize) pitchLayer = lastPadLayer;
-                                        if (menu != IO_MENU) io_select();
+                                        if (menu != IO_MENU) { pageSwap = true; io_select(); pageSwap = false; }   // custom: no lanes flash
                                         page_open(PAGE_PITCH);
                                         lcd_drawMenuLabel(IO_MENU, -1);
                                     }
@@ -3011,32 +3011,32 @@ void Controller::keyboard_action() {
                                 // and I/O keys can be given new jobs.
                                 if (!alertFlag) {
                                     // custom: ROUTE -> MIX / SYNC page -> ROUTE (Sync settings live on the Mix / Sync page)
-                                    if (menu == MIXER_MENU) { metro_select(); if (kMainView) { mixSel = 0; page_open(PAGE_MIX); } }
-                                    else mixer_select();
+                                    if (menu == MIXER_MENU) { pageSwap = kMainView; metro_select(); pageSwap = false; if (kMainView) { mixSel = 0; page_open(PAGE_MIX); } }
+                                    else { pageSwap = kMainView; mixer_select(); pageSwap = false; }   // custom: straight to the Routing page
                                 }
                                 break;
 
                             case KEY_FILTER_0:
                                 // Custom: pressing FILTER 1 again while in its menu toggles the Filter page.
-                                if (!alertFlag) { if (menu == FILTER_0_MENU) page_toggle(PAGE_FILTER_0); else { filter_select(0); page_open(PAGE_FILTER_0); } }   // custom: one press opens the page (as V1.10), again = the lanes
+                                if (!alertFlag) { if (menu == FILTER_0_MENU) page_toggle(PAGE_FILTER_0); else { pageSwap = true; filter_select(0); pageSwap = false; page_open(PAGE_FILTER_0); } }   // custom: one press opens the page (as V1.10), again = the lanes
                                 break;
 
                             case KEY_FILTER_1:
-                                if (!alertFlag) { if (menu == FILTER_1_MENU) page_toggle(PAGE_FILTER_1); else { filter_select(1); page_open(PAGE_FILTER_1); } }   // custom: one press opens the page (as V1.10), again = the lanes
+                                if (!alertFlag) { if (menu == FILTER_1_MENU) page_toggle(PAGE_FILTER_1); else { pageSwap = true; filter_select(1); pageSwap = false; page_open(PAGE_FILTER_1); } }   // custom: one press opens the page (as V1.10), again = the lanes
                                 break;
 
                             case KEY_EQ:
                                 // Custom: pressing EQ again while in its menu toggles the EQ page.
-                                if (!alertFlag) { if (menu == EQ_MENU) page_toggle(PAGE_EQ); else { eq_select(); page_open(PAGE_EQ); } }   // custom: one press opens the page (as V1.10), again = the lanes
+                                if (!alertFlag) { if (menu == EQ_MENU) page_toggle(PAGE_EQ); else { pageSwap = true; eq_select(); pageSwap = false; page_open(PAGE_EQ); } }   // custom: one press opens the page (as V1.10), again = the lanes
                                 break;
 
                             case KEY_EFFECT_0:
                                 // Custom: pressing EFFECT 1 again while in its menu toggles the Effect page.
-                                if (!alertFlag) { if (menu == EFFECT_0_MENU) page_toggle(PAGE_EFFECT_0); else { effect_select(0); page_open(PAGE_EFFECT_0); } }   // custom: one press opens the page (as V1.10), again = the lanes
+                                if (!alertFlag) { if (menu == EFFECT_0_MENU) page_toggle(PAGE_EFFECT_0); else { pageSwap = true; effect_select(0); pageSwap = false; page_open(PAGE_EFFECT_0); } }   // custom: one press opens the page (as V1.10), again = the lanes
                                 break;
 
                             case KEY_EFFECT_1:
-                                if (!alertFlag) { if (menu == EFFECT_1_MENU) page_toggle(PAGE_EFFECT_1); else { effect_select(1); page_open(PAGE_EFFECT_1); } }   // custom: one press opens the page (as V1.10), again = the lanes
+                                if (!alertFlag) { if (menu == EFFECT_1_MENU) page_toggle(PAGE_EFFECT_1); else { pageSwap = true; effect_select(1); pageSwap = false; page_open(PAGE_EFFECT_1); } }   // custom: one press opens the page (as V1.10), again = the lanes
                                 break;
 
                             case KEY_REVERB:
@@ -3045,7 +3045,7 @@ void Controller::keyboard_action() {
                                     // swaps the song grid for the Reverb page (and back).
                                     // custom: ... then once more for the Echo page, and once more back to the song
                                     // custom: one press opens the Reverb page straight away (as V1.10)
-                                    if (menu != REVERB_MENU) { reverb_select(); page_open(PAGE_REVERB); }
+                                    if (menu != REVERB_MENU) { pageSwap = true; reverb_select(); pageSwap = false; page_open(PAGE_REVERB); }
                                     else if (page == PAGE_REVERB) { echoKnobsDrawn = false; page_open(PAGE_ECHO); }
                                     else if (page == PAGE_ECHO) {
                                         page_close();
@@ -5935,6 +5935,7 @@ void Controller::page_close(bool toStock_) {
     if (kMainView && !toStock_ && !wasMain) {
         page = PAGE_MAIN;            // protection stays on; just redraw the main screen
         pageFullRedraw = true;
+        if (pageSwap) { pageDirty = true; return; }   // custom: another page opens straight after - no flash of the lanes (if none does, the loop draws them)
         page_draw();
         return;
     }
