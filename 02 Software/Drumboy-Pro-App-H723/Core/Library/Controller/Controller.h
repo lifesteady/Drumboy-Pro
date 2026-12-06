@@ -663,6 +663,20 @@ class Controller {
     uint8_t extMuteBanks[kLayerLibrarySize] = {0};
     // custom: SP page (RESOLUTION = SP-1200) and the file extension area
     bool spKnobsDrawn = false;
+    // Custom: SYNTH pads (after Randomwaves V1.10) - Global/Synth.h, settings and voices in SDRAM
+    bool synth_on(uint8_t l_, uint8_t b_);
+    void synth_init();
+    void synth_resetAll();
+    void synth_trigger(uint8_t l_, float gain_, uint8_t b_);
+    void synth_release(uint8_t l_);
+    bool synth_render(uint8_t i_, float* out_);
+    bool padPlayable(uint8_t l_) { return layerLibrary[l_].samplePlay || synth_on(l_, layerLive[l_]); }
+    void synth_knob(uint8_t k_, int8_t dir_);
+    void synth_drawKnobs();
+    void page_drawSynth();
+    void synth_save(bool kit_, uint8_t num_);
+    void synth_load(bool kit_, uint8_t num_);
+    bool synthKnobsDrawn = false;
     int8_t spShownDrum = -1;
     void sp_watch();
     void sp_knob(uint8_t enc_, int8_t dir_);

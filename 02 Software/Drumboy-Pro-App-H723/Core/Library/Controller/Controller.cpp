@@ -1,4 +1,5 @@
 #include "Controller.h"
+#include "Synth.h"   // custom: SYNTH pads (after Randomwaves V1.10)
 
 // Custom: POLY ring-out voices live in the D2 RAM, next to the SD card's DMA buffer (24 of its
 // 32 KB). Not DTCM: the extra reverbs fill that from 0x20000000 (see RAM_VERB_ENGINE_ADDRESS).
@@ -273,6 +274,7 @@ void Controller::initialize() {
     // Initialize timing base and DSP modules with startup defaults.
     dwt_initialize();  // High-resolution microsecond timing for profiling
     memset(gPolyTailRaw, 0, sizeof(gPolyTailRaw));   // custom: POLY voices start silent
+    synth_init();   // custom: SYNTH pads (SDRAM)
     memset(gFileSlotState, FILE_NONE, sizeof(gFileSlotState));   // custom: slot map
     memset(gKitSlotState, FILE_NONE, sizeof(gKitSlotState));
     memset(gSlotMapDrawn, 0xFF, sizeof(gSlotMapDrawn));
@@ -666,7 +668,7 @@ void Controller::update() {
                 const uint8_t v = (uint8_t)(1 + (mv * 15 + 63) / 127);
 
                 // Trigger audio if layer is active and unmuted
-                if ((mv > 0) && (!liveSilent(layerNum)) && (layer.samplePlay))
+                if ((mv > 0) && (!liveSilent(layerNum)) && padPlayable(layerNum))   // custom: + SYNTH pads
                     layer_playBeat(layerNum, vel_gain(v));
 
                 // Write note to the current sequencer step if Recording is enabled
@@ -1883,14 +1885,14 @@ void Controller::keyboard_action() {
                                 page_markDirty(PAGE_GROOVE);
                                 lcd_drawRhythm_GrooveData();
                                 Layer& layer = layerLibrary[layerNum];
-                                if ((!liveSilent(layerNum)) && (layer.samplePlay)) layer_playBeat(layerNum, 1.0f);
+                                if ((!liveSilent(layerNum)) && (padPlayable(layerNum))) layer_playBeat(layerNum, 1.0f);
                             }
                         } else if ((page == PAGE_LFO) && (menu == LFO_MENU) && (!alertFlag)) {
                             // Custom: on the LFO page a pad adds/removes that drum on the target row.
                             // The drum still sounds (so you hear what you picked) but nothing is recorded.
                             lfo_toggleTarget(layerNum);
                             Layer& layer = layerLibrary[layerNum];
-                            if ((!liveSilent(layerNum)) && (layer.samplePlay)) layer_playBeat(layerNum, 1.0f);
+                            if ((!liveSilent(layerNum)) && (padPlayable(layerNum))) layer_playBeat(layerNum, 1.0f);
                         } else if (padBankKeyPress && !alertFlag) {
                             // custom: KNOB + pad 1-4 = bank A-D
                             padBankKeyUsed = true;
@@ -1906,7 +1908,7 @@ void Controller::keyboard_action() {
                             // sequencer repeats it on every following grid line while the pad is held.
                             Layer& layer = layerLibrary[layerNum];
                             const uint8_t v = vel_pad();
-                            if ((!liveSilent(layerNum)) && (layer.samplePlay)) layer_playBeat(layerNum, vel_gain(v));
+                            if ((!liveSilent(layerNum)) && (padPlayable(layerNum))) layer_playBeat(layerNum, vel_gain(v));
                             const float step = noteRepeat_step();
                             int32_t idx = (int32_t)((float)playInterval / step + 0.5f);
                             int32_t at = (int32_t)((float)idx * step + 0.5f);
@@ -1924,7 +1926,7 @@ void Controller::keyboard_action() {
                             Layer& layer = layerLibrary[layerNum];
                             lastPadLayer = layerNum;   // custom: Notes mode opens on this drum
                             const uint8_t v = vel_pad();   // custom: PAD VELOCITY + HUMANIZE
-                            if ((!liveSilent(layerNum)) && (layer.samplePlay)) layer_playBeat(layerNum, vel_gain(v));
+                            if ((!liveSilent(layerNum)) && (padPlayable(layerNum))) layer_playBeat(layerNum, vel_gain(v));
                             if (recordActive) {
                                 undo_checkpoint(UNDO_RECORD);   // custom: one undo step per take
                                 if (!metronome.precountState) {
@@ -3098,7 +3100,14 @@ void Controller::keyboard_action() {
                             case KEY_LAYER_INST:
                                 keyboard.layerInstKeyPress = false;
                                 // Custom: tapping Layer Inst on its own (no pad) in an INST menu toggles the Sample page.
-                                if ((!instKeyUsed) && (!alertFlag) && (page == PAGE_CHOP)) page_close();   // custom: editor -> closed
+                                // custom: SYNTH page - INST closes it; ADD + INST opens it on any pad; INST on a SYNTH pad opens it
+                                if ((!instKeyUsed) && (!alertFlag) && (page == PAGE_SYNTH)) page_close();
+                                else if ((!instKeyUsed) && (!alertFlag) && ((menu == LAYER_INST_0_MENU) || (menu == LAYER_INST_1_MENU) || (menu == LAYER_INST_2_MENU)) && (selectedLayerNum >= 0) && (selectedLayerNum < kLayerLibrarySize) &&
+                                         (keyboard.shiftKeyPress || ((page != PAGE_SAMPLE) && (page != PAGE_CHOP) && synth_on((uint8_t)selectedLayerNum, layerLive[selectedLayerNum])))) {
+                                    synthKnobsDrawn = false;
+                                    page_open(PAGE_SYNTH);
+                                }
+                                else if ((!instKeyUsed) && (!alertFlag) && (page == PAGE_CHOP)) page_close();   // custom: editor -> closed
                                 else if ((!instKeyUsed) && (!alertFlag) && (page == PAGE_SP)) page_close();   // custom: SP page -> closed
                                 else if ((!instKeyUsed) && (!alertFlag) && (page == PAGE_SAMPLE) && (sampState == 0) && (selectedLayerNum >= 0)) {   // custom: Sample page -> editor
                                     if (chop_loadLayer((uint8_t)selectedLayerNum)) page_open(PAGE_CHOP);
@@ -3907,6 +3916,7 @@ void Controller::encoder_setGlobalFunction(uint8_t bankNum_, uint8_t encoderNum_
 
 void Controller::encoder_incValue(uint8_t encoderNum_) {
     if ((page == PAGE_SP) && ((encoderNum_ == 2) || (encoderNum_ == 3))) { sp_knob(encoderNum_, 1); return; }   // custom: SP FILTER / SWEEP
+    if (page == PAGE_SYNTH) { synth_knob(encoderNum_, 1); return; }   // custom: SYNTH knobs
     if (page == PAGE_PERFORM) { perform_knob(encoderNum_, 1); return; }   // custom: PERFORM knobs
     if (page == PAGE_ECHO) { echo_knob(encoderNum_, 1); return; }         // custom: ECHO knobs
     if (page == PAGE_GROOVE) { groove_pageKnob(encoderNum_, 1); return; } // custom: GROOVE knobs
@@ -4585,6 +4595,7 @@ void Controller::encoder_incValue(uint8_t encoderNum_) {
 
 void Controller::encoder_decValue(uint8_t encoderNum_) {
     if ((page == PAGE_SP) && ((encoderNum_ == 2) || (encoderNum_ == 3))) { sp_knob(encoderNum_, -1); return; }   // custom: SP FILTER / SWEEP
+    if (page == PAGE_SYNTH) { synth_knob(encoderNum_, -1); return; }   // custom: SYNTH knobs
     if (page == PAGE_PERFORM) { perform_knob(encoderNum_, -1); return; }   // custom: PERFORM knobs
     if (page == PAGE_ECHO) { echo_knob(encoderNum_, -1); return; }         // custom: ECHO knobs
     if (page == PAGE_GROOVE) { groove_pageKnob(encoderNum_, -1); return; } // custom: GROOVE knobs
@@ -5909,7 +5920,7 @@ void Controller::page_close(bool toStock_) {
     const bool wasSong = (page == PAGE_SONG);
     const bool wasMain = (page == PAGE_MAIN);
     const bool wasChop = (page == PAGE_CHOP);
-    const bool wasSp = (page == PAGE_SP);
+    const bool wasSp = (page == PAGE_SP) || (page == PAGE_SYNTH);   // custom: the SYNTH page took the knob boxes too
     if (wasChop) { chopActive = false; chopPlay = false; }   // custom: leaving Chop frees the undo region
     page = PAGE_NONE;
     if (wasSp && ((menu == LAYER_INST_0_MENU) || (menu == LAYER_INST_1_MENU) || (menu == LAYER_INST_2_MENU))) page_restoreInstMenu();   // custom: the small waveform comes back
@@ -6173,7 +6184,7 @@ void Controller::route_pad(uint8_t layerNum_) {
         return;
     }
     Layer& layer = layerLibrary[layerNum_];
-    if ((!liveSilent(layerNum_)) && (layer.samplePlay)) layer_playBeat(layerNum_, 1.0f);
+    if ((!liveSilent(layerNum_)) && (padPlayable(layerNum_))) layer_playBeat(layerNum_, 1.0f);
     page_markDirty(PAGE_ROUTE);
     for (uint8_t k = 1; k < 4; k++) lcd_drawRoute_Data(k);
 }
@@ -7451,7 +7462,7 @@ void Controller::chop_pad(uint8_t pad_) {
             if (!keyboard.shiftKeyPress && (onPad < 0))
                 snprintf(chopMsg, sizeof(chopMsg), "ALL CHOPS ASSIGNED   TO MOVE: SELECT PAD, CLEAR, SELECT NEW PAD");
             const Layer& pl = layerLibrary[pad_];
-            if ((!pl.mute) && (pl.samplePlay)) layer_playBeat(pad_, 1.0f);
+            if ((!pl.mute) && (padPlayable(pad_))) layer_playBeat(pad_, 1.0f);
             chopTarget = -1;
             page_markDirty(PAGE_CHOP);
             return;
@@ -7470,7 +7481,7 @@ void Controller::chop_pad(uint8_t pad_) {
             const uint8_t was = chopSel;
             for (uint8_t q = 1; q <= chopN; q++) { const uint8_t k = (uint8_t)((was + q) % chopN); if (chopPadOf[k] < 0) { chopSel = k; break; } }
             const Layer& pl = layerLibrary[pad_];
-            if ((!pl.mute) && (pl.samplePlay)) layer_playBeat(pad_, 1.0f);
+            if ((!pl.mute) && (padPlayable(pad_))) layer_playBeat(pad_, 1.0f);
         } else {
             snprintf(chopMsg, sizeof(chopMsg), "CHOP SAVE FAILED   CHECK SD CARD");
         }
@@ -7505,7 +7516,7 @@ void Controller::chop_pad(uint8_t pad_) {
     }
     if (pad_ >= chopN) {   // no slice of that number: the pad plays its drum (hear what you placed)
         const Layer& pl = layerLibrary[pad_];
-        if ((!pl.mute) && (pl.samplePlay)) layer_playBeat(pad_, 1.0f);
+        if ((!pl.mute) && (padPlayable(pad_))) layer_playBeat(pad_, 1.0f);
         return;
     }
     chopSel = pad_;
@@ -9824,7 +9835,7 @@ void Controller::noteRepeat_pitchHit(int8_t pad_, bool record_, uint16_t at_) {
     Layer& layer = layerLibrary[pitchLayer];
     pendingNote[pitchLayer] = note;
     pendingChord[pitchLayer] = pitch_chordNow();   // custom: Notes CHORD
-    if ((!liveSilent(pitchLayer)) && (layer.samplePlay)) layer_playBeat(pitchLayer, vel_gain(vel));
+    if ((!liveSilent(pitchLayer)) && (padPlayable(pitchLayer))) layer_playBeat(pitchLayer, vel_gain(vel));
     pendingNote[pitchLayer] = 0;
     pendingChord[pitchLayer] = 0;
     if (record_) {
@@ -9861,7 +9872,7 @@ void Controller::noteRepeat_tick() {
         noteRepeatLast[l] = (int32_t)playInterval;
         Layer& layer = layerLibrary[l];
         const uint8_t v = vel_pad();   // custom: humanize makes rolls breathe
-        if ((!liveSilent(l)) && (layer.samplePlay)) layer_playBeat(l, vel_gain(v));
+        if ((!liveSilent(l)) && (padPlayable(l))) layer_playBeat(l, vel_gain(v));
         if (recordActive) { recordVel = v; layerSong_recordBeat(l, activeSongBank, playInterval, 0, 0, 0, 0, true); recordVel = 16; }
     }
 }
@@ -9888,7 +9899,7 @@ void Controller::noteRepeat_stopped() {
         noteRepeatStopTick[l] += period;
         if ((int32_t)(now - noteRepeatStopTick[l]) > (int32_t)period) noteRepeatStopTick[l] = now;   // don't burst after a stall
         Layer& layer = layerLibrary[l];
-        if ((!liveSilent(l)) && (layer.samplePlay)) layer_playBeat(l, vel_gain(vel_pad()));
+        if ((!liveSilent(l)) && (padPlayable(l))) layer_playBeat(l, vel_gain(vel_pad()));
     }
 }
 
@@ -10180,7 +10191,7 @@ void Controller::pitch_pad(uint8_t pad_) {
     pendingNote[pitchLayer] = note;
     pendingChord[pitchLayer] = pitch_chordNow();   // custom: Notes CHORD
     playNoteTag = (uint8_t)(pad_ + 1);   // custom: POLY - this pad's note can be let go on its own
-    if ((!liveSilent(pitchLayer)) && (layer.samplePlay)) layer_playBeat(pitchLayer, vel_gain(vel));
+    if ((!liveSilent(pitchLayer)) && (padPlayable(pitchLayer))) layer_playBeat(pitchLayer, vel_gain(vel));
     playNoteTag = 0;
     pendingNote[pitchLayer] = 0;
     pendingChord[pitchLayer] = 0;
@@ -10237,6 +10248,7 @@ void Controller::pitch_pad(uint8_t pad_) {
 void Controller::voice_release(uint8_t layer_) {
     /// @brief Fades out whatever this drum is playing (note-off). Safe against the audio interrupt.
     if (layer_ >= kLayerLibrarySize) return;
+    synth_release(layer_);   // custom: a SYNTH pad's note too
     uint32_t primask = __get_PRIMASK();
     __disable_irq();
     for (uint8_t v = 0; v < 2; v++) {   // custom: the second voice too
@@ -11353,6 +11365,9 @@ void Controller::page_draw() {
             break;
         case PAGE_SP:
             page_drawSp();
+            break;
+        case PAGE_SYNTH:   // custom
+            page_drawSynth();
             break;
         default:
             break;
@@ -16150,8 +16165,8 @@ void Controller::lcd_transitionMenu() {
     // Exception: switching from one LFO to another keeps the LFO page up (it just redraws).
     const bool lfoToLfo = (page == PAGE_LFO) && (menu == LFO_MENU) && (preMenu == LFO_MENU);
     auto isInst = [](Menu m) { return (m == LAYER_INST_0_MENU) || (m == LAYER_INST_1_MENU) || (m == LAYER_INST_2_MENU); };
-    const bool instToInst = (page == PAGE_SAMPLE) && isInst(menu) && isInst(preMenu);
-    if (instToInst) page_markDirty(PAGE_SAMPLE);
+    const bool instToInst = ((page == PAGE_SAMPLE) || (page == PAGE_SYNTH)) && isInst(menu) && isInst(preMenu);   // custom: + SYNTH page
+    if (instToInst) { page_markDirty(page); if (page == PAGE_SYNTH) synthKnobsDrawn = false; }
     if ((page != PAGE_NONE) && (page != PAGE_MAIN) && !lfoToLfo && !instToInst) page_close();
     if (page == PAGE_MAIN) pageDirty = true;
 
@@ -19488,7 +19503,7 @@ void Controller::lcd_drawLayerInst_SampleData(uint8_t layerNum_) {
 }
 
 void Controller::lcd_drawLayerInst_GraphData(uint8_t layerNum_) {
-    if ((page == PAGE_SAMPLE) || (page == PAGE_CHOP) || (page == PAGE_SP)) return;   // custom: those pages use this corner for their knobs
+    if ((page == PAGE_SAMPLE) || (page == PAGE_CHOP) || (page == PAGE_SP) || (page == PAGE_SYNTH)) return;   // custom: those pages use this corner for their knobs
     /// @brief Draws sample waveform graph plus bit-depth and duration metadata.
 
     // 1. CONTEXT LOAD
@@ -28428,7 +28443,7 @@ void Controller::bank_set(uint8_t b_) {
         if ((page == PAGE_NONE) || (page == PAGE_MAIN)) page_restoreInstMenu();
         if (prot) lcd.setProtect(true, kPageX, kPageY, kPageWidth, kPageHeight);
     }
-    if ((page == PAGE_SAMPLE) || (page == PAGE_PITCH) || (page == PAGE_MAIN)) { pageFullRedraw = true; page_markDirty(page); }
+    if ((page == PAGE_SAMPLE) || (page == PAGE_PITCH) || (page == PAGE_MAIN) || (page == PAGE_SYNTH)) { pageFullRedraw = true; synthKnobsDrawn = false; page_markDirty(page); }   // custom: + SYNTH page
 }
 
 void Controller::bank_freeSound(uint8_t l_, uint8_t b_) {
@@ -28459,6 +28474,7 @@ void Controller::bank_clearOthers() {
 }
 
 bool Controller::bank_samplePlay(uint8_t l_, uint8_t b_) {
+    if (synth_on(l_, b_)) return true;   // custom: a SYNTH pad bank always plays
     if (b_ == layerLive[l_]) return layerLibrary[l_].samplePlay;
     const Sound* S = bank_sound(l_, b_);
     bool play;
@@ -28471,6 +28487,7 @@ bool Controller::bank_samplePlay(uint8_t l_, uint8_t b_) {
 void Controller::layer_playBank(uint8_t l_, float gain_, uint8_t b_) {
     /// @brief A hit of another bank: its sound's settings go into the Layer just for this hit.
     /// Runs in the sequencer interrupt, so the main loop never sees the swap.
+    if (synth_on(l_, b_)) { synth_trigger(l_, gain_, b_); return; }   // custom: a SYNTH pad bank
     if (b_ == layerLive[l_]) { layer_playBeat(l_, gain_); return; }
     playBankTag = (int8_t)b_;   // custom: the hit remembers its bank (banks don't cut each other)
     Layer& L = layerLibrary[l_];
@@ -28541,6 +28558,7 @@ void Controller::bank_sidecarName(char* out_, size_t n_, bool kit_, uint8_t num_
 
 void Controller::bank_saveSidecar(bool kit_, uint8_t num_) {
     /// @brief Banks B-D of every pad (sample + its settings) next to the project / drumkit file.
+    synth_save(kit_, num_);   // custom: SYNTH settings (.rws)
     char path[64];
     bank_sidecarName(path, sizeof(path), kit_, num_);
     bool any = false;
@@ -28611,6 +28629,7 @@ bool Controller::bank_loadByName(uint8_t l_, const char* inst_, const char* samp
 void Controller::bank_loadSidecar(bool kit_, uint8_t num_) {
     gMainStep = 106;   // custom: crash / stuck screen
     mute_afterLoad();  // custom: per-bank mutes
+    synth_load(kit_, num_);   // custom: SYNTH settings (.rws)
     /// @brief After a project / drumkit loaded (bank A): banks B-D from the file next to it.
     char path[64];
     bank_sidecarName(path, sizeof(path), kit_, num_);
@@ -28732,6 +28751,9 @@ void Controller::poly_killAll() {
 
 void Controller::layer_playBeat(uint8_t layerNum_, float fillVolMultiplier_) {
     /// @brief Prepares and triggers layer beat playback with LFO/style-dependent modulation.
+
+    // custom: the bank you're on is a SYNTH (layer_playBank hands other banks over itself)
+    if ((playBankTag < 0) && synth_on(layerNum_, layerLive[layerNum_])) { synth_trigger(layerNum_, fillVolMultiplier_, layerLive[layerNum_]); return; }
 
     // 1. CONTEXT LOAD
     // Resolve layer, play-state buffers, and temporary beat structures.
@@ -31139,7 +31161,7 @@ void Controller::layerSong_addAtCursor() {
     }
     if (prev >= 0) lcd_drawBeat(l, activeSongBank, (uint8_t)prev, false);
     layerSong_cursorChanged();
-    if (!liveSilent(l) && layerLibrary[l].samplePlay) layer_playBeat(l, vel_gain(16));   // hear it
+    if (!liveSilent(l) && padPlayable(l)) layer_playBeat(l, vel_gain(16));   // hear it
 }
 
 void Controller::layerSong_deleteAtCursor() {
@@ -33104,6 +33126,14 @@ void Controller::processAudioLayer() {
             for (uint16_t k = 0; k < I2S_BLOCK_SIZE; k++) audioLayer[i][k] += buf2[k];
             if (!layerPlayData[i].activeBeatPlayData.active) layerPlayData[i].activeBeatPlayData.mixerInMode = v2.activeBeatPlayData.mixerInMode;
         }
+        // custom: the pad's SYNTH voice (Global/Synth.h), routed like its samples
+        {
+            float sbuf[I2S_BLOCK_SIZE];
+            if (synth_render(i, sbuf)) {
+                for (uint16_t k = 0; k < I2S_BLOCK_SIZE; k++) audioLayer[i][k] += sbuf[k];
+                if (!layerPlayData[i].activeBeatPlayData.active && !v2.activeBeatPlayData.active) layerPlayData[i].activeBeatPlayData.mixerInMode = layerLibrary[i].mixerInMode;
+            }
+        }
     }
 
     // custom: POLY ring-out voices, each into its own drum's lane (before the SP stage, so a ring-out
@@ -34740,7 +34770,7 @@ void Controller::interruptPlay() {
                 Layer& layer = layerLibrary[i];
                 // Custom: slicer drum in SYNC - the loop plays itself, each slice at its own place
                 // in BEATS, whatever the tempo (slices keep their speed; the gaps move).
-                if (layer.sliceSync && slicerOn(i) && !liveSilent(i) && layer.samplePlay && (layer.sliceBeats > 0)) {
+                if (layer.sliceSync && slicerOn(i) && !liveSilent(i) && !synth_on(i, layerLive[i]) && layer.samplePlay && (layer.sliceBeats > 0)) {
                     const uint32_t L = (uint32_t)layer.sliceBeats * kMeasureInterval;
                     const uint32_t len = layer.sampleLoadedData.sampleSize;
                     const uint32_t pos = playInterval % L;
@@ -36255,4 +36285,666 @@ void Controller::interruptLimitAlert() {
     // 2. ALERT CLEAR FLAG
     // Request UI/system to clear limit alert state on next cycle.
     limitAlertClearFlag = true;
+}
+
+////////////////////////////////////////////////////////////////////////////////
+/* Custom: SYNTH pads (after Randomwaves V1.10, MIT) -------------------------*/
+////////////////////////////////////////////////////////////////////////////////
+// Global/Synth.h has the engines and the memory map. A pad bank whose SynthSet::engine is not 0 plays a synth note
+// instead of its sample: layer_playBank / layer_playBeat hand the hit to synth_trigger, which publishes a SynthNote;
+// processAudioLayer renders the voice (synth_render) into the pad's lane, so it goes through the same EQ / filter /
+// effect / reverb routing as a sample. NOTE (semitones), GATE, velocity and fills come from the hit as for samples.
+
+static SynthSet* const gSynthSet = (SynthSet*)RAM_SYNTH_SET_ADDRESS;
+static SynthSlot* const gSynthSlot = (SynthSlot*)RAM_SYNTH_SLOT_ADDRESS;
+static float* const gSynthPluck = (float*)RAM_SYNTH_PLUCK_ADDRESS;
+static_assert(kLayerLibrarySize * kPadBankCount * sizeof(SynthSet) <= 0x800, "synth settings overlap the slots");
+static_assert(kLayerLibrarySize * sizeof(SynthSlot) <= 0x1800, "synth slots overlap the PLUCK lines");
+static_assert(RAM_BANKSOUND_ADDRESS + kLayerLibrarySize * kPadBankCount * sizeof(Sound) <= RAM_SYNTH_ADDRESS, "pad banks overlap the synth");
+
+static inline SynthSet& synthSetOf(uint8_t l_, uint8_t b_) { return gSynthSet[(l_ % kLayerLibrarySize) * kPadBankCount + (b_ % kPadBankCount)]; }
+
+bool Controller::synth_on(uint8_t l_, uint8_t b_) {
+    /// @brief True when that pad bank is a SYNTH (not its sample).
+    if (l_ >= kLayerLibrarySize) return false;
+    const uint8_t e = synthSetOf(l_, b_).engine;
+    return (e >= 1) && (e <= kSynthEngineTotal);
+}
+
+void Controller::synth_init() {
+    /// @brief Boot: every pad bank a SAMPLE with the engines at their defaults, voices silent, strings at rest.
+    for (uint8_t l = 0; l < kLayerLibrarySize; l++)
+        for (uint8_t b = 0; b < kPadBankCount; b++) synthSetDefaults(synthSetOf(l, b));
+    memset((void*)gSynthSlot, 0, kLayerLibrarySize * sizeof(SynthSlot));
+    for (uint8_t l = 0; l < kLayerLibrarySize; l++) gSynthSlot[l].v.rng.seed(0x1234567u + (l * 7919u));
+    memset((void*)gSynthPluck, 0, kLayerLibrarySize * kPluckLine * sizeof(float));
+}
+
+void Controller::synth_resetAll() {
+    /// @brief A project / drumkit without a .rws file: every pad bank back to its SAMPLE.
+    for (uint8_t l = 0; l < kLayerLibrarySize; l++) {
+        for (uint8_t b = 0; b < kPadBankCount; b++) synthSetDefaults(synthSetOf(l, b));
+        gSynthSlot[l].release = 1;
+    }
+}
+
+void Controller::synth_trigger(uint8_t l_, float gain_, uint8_t b_) {
+    /// @brief A hit on a SYNTH pad bank: the note from its settings, the pad bank's LEVEL, the hit's velocity /
+    /// fill level (gain_) and NOTE (pendingNote, semitones). Sequencer interrupt, main loop (pads) and MIDI.
+    if (l_ >= kLayerLibrarySize) return;
+    SynthSet s;
+    memcpy(&s, &synthSetOf(l_, b_), sizeof(s));
+    if ((s.engine < 1) || (s.engine > kSynthEngineTotal)) return;
+    const uint8_t eng = (uint8_t)(s.engine - 1);
+    SynthNote nt;
+    memset(&nt, 0, sizeof(nt));
+    nt.engine = eng;
+    nt.bank = b_ % kPadBankCount;
+    for (uint8_t k = 0; k < 4; k++) {
+        const SynthParamDef& def = kSynthEngineLibrary[eng].param[k];
+        const uint8_t pv = (s.param[eng][k] <= def.max) ? s.param[eng][k] : def.def;
+        switch (def.type) {
+            case SPT_BIPCT: nt.p[k] = ((float)pv - 50.0f) * 0.01f; break;
+            case SPT_WAVE:
+            case SPT_CENT: nt.p[k] = (float)pv; break;
+            case SPT_RATIO: nt.p[k] = 0.5f + (0.25f * (float)pv); break;
+            default: nt.p[k] = (float)pv * 0.01f; break;
+        }
+    }
+    // the pad bank's LEVEL (the Layer holds the bank you're on, the others are in SDRAM)
+    uint8_t lev = layerLibrary[l_].level;
+    if (b_ != layerLive[l_]) memcpy(&lev, &bank_sound(l_, b_)->level, 1);
+    if (lev > 100) lev = 100;
+    nt.level = kLayerVolumeCoef * kNumberDataLibrary[lev].powMultiplier * gain_ * mixer.masterVolumeFloat;
+    nt.attackMs = (float)kSynthTimeMs[(s.attack <= kSynthMaxAttack) ? s.attack : 0];
+    nt.decayMs = (float)kSynthTimeMs[((s.decay >= kSynthMinDecay) && (s.decay <= kSynthMaxDecay)) ? s.decay : kSynthDefaultDecay];
+    int16_t note = (int16_t)((s.pitch <= kSynthPitchMax) ? s.pitch : kSynthDefaultPitch) + (int16_t)pendingNote[l_];
+    if (note < -24) note = -24;
+    if (note > 84) note = 84;
+    nt.noteLog2Hz = log2f(65.406f) + ((float)note * (1.0f / 12.0f));   // C2 = 65.4 Hz
+    nt.gateSamples = 0;   // the hit's GATE ends the note through synth_release
+    // MIDI out velocity, as a sample hit
+    {
+        int16_t mv = (gain_ > 0.0001f) ? (int16_t)(127.0f + 4.0f * 20.0f * log10f(gain_) + 0.5f) : 1;
+        if (mv < 1) mv = 1;
+        if (mv > 127) mv = 127;
+        midiTxVel[l_] = (uint8_t)mv;
+    }
+    const uint32_t primask = __get_PRIMASK();
+    __disable_irq();
+    memcpy((void*)&gSynthSlot[l_].note, &nt, sizeof(nt));
+    gSynthSlot[l_].release = 0;
+    gSynthSlot[l_].pending = 1;
+    // the lane's routing comes from its active hit: a synth-only pad needs it set (processAudioLanes)
+    BeatPlayData& aBD = layerPlayData[l_].activeBeatPlayData;
+    if (!aBD.active) aBD.mixerInMode = layerLibrary[l_].mixerInMode;
+    io.midi.txTriggerNoteOn[l_] = true;
+    __set_PRIMASK(primask);
+}
+
+void Controller::synth_release(uint8_t l_) {
+    /// @brief The hit's GATE ended (or the pad was let go): the synth note of that pad releases.
+    if (l_ < kLayerLibrarySize) gSynthSlot[l_].release = 1;
+}
+
+namespace {
+
+using namespace dsp;
+
+void synthStart(SynthVoice& v_, float* line_) {
+    /// the note's attack: envelope from where it is (no click on a retrigger), drums restart their shapes
+    if (v_.attackSamples >= 1.0f) {
+        v_.stage = SENV_ATTACK;
+        v_.attInc = (1.0f - v_.env) / v_.attackSamples;
+    } else {
+        v_.stage = SENV_DECAY;
+        v_.env = 1.0f;
+    }
+    v_.decExp = 1.0f;
+    v_.decU = 0.0f;
+    v_.decPeak = 1.0f;
+    if (!v_.melodic) {
+        for (uint8_t k = 0; k < 8; k++) v_.ph[k] = 0.0f;
+        v_.sweep = 1.0f;
+        v_.click = 1.0f;
+        v_.t = 0;
+        v_.burst = 1.0f;
+        v_.burstsLeft = 2;
+        v_.nextBurst = v_.gap;
+        v_.n1 = v_.n2 = 0.0f;
+        v_.ns.clear();
+        v_.dcX = v_.dcY = 0.0f;
+    }
+    if (v_.engine == 9) {   // PLUCK: excite the string with a burst of noise, BRIGHT = low-pass of the burst
+        const float len = clampf(kFs / maxf(v_.hz, 22.0f), 2.0f, (float)(kPluckLine - 4));
+        const uint16_t count = (uint16_t)len + 2;
+        const float cb = 0.05f + (0.95f * clampf(v_.p[1], 0.0f, 1.0f));
+        float nz = 0.0f;
+        for (uint16_t k = 0; k < count; k++) {
+            nz += cb * (v_.rng.next() - nz);
+            line_[(uint16_t)(v_.lw - count + k) & kPluckMask] = nz;
+        }
+        v_.lPrev = 0.0f;
+        v_.lNoise = 1.0f;
+    }
+}
+
+ALWAYSINLINE float synthDriveOs(SynthVoice& v_, float y_, float mix_) {
+    float u0, u1;
+    os2Up(v_.os, y_, u0, u1);
+    u0 += mix_ * (driveShape(u0, v_.driveG, v_.driveInv) - u0);
+    u1 += mix_ * (driveShape(u1, v_.driveG, v_.driveInv) - u1);
+    return os2Down(v_.os, u0, u1);
+}
+
+}  // namespace
+
+bool Controller::synth_render(uint8_t i_, float* out_) {
+    /// @brief Audio interrupt: one block of pad i_'s synth voice into out_ (overwritten). False when silent.
+    using namespace dsp;
+    SynthSlot& S = gSynthSlot[i_];
+    if (!S.pending && !S.v.active) return false;
+    float* line = gSynthPluck + ((uint32_t)i_ * kPluckLine);
+    SynthVoice v;   // working copy on the interrupt stack (16 KB reserved): SDRAM is not cached
+    memcpy(&v, (const void*)&S.v, sizeof(v));
+
+    // 1. NOTE REQUEST: a sounding note first fades out in ~1 ms (engine, parameters and level change at once)
+    if (S.pending) {
+        const bool sounding = v.active && (v.stage != SENV_OFF) && (v.env > 1.0e-3f);
+        if (!sounding) {
+            SynthNote nt;
+            const uint32_t primask = __get_PRIMASK();   // the sequencer interrupt may publish a newer note meanwhile
+            __disable_irq();
+            memcpy(&nt, (const void*)&S.note, sizeof(nt));
+            S.pending = 0;
+            S.release = 0;
+            __set_PRIMASK(primask);
+            v.declick = false;
+            v.engine = (nt.engine < kSynthEngineTotal) ? nt.engine : 0;
+            v.bank = nt.bank;
+            v.melodic = (v.engine >= kSynthDrumEngines);
+            for (uint8_t k = 0; k < 4; k++) v.p[k] = nt.p[k];
+            v.level = nt.level * kSynthLevelCoef;
+            v.lvl = v.level;
+            v.hz = exp2f(nt.noteLog2Hz);
+            v.attackSamples = nt.attackMs * 0.001f * kFs;
+            if (v.melodic && (v.attackSamples < 22.0f)) v.attackSamples = 22.0f;   // 0.5 ms: no click on a melodic start
+            v.decaySamples = maxf(nt.decayMs * 0.001f * kFs, 16.0f);
+            v.decMul = expf(-4.6f / v.decaySamples);
+            v.decDu = 1.0f / v.decaySamples;
+            v.relMul = decayMul(6.0f);
+            v.gateLeft = nt.gateSamples;
+            const float A = v.p[0], B = v.p[1], C = v.p[2], D = v.p[3];
+            switch (v.engine) {
+                case 0:   // KICK
+                case 2:   // TOM
+                    v.sweepMul = expf(-1.0f / ((0.002f + (B * 0.1f)) * kFs));
+                    v.sweepDepth = 8.0f * A;
+                    v.clickMul = expf(-1.0f / (0.002f * kFs));
+                    v.nCoef = onePoleCoef(2500.0f);
+                    v.driveG = 1.0f + (6.0f * D);
+                    break;
+                case 1:   // SNARE
+                    v.sweepMul = expf(-1.0f / (0.01f * kFs));
+                    v.sweepDepth = 4.0f * D;
+                    v.nCoef = onePoleCoef(1500.0f + (14000.0f * C * C));
+                    v.nHp = onePoleCoef(300.0f);
+                    v.driveG = 1.0f;
+                    break;
+                case 3:   // HAT
+                    biquadDesign(v.nc, BQ_HP, 2000.0f + (6000.0f * B), 0.707f);
+                    v.driveG = 1.0f + (6.0f * D);
+                    break;
+                case 4:   // CLAP
+                    v.gap = (uint32_t)((4.0f + (20.0f * A)) * 0.001f * kFs);
+                    v.burstMul = expf(-1.0f / (0.003f * kFs));
+                    v.tail = C;
+                    biquadDesign(v.nc, BQ_BP, 800.0f + (2200.0f * B), 1.2f);
+                    v.driveG = 1.0f + (6.0f * D);
+                    break;
+                case 5:   // ANALOG
+                    v.detune = exp2f(D / 1200.0f);
+                    break;
+                case 9:   // PLUCK
+                    v.lDamp = 0.05f + (0.55f * A);
+                    v.lLoss = 0.9995f - (0.012f * A);
+                    break;
+                default:
+                    break;
+            }
+            v.driveInv = 1.0f / tanhFast(maxf(v.driveG, 1.0f));
+            v.driveMix = minf(D * 10.0f, 1.0f);
+            const bool useOs = (v.driveMix > 0.0f) && ((v.engine == 0) || (v.engine == 2) || (v.engine == 3) || (v.engine == 4));
+            if (useOs && !v.driveOs) v.os.clear();
+            v.driveOs = useOs;
+            v.active = true;
+            synthStart(v, line);
+        } else if (!v.declick) {
+            v.declick = true;
+            v.stage = SENV_RELEASE;
+            v.relMul = decayMul(1.0f);
+            v.gateLeft = 0;
+        }
+    }
+    if (!v.active) {
+        memcpy((void*)&S.v, &v, sizeof(v));
+        return false;
+    }
+    // GATE end / pad let go, MUTE or SOLO of another pad: release now
+    if (S.release || bankSilent(i_, v.bank)) {
+        S.release = 0;
+        if ((v.stage == SENV_ATTACK) || (v.stage == SENV_DECAY)) {
+            v.stage = SENV_RELEASE;
+            v.relMul = decayMul(30.0f);
+        }
+    }
+
+    // 2. KNOBS THAT FOLLOW A SOUNDING NOTE (kSynthContinuousMask), ramped across the block
+    float dP[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+    const uint8_t mask = kSynthContinuousMask[(v.engine < kSynthEngineTotal) ? v.engine : 0];
+    if (mask != 0) {
+        const SynthSet& set = synthSetOf(i_, v.bank);
+        for (uint8_t k = 0; k < 4; k++) {
+            if (!(mask & (1U << k))) continue;
+            const SynthParamDef& def = kSynthEngineLibrary[v.engine].param[k];
+            const float raw = (float)((set.param[v.engine][k] <= def.max) ? set.param[v.engine][k] : def.def);
+            float val;
+            switch (def.type) {
+                case SPT_BIPCT: val = (raw - 50.0f) * 0.01f; break;
+                case SPT_CENT: val = raw; break;
+                default: val = raw * 0.01f; break;
+            }
+            dP[k] = (val - v.p[k]) * kInvN;
+        }
+        if (v.engine == 5) v.detune = exp2f((v.p[3] + dP[3] * kN) * (1.0f / 1200.0f));
+        if (v.engine == 9) {
+            const float a = v.p[0] + dP[0] * kN;
+            v.lDamp = 0.05f + (0.55f * a);
+            v.lLoss = 0.9995f - (0.012f * a);
+        }
+    }
+
+    float A = v.p[0], B = v.p[1], C = v.p[2], D = v.p[3];
+    const float hz = v.hz;
+    const float lvl = v.lvl;
+    for (uint16_t n = 0; n < kN; n++) {
+        if (v.gateLeft > 0) {
+            if (--v.gateLeft == 0) v.stage = SENV_RELEASE;
+        }
+        switch (v.stage) {
+            case SENV_ATTACK:
+                v.env += v.attInc;
+                if (v.env >= 1.0f) {
+                    v.env = 1.0f;
+                    v.stage = SENV_DECAY;
+                }
+                break;
+            case SENV_DECAY:
+                v.decExp *= v.decMul;
+                v.decU += v.decDu;
+                if (v.decU >= 1.0f) {
+                    v.env = 0.0f;
+                    v.stage = SENV_OFF;
+                } else {
+                    v.env = v.decPeak * v.decExp * (1.0f - (v.decU * v.decU * v.decU));
+                }
+                break;
+            case SENV_RELEASE:
+                v.env *= v.relMul;
+                if (v.env < 1.0e-4f) {
+                    v.env = 0.0f;
+                    v.stage = SENV_OFF;
+                }
+                break;
+            default:
+                break;
+        }
+        const float env = v.env;
+        const float dt = hz * kInvFs;
+        float y = 0.0f;
+        switch (v.engine) {
+            case 0:    // KICK: sine with a pitch sweep from PITCH / 4, CLICK, DRIVE
+            case 2: {  // TOM: from PITCH / 2, NOISE instead of CLICK
+                const float f0 = hz * ((v.engine == 0) ? 0.25f : 0.5f);
+                v.ph[0] = wrap01(v.ph[0] + (f0 * (1.0f + (v.sweepDepth * v.sweep)) * kInvFs));
+                v.sweep *= v.sweepMul;
+                y = sin01(v.ph[0]);
+                if (v.engine == 0) {
+                    y += C * v.rng.next() * v.click;
+                    v.click *= v.clickMul;
+                } else {
+                    v.n1 += v.nCoef * (v.rng.next() - v.n1);
+                    y = (y * (1.0f - (0.5f * C))) + (C * 1.5f * v.n1);
+                }
+                if (v.driveOs) y = synthDriveOs(v, y, (D > 0.0f) ? v.driveMix : 0.0f);
+            } break;
+            case 1: {  // SNARE: body at PITCH x 3/4 (SWEEP), noise (SNAP, COLOR), TONE balance
+                const float f0 = hz * 0.75f;
+                v.ph[0] = wrap01(v.ph[0] + (f0 * (1.0f + (v.sweepDepth * v.sweep)) * kInvFs));
+                v.sweep *= v.sweepMul;
+                const float body = sin01(v.ph[0]);
+                v.n1 += v.nCoef * (v.rng.next() - v.n1);
+                v.n2 += v.nHp * (v.n1 - v.n2);
+                const float noise = (v.n1 - v.n2) * 1.6f;
+                y = (A * body) + ((1.0f - A) * (0.3f + (0.7f * B)) * noise);
+            } break;
+            case 3: {  // HAT: 6 square waves (METAL) / noise, COLOR high-pass, RESONANCE tone, DRIVE
+                static const float kRatio[6] = {2.0f, 3.0f, 4.16f, 5.43f, 6.79f, 8.21f};
+                float m = 0.0f;
+                for (uint8_t k = 0; k < 6; k++) {
+                    v.ph[k] = wrap01(v.ph[k] + (dt * kRatio[k]));
+                    m += (v.ph[k] < 0.5f) ? 1.0f : -1.0f;
+                }
+                m *= (1.0f / 6.0f);
+                y = (A * m) + ((1.0f - A) * v.rng.next());
+                v.ph[6] = wrap01(v.ph[6] + (dt * 8.0f));
+                y = (y * (0.4f + (0.6f * B))) + (C * 0.5f * sin01(v.ph[6]));
+                y = biquad(v.nc, v.ns, y) * 1.4f;
+                if (v.driveOs) y = synthDriveOs(v, y, (D > 0.0f) ? v.driveMix : 0.0f);
+            } break;
+            case 4: {  // CLAP: 3 noise bursts SPREAD apart, then the TAIL; COLOR band-pass, DRIVE
+                v.t++;
+                if ((v.burstsLeft > 0) && (v.t >= v.nextBurst)) {
+                    v.burst = 1.0f;
+                    v.burstsLeft--;
+                    v.nextBurst += v.gap;
+                }
+                const float amp = maxf(v.burst, (v.t >= (2 * v.gap)) ? v.tail : 0.0f);
+                v.burst *= v.burstMul;
+                y = biquad(v.nc, v.ns, v.rng.next()) * 2.5f * amp;
+                if (v.driveOs) y = synthDriveOs(v, y, (D > 0.0f) ? v.driveMix : 0.0f);
+            } break;
+            case 5: {  // ANALOG: 2 oscillators (WAVE, DETUNE), SHAPE, SUB
+                const uint8_t w = (A < 0.5f) ? 0 : ((A < 1.5f) ? 1 : ((A < 2.5f) ? 2 : 3));
+                const float pw = 0.5f - (0.45f * B);
+                const float dt2 = dt * v.detune;
+                v.ph[0] = wrap01(v.ph[0] + dt);
+                v.ph[1] = wrap01(v.ph[1] + dt2);
+                v.ph[2] = wrap01(v.ph[2] + (0.5f * dt));
+                float o = 0.5f * (wave(w, v.ph[0], dt, pw) + wave(w, v.ph[1], dt2, pw));
+                if (w != 1) o = ((1.0f - B) * o) + (B * adaaFold(v.adFold, o * (1.0f + (3.0f * B))));
+                y = ((1.0f - (0.5f * C)) * o) + (0.5f * C * squareBlep(v.ph[2], 0.5f * dt, 0.5f));
+            } break;
+            case 6: {  // FM: 2 operators, RATIO, INDEX (with INDEX ENV), FEEDBACK
+                v.ph[1] = wrap01(v.ph[1] + (dt * A));
+                const float mod = sin01(v.ph[1] + (C * 1.5f * v.fbPrev * (1.0f / kTwoPi)));
+                v.fbPrev = mod;
+                const float index = B * 5.0f * ((1.0f - D) + (D * env));
+                v.ph[0] = wrap01(v.ph[0] + dt);
+                y = sin01(v.ph[0] + (index * mod * (1.0f / kTwoPi)));
+            } break;
+            case 7: {  // AM / RING: carrier WAVE x modulator at RATIO, DEPTH, SUB
+                const uint8_t w = (C < 0.5f) ? 0 : ((C < 1.5f) ? 1 : ((C < 2.5f) ? 2 : 3));
+                v.ph[0] = wrap01(v.ph[0] + dt);
+                v.ph[1] = wrap01(v.ph[1] + (dt * A));
+                v.ph[2] = wrap01(v.ph[2] + (0.5f * dt));
+                const float car = wave(w, v.ph[0], dt, 0.5f);
+                y = car * ((1.0f - B) + (B * sin01(v.ph[1])));
+                y = ((1.0f - (0.5f * D)) * y) + (0.5f * D * squareBlep(v.ph[2], 0.5f * dt, 0.5f));
+            } break;
+            case 8: {  // FOLD: sine folded by FOLD (with FOLD ENV), SYMMETRY offset, SUB
+                v.ph[0] = wrap01(v.ph[0] + dt);
+                v.ph[2] = wrap01(v.ph[2] + (0.5f * dt));
+                const float gain = 1.0f + (6.0f * A * ((1.0f - D) + (D * env)));
+                y = adaaFold(v.adFold, (sin01(v.ph[0]) + B) * gain);
+                y = ((1.0f - (0.5f * C)) * y) + (0.5f * C * squareBlep(v.ph[2], 0.5f * dt, 0.5f));
+            } break;
+            case 9: {  // PLUCK: Karplus-Strong string (DAMPING), BODY sine, NOISE at the hit
+                const float len = clampf((kFs / maxf(hz, 22.0f)) - v.lDamp, 2.0f, (float)(kPluckLine - 4));
+                const float pos = (float)v.lw - len;
+                const int32_t ip = (int32_t)floorf(pos);
+                const float fr = pos - (float)ip;
+                const float a = line[(uint32_t)ip & kPluckMask];
+                const float b = line[(uint32_t)(ip + 1) & kPluckMask];
+                const float s = a + (fr * (b - a));
+                const float lp = s + (v.lDamp * (v.lPrev - s));
+                v.lPrev = s;
+                line[v.lw] = lp * v.lLoss;
+                v.lw = (uint16_t)((v.lw + 1) & kPluckMask);
+                v.ph[0] = wrap01(v.ph[0] + dt);
+                y = ((1.0f - C) * s * 1.5f) + (C * sin01(v.ph[0]));
+                y += D * v.rng.next() * v.lNoise;
+                v.lNoise *= 0.9997f;
+            } break;
+            default:
+                break;
+        }
+        // dc blocker (folds and offsets), envelope, level
+        const float dc = y - v.dcX + (0.9985f * v.dcY);
+        v.dcX = y;
+        v.dcY = dc;
+        out_[n] = dc * env * lvl;
+        A += dP[0];
+        B += dP[1];
+        C += dP[2];
+        D += dP[3];
+    }
+    for (uint8_t k = 0; k < 4; k++) v.p[k] += dP[k] * kN;
+
+    // 3. END OF THE NOTE
+    if (v.stage == SENV_OFF) {
+        v.declick = false;
+        v.active = false;
+        v.env = 0.0f;
+        io.midi.txTriggerNoteOff[i_] = true;
+    }
+    memcpy((void*)&S.v, &v, sizeof(v));
+    return true;
+}
+
+/* Custom: SYNTH page (INST + ADD, or INST on a SYNTH pad) -------------------*/
+// The pad bank you're on (selected pad, its live bank). Knob 1 picks SAMPLE or one of the 10 engines, 2-4 PITCH /
+// ATTACK / DECAY, 5-8 the engine's A-D. Hold ADD for bigger steps. Pads play as usual.
+
+static void synthNoteName(uint8_t pitch_, char* out_, size_t n_) {
+    static const char* const kN[12] = {"C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"};
+    snprintf(out_, n_, "%s%u", kN[pitch_ % 12], (unsigned)(2 + pitch_ / 12));
+}
+
+static void synthTimeText(uint16_t ms_, char* out_, size_t n_, bool offAtZero_) {
+    if ((ms_ == 0) && offAtZero_) snprintf(out_, n_, "OFF");
+    else if (ms_ < 1000) snprintf(out_, n_, "%u MS", (unsigned)ms_);
+    else snprintf(out_, n_, "%u.%u S", (unsigned)(ms_ / 1000), (unsigned)((ms_ % 1000) / 100));
+}
+
+static void synthParamText(uint8_t eng_, uint8_t k_, uint8_t v_, char* out_, size_t n_) {
+    const SynthParamDef& d = kSynthEngineLibrary[eng_].param[k_];
+    switch (d.type) {
+        case SPT_BIPCT: { const int16_t b = (int16_t)v_ - 50; if (b == 0) snprintf(out_, n_, "0%%"); else snprintf(out_, n_, "%+d%%", b); } break;
+        case SPT_WAVE: snprintf(out_, n_, "%s", kSynthWaveName[(v_ <= 3) ? v_ : 0]); break;
+        case SPT_RATIO: { const uint16_t r = (uint16_t)(50 + 25 * v_); snprintf(out_, n_, "%u.%02u", (unsigned)(r / 100), (unsigned)(r % 100)); } break;
+        case SPT_CENT: snprintf(out_, n_, "%u CT", (unsigned)v_); break;
+        default: snprintf(out_, n_, "%u%%", (unsigned)v_); break;
+    }
+}
+
+void Controller::synth_knob(uint8_t k_, int8_t dir_) {
+    /// @brief One turn on the SYNTH page.
+    if ((selectedLayerNum < 0) || (selectedLayerNum >= kLayerLibrarySize) || (k_ > 7)) return;
+    const uint8_t l = (uint8_t)selectedLayerNum, b = layerLive[l];
+    SynthSet& s = synthSetOf(l, b);
+    const bool big = keyboard.shiftKeyPress;
+    auto step = [&](uint8_t& v_, int16_t lo_, int16_t hi_, int16_t inc_) -> bool {
+        int16_t v = (int16_t)v_ + inc_;
+        if (v < lo_) v = lo_;
+        if (v > hi_) v = hi_;
+        if ((uint8_t)v == v_) return false;
+        v_ = (uint8_t)v;
+        return true;
+    };
+    bool changed = false;
+    switch (k_) {
+        case 0: {   // SAMPLE / engine
+            const bool wasOn = synth_on(l, b);
+            changed = step(s.engine, 0, kSynthEngineTotal, dir_);
+            if (changed && wasOn) synth_release(l);
+            if (changed) pageFullRedraw = true;
+        } break;
+        case 1: changed = step(s.pitch, 0, kSynthPitchMax, (int16_t)(dir_ * (big ? 12 : 1))); break;
+        case 2: changed = step(s.attack, 0, kSynthMaxAttack, (int16_t)(dir_ * (big ? 4 : 1))); break;
+        case 3: changed = step(s.decay, kSynthMinDecay, kSynthMaxDecay, (int16_t)(dir_ * (big ? 4 : 1))); break;
+        default: {
+            if (!synth_on(l, b)) return;
+            const uint8_t eng = (uint8_t)(s.engine - 1), p = (uint8_t)(k_ - 4);
+            const SynthParamDef& d = kSynthEngineLibrary[eng].param[p];
+            const int16_t inc = ((d.type == SPT_PCT) || (d.type == SPT_BIPCT)) ? (big ? 10 : 2) : (big ? 4 : 1);
+            changed = step(s.param[eng][p], 0, d.max, (int16_t)(dir_ * inc));
+        } break;
+    }
+    if (!changed) return;
+    synth_drawKnobs();
+    page_markDirty(PAGE_SYNTH);
+}
+
+void Controller::synth_drawKnobs() {
+    /// @brief The 8 knob boxes while the SYNTH page is up.
+    if ((page != PAGE_SYNTH) || (selectedLayerNum < 0) || (selectedLayerNum >= kLayerLibrarySize)) return;
+    const uint8_t l = (uint8_t)selectedLayerNum, b = layerLive[l];
+    SynthSet s;
+    memcpy(&s, &synthSetOf(l, b), sizeof(s));
+    const bool on = (s.engine >= 1) && (s.engine <= kSynthEngineTotal);
+    const uint8_t eng = on ? (uint8_t)(s.engine - 1) : 0;
+    lcd.setBackColor(BLACK);
+    for (uint8_t k = 0; k < 8; k++) lcd.clearRect(kMenuLineX[k] + 2, kMenuHeaderY[k], 170, (kMenuDataY[k] + 16) - kMenuHeaderY[k]);
+    lcd_setMenuHeaderState(CYAN);
+    lcd.drawText("ENGINE      ", 12, kMenuHeaderX[0], kMenuHeaderY[0]);
+    lcd.drawText("PITCH       ", 12, kMenuHeaderX[1], kMenuHeaderY[1]);
+    lcd.drawText("ATTACK      ", 12, kMenuHeaderX[2], kMenuHeaderY[2]);
+    lcd.drawText("DECAY       ", 12, kMenuHeaderX[3], kMenuHeaderY[3]);
+    for (uint8_t k = 0; k < 4; k++) lcd.drawText(on ? kSynthEngineLibrary[eng].param[k].header : "-           ", 12, kMenuHeaderX[4 + k], kMenuHeaderY[4 + k]);
+    lcd_setMenuDataState(WHITE);
+    char t[24], v[20];
+    auto put = [&](uint8_t k, const char* s_) { snprintf(t, sizeof(t), "%13s", s_); lcd.drawText(t, 13, kMenuDataX[k], kMenuDataY[k]); };
+    put(0, on ? kSynthEngineLibrary[eng].name : "SAMPLE");
+    synthNoteName((s.pitch <= kSynthPitchMax) ? s.pitch : kSynthDefaultPitch, v, sizeof(v)); put(1, v);
+    synthTimeText(kSynthTimeMs[(s.attack <= kSynthMaxAttack) ? s.attack : 0], v, sizeof(v), true); put(2, v);
+    synthTimeText(kSynthTimeMs[((s.decay >= kSynthMinDecay) && (s.decay <= kSynthMaxDecay)) ? s.decay : kSynthDefaultDecay], v, sizeof(v), false); put(3, v);
+    for (uint8_t k = 0; k < 4; k++) {
+        if (on) synthParamText(eng, k, s.param[eng][k], v, sizeof(v)); else snprintf(v, sizeof(v), "-");
+        put((uint8_t)(4 + k), v);
+    }
+}
+
+void Controller::page_drawSynth() {
+    /// @brief SYNTH page: the engines (the chosen one lit), the AD envelope and a summary of the pad bank.
+    if ((selectedLayerNum < 0) || (selectedLayerNum >= kLayerLibrarySize)) return;
+    const uint8_t l = (uint8_t)selectedLayerNum, b = layerLive[l];
+    SynthSet s;
+    memcpy(&s, &synthSetOf(l, b), sizeof(s));
+    const bool on = (s.engine >= 1) && (s.engine <= kSynthEngineTotal);
+    const uint8_t eng = on ? (uint8_t)(s.engine - 1) : 0;
+    static int16_t shownPad = -1;
+    if ((int16_t)(l * 4 + b) != shownPad) { shownPad = (int16_t)(l * 4 + b); pageFullRedraw = true; }
+    char text[96];
+    if (pageFullRedraw) {
+        pageFullRedraw = false;
+        lcd.setBackColor(BLACK);
+        lcd.clearRect(kPageX, kPageY, kPageWidth, kPageHeight);
+        lcd.setFont(FONT_14x18);
+        lcd.setAlignment(LEFT);
+        lcd.setForeColor(kThemeAccent);
+        lcd.drawText("SYNTH", 5, 30, 133);
+        lcd.setForeColor(kThemeLine);
+        lcd.drawHLine(30, 177, 900);
+        static const char* const tips[] = {"KNOB 1: SAMPLE / ENGINE", "ADD + KNOB: BIG STEPS", "PADS: PLAY", "INST + PAD: OTHER DRUM", "INST: CLOSE"};
+        page_drawTips(tips, 5, 428);
+        synthKnobsDrawn = false;
+    }
+    if (!synthKnobsDrawn) { synth_drawKnobs(); synthKnobsDrawn = true; }
+
+    // summary
+    char nn[8];
+    synthNoteName((s.pitch <= kSynthPitchMax) ? s.pitch : kSynthDefaultPitch, nn, sizeof(nn));
+    if (on) snprintf(text, sizeof(text), "%02u%c  %s   %s   PITCH %s", l + 1, 'A' + b, kSynthEngineLibrary[eng].name, (eng < kSynthDrumEngines) ? "DRUM" : "MELODIC", nn);
+    else snprintf(text, sizeof(text), "%02u%c  SAMPLE   TURN KNOB 1 TO MAKE THIS PAD BANK A SYNTH", l + 1, 'A' + b);
+    page_drawSummary(text, 3, kThemeAmber);
+
+    // engines: two rows of five boxes, the chosen one lit
+    lcd.setFont(FONT_07x09);
+    lcd.setAlignment(LEFT);
+    for (uint8_t e = 0; e < kSynthEngineTotal; e++) {
+        const uint16_t x = (uint16_t)(30 + (e % 5) * 92), y = (uint16_t)(196 + (e / 5) * 40);
+        const bool sel = on && (e == eng);
+        lcd.setForeColor(sel ? kThemeAccent : kThemeLine);
+        lcd.drawRect(x, y, 84, 30);
+        lcd.setBackColor(sel ? page_mix(BLACK, kThemeAccent, 0.18f) : BLACK);
+        lcd.clearRect(x + 1, y + 1, 82, 28);
+        lcd.setForeColor(sel ? kThemeAccent : ((e < kSynthDrumEngines) ? kThemeHeader : kThemeMid));
+        const char* nm = kSynthEngineLibrary[e].name;
+        lcd.drawText(nm, strlen(nm), x + 42 - (uint16_t)(strlen(nm) * 9 / 2), y + 11);
+    }
+    lcd.setBackColor(BLACK);
+    lcd.setForeColor(kThemeHeader);
+    lcd.drawText("DRUM", 4, 30, 282);
+    lcd.drawText("MELODIC: PITCH + THE HIT'S NOTE", 31, 122, 282);
+
+    // AD envelope in a box on the right
+    const uint16_t gx = 520, gy = 196, gw = 400, gh = 110;
+    lcd.setForeColor(kThemeLine);
+    lcd.drawRect(gx, gy, gw, gh);
+    lcd.setBackColor(BLACK);
+    lcd.clearRect(gx + 1, gy + 1, gw - 2, gh - 2);
+    const float aMs = (float)kSynthTimeMs[(s.attack <= kSynthMaxAttack) ? s.attack : 0];
+    const float dMs = (float)kSynthTimeMs[((s.decay >= kSynthMinDecay) && (s.decay <= kSynthMaxDecay)) ? s.decay : kSynthDefaultDecay];
+    const float total = (aMs + dMs > 1.0f) ? (aMs + dMs) : 1.0f;
+    const uint16_t iw = gw - 8, ih = gh - 12;
+    int16_t prevY = -1;
+    lcd.setForeColor(on ? kThemeAccent : kThemeMid);
+    for (uint16_t c = 0; c < iw; c++) {
+        const float t = total * (float)c / (float)iw;
+        float e;
+        if (t < aMs) e = t / aMs;
+        else { const float u = (t - aMs) / dMs; e = (u >= 1.0f) ? 0.0f : (expf(-4.6f * u) * (1.0f - u * u * u)); }
+        const int16_t y = (int16_t)(gy + 6 + ih - (int16_t)(e * ih));
+        if (prevY >= 0) lcd.drawVLine(gx + 4 + c, (y < prevY) ? y : prevY, (uint16_t)(((y > prevY) ? (y - prevY) : (prevY - y)) + 1));
+        prevY = y;
+    }
+    char at[16], dt[16];
+    synthTimeText((uint16_t)aMs, at, sizeof(at), true);
+    synthTimeText((uint16_t)dMs, dt, sizeof(dt), false);
+    snprintf(text, sizeof(text), "ATTACK %s   DECAY %s", at, dt);
+    lcd.setForeColor(kThemeHeader);
+    lcd.drawText(text, strlen(text), gx, gy + gh + 8);
+}
+
+void Controller::synth_save(bool kit_, uint8_t num_) {
+    /// @brief The SYNTH settings of every pad bank, next to the project / drumkit ("RWS1" + 40 x 48 bytes).
+    char path[64];
+    snprintf(path, sizeof(path), "%s%03d.rws", kit_ ? kDrumkitStart : kFileStart, num_ + 1);
+    bool any = false;
+    for (uint8_t l = 0; l < kLayerLibrarySize; l++)
+        for (uint8_t b = 0; b < kPadBankCount; b++) if (synth_on(l, b)) any = true;
+    f_close(&sd.file);
+    if (!any) { f_unlink(path); return; }
+    if (f_open(&sd.file, path, FA_WRITE | FA_CREATE_ALWAYS) != FR_OK) return;
+    static uint8_t rec[sizeof(SynthSet)] __attribute__((aligned(32)));
+    memcpy(rec, "RWS1", 4);
+    f_write(&sd.file, rec, 4, &sd.byteswritten);
+    for (uint8_t l = 0; l < kLayerLibrarySize; l++)
+        for (uint8_t b = 0; b < kPadBankCount; b++) {
+            memcpy(rec, &synthSetOf(l, b), sizeof(SynthSet));
+            f_write(&sd.file, rec, sizeof(SynthSet), &sd.byteswritten);
+        }
+    f_close(&sd.file);
+}
+
+void Controller::synth_load(bool kit_, uint8_t num_) {
+    /// @brief Reads the .rws next to the project / drumkit; without one every pad bank is a SAMPLE.
+    char path[64];
+    snprintf(path, sizeof(path), "%s%03d.rws", kit_ ? kDrumkitStart : kFileStart, num_ + 1);
+    synth_resetAll();
+    f_close(&sd.file);
+    if (f_open(&sd.file, path, FA_READ) != FR_OK) return;
+    static uint8_t rec[sizeof(SynthSet)] __attribute__((aligned(32)));
+    if ((f_read(&sd.file, rec, 4, &sd.bytesread) == FR_OK) && (sd.bytesread == 4) && (memcmp(rec, "RWS1", 4) == 0)) {
+        for (uint8_t l = 0; l < kLayerLibrarySize; l++)
+            for (uint8_t b = 0; b < kPadBankCount; b++) {
+                if ((f_read(&sd.file, rec, sizeof(SynthSet), &sd.bytesread) != FR_OK) || (sd.bytesread != sizeof(SynthSet))) { f_close(&sd.file); return; }
+                SynthSet in;
+                memcpy(&in, rec, sizeof(in));
+                if (in.engine > kSynthEngineTotal) in.engine = 0;   // a damaged record plays the sample
+                memcpy(&synthSetOf(l, b), &in, sizeof(in));
+            }
+    }
+    f_close(&sd.file);
 }
