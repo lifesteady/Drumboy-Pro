@@ -9524,6 +9524,7 @@ void Controller::main_drawLabels(uint8_t lane_) {
         lcd.setSpacing(2);
         lcd.setForeColor(kThemeAccent);
         lcd.drawText(num, 2, 28, y + 6);
+        lcd.setForeColor(empty ? kThemeLine : (L.mute ? kThemeMid : kBankColor[liveBank & 3]));   // custom: name in the bank's colour
         const char* big = empty ? "------" : nm;
         lcd.drawText(big, strlen(big) > 10 ? 10 : strlen(big), 72, y + 6);
         lcd.setFont(FONT_07x09);
@@ -9552,7 +9553,7 @@ void Controller::main_drawLabels(uint8_t lane_) {
         lcd.setForeColor(kThemeHeader);
         lcd.drawText(num, 2, 28, ty);
         lcd.setSpacing(1);
-        lcd.setForeColor(empty ? kThemeLine : (L.mute ? kThemeMid : kThemeInk));
+        lcd.setForeColor(empty ? kThemeLine : (L.mute ? kThemeMid : kBankColor[liveBank & 3]));   // custom: name in the bank's colour
         const char* shown = empty ? "------" : nm;
         const bool spTag = !empty && !syn && (L.resolution == kLayerResolutionSp1200);   // custom: SP tag after a shorter name
         const uint8_t maxCh = (spTag || syn) ? 7 : 10;   // custom: SYN tag too
