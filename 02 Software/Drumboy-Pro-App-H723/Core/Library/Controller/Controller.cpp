@@ -1838,6 +1838,7 @@ void Controller::keyboard_action() {
                 switch (keyboard.keyLayer.changeState[layerNum]) {
                     case KEYSTATE_PRESS:
                         gLastKey = (uint16_t)layerNum;   // custom: for the crash / stuck screen
+                        if ((page == PAGE_KIT) && !alertFlag && (kitSel != (int8_t)layerNum)) { kitSel = (int8_t)layerNum; page_markDirty(PAGE_KIT); kitKnobsDrawn = false; }   // custom: KIT table: a pad picks its row
                         if ((page == PAGE_ECHO) && !keyboard.muteKeyPress && !keyboard.styleKeyPress && !keyboard.fillKeyPress && !alertFlag) {
                             if (echoDrum != (int8_t)layerNum) { echoDrum = (int8_t)layerNum; page_markDirty(PAGE_ECHO); echo_drawKnobs(false); }   // custom: Echo page: a pad picks its drum (silently)
                         } else if ((page == PAGE_PERFORM) && !keyboard.muteKeyPress && !keyboard.styleKeyPress && !alertFlag) {
@@ -3022,6 +3023,7 @@ void Controller::keyboard_action() {
                                 if (!alertFlag) {
                                     // custom: ROUTE -> MIX / SYNC page -> ROUTE (Sync settings live on the Mix / Sync page)
                                     if (menu == MIXER_MENU) { pageSwap = kMainView; metro_select(); pageSwap = false; if (kMainView) { mixSel = 0; page_open(PAGE_MIX); } }
+                                    else if ((page == PAGE_MIX) && kMainView) { kitKnobsDrawn = false; page_open(PAGE_KIT); }   // custom: third press - the KIT table
                                     else { pageSwap = kMainView; mixer_select(); pageSwap = false; }   // custom: straight to the Routing page
                                 }
                                 break;
@@ -3925,6 +3927,7 @@ void Controller::encoder_setGlobalFunction(uint8_t bankNum_, uint8_t encoderNum_
 void Controller::encoder_incValue(uint8_t encoderNum_) {
     if ((page == PAGE_SP) && ((encoderNum_ == 2) || (encoderNum_ == 3))) { sp_knob(encoderNum_, 1); return; }   // custom: SP FILTER / SWEEP
     if (page == PAGE_SYNTH) { synth_knob(encoderNum_, 1); return; }   // custom: SYNTH knobs
+    if (page == PAGE_KIT) { kit_knob(encoderNum_, 1); return; }       // custom: KIT table knobs
     if (page == PAGE_PERFORM) { perform_knob(encoderNum_, 1); return; }   // custom: PERFORM knobs
     if (page == PAGE_ECHO) { echo_knob(encoderNum_, 1); return; }         // custom: ECHO knobs
     if (page == PAGE_GROOVE) { groove_pageKnob(encoderNum_, 1); return; } // custom: GROOVE knobs
@@ -4604,6 +4607,7 @@ void Controller::encoder_incValue(uint8_t encoderNum_) {
 void Controller::encoder_decValue(uint8_t encoderNum_) {
     if ((page == PAGE_SP) && ((encoderNum_ == 2) || (encoderNum_ == 3))) { sp_knob(encoderNum_, -1); return; }   // custom: SP FILTER / SWEEP
     if (page == PAGE_SYNTH) { synth_knob(encoderNum_, -1); return; }   // custom: SYNTH knobs
+    if (page == PAGE_KIT) { kit_knob(encoderNum_, -1); return; }       // custom: KIT table knobs
     if (page == PAGE_PERFORM) { perform_knob(encoderNum_, -1); return; }   // custom: PERFORM knobs
     if (page == PAGE_ECHO) { echo_knob(encoderNum_, -1); return; }         // custom: ECHO knobs
     if (page == PAGE_GROOVE) { groove_pageKnob(encoderNum_, -1); return; } // custom: GROOVE knobs
@@ -5931,8 +5935,15 @@ void Controller::page_close(bool toStock_) {
     const bool wasMain = (page == PAGE_MAIN);
     const bool wasChop = (page == PAGE_CHOP);
     const bool wasSp = (page == PAGE_SP) || (page == PAGE_SYNTH);   // custom: the SYNTH page took the knob boxes too
+    const bool wasKit = (page == PAGE_KIT);   // custom: KIT table took the knob boxes
     if (wasChop) { chopActive = false; chopPlay = false; }   // custom: leaving Chop frees the undo region
     page = PAGE_NONE;
+    if (wasKit && (menu == METRO_MENU)) {   // custom: the metronome's own boxes back
+        lcd.setProtect(false);
+        lcd.setBackColor(BLACK);
+        for (uint8_t k = 0; k < 8; k++) lcd.clearRect(kMenuLineX[k] + 2, kMenuHeaderY[k], 170, (kMenuDataY[k] + 16) - kMenuHeaderY[k]);
+        lcd_drawMetroMenu();
+    }
     if (wasSp && ((menu == LAYER_INST_0_MENU) || (menu == LAYER_INST_1_MENU) || (menu == LAYER_INST_2_MENU))) page_restoreInstMenu();   // custom: the small waveform comes back
     if (wasChop) {
         encoder_update();
@@ -7155,6 +7166,8 @@ void Controller::chop_begin(const char* base_, uint8_t firstPad_) {
     chopEnd = chopLen;
     chopSel = 0;
     chopZoom = 0;
+    chopVZoom = 0;      // custom: HEIGHT
+    chopSeam = false;   // custom: LOOP SEAM view
     chopAutoSens = 0;
     chopEqualIdx = 0;
     chopGroup = 0;
@@ -7330,12 +7343,17 @@ bool Controller::chop_key(uint8_t key_) {
             chopTarget = -1;
             break;
         case KEY_RIGHT:
+            if (add && (chopStep != 2)) { chopSeam = !chopSeam; chopPlay = false; chopTap = false; break; }   // custom: ADD + RIGHT = LOOP SEAM view (end | start)
             if (chopStep == 0) { chopTrimFocus = 1; break; }
             if (chopSel + 1 < chopN) chopSel++;
             chopTarget = -1;
             break;
-        case KEY_UP: if (chopZoom < 10) chopZoom++; break;
-        case KEY_DOWN: if (chopZoom > 0) chopZoom--; break;
+        case KEY_UP:   // custom: ADD + UP / DOWN = HEIGHT (vertical zoom, to see zero crossings)
+            if (add) { if (chopVZoom < 7) chopVZoom++; } else if (chopZoom < 10) chopZoom++;
+            break;
+        case KEY_DOWN:
+            if (add) { if (chopVZoom > 0) chopVZoom--; } else if (chopZoom > 0) chopZoom--;
+            break;
         case KEY_CENTER:
             if (chopStep == 1) {
                 if (chopN >= kChopMaxSlices) { undo_showText("FULL "); return true; }
@@ -7399,19 +7417,19 @@ void Controller::chop_drawHints() {
     /// @brief Custom: a few tips with room between them; holding ADD shows the ADD keys instead.
     const bool sh = keyboard.shiftKeyPress;
     chopHintShift = sh;
-    static const char* const kTips[3][2][5] = {
-        {{"REC: PLAY", "LEFT / RIGHT: START OR END", "+ / -: ZOOM", "LOW / HIGH CUT GO INTO THE CHOPS", nullptr},
-         {"ADD + COPY: DELETE TAKE", "ADD + FINE: ZERO CROSSING", nullptr, nullptr, nullptr}},
-        {{"REC: PLAY", "TAP PADS: MARK", "CENTER: SPLIT CHOP", "CLEAR: MERGE WITH LAST", "+/-: ZOOM"},
-         {"ADD + LEFT: CLEAR MARKERS", "ADD + REC: PLAY ONLY", "PADS: AUDITION", "ADD + FINE: ZERO CROSSING", nullptr}},
-        {{"EMPTY PAD: ASSIGN", "ASSIGNED PAD: AUDITION", "CLEAR: UNASSIGN", "PASTE: AUTO ASSIGN", nullptr},
-         {"ADD + PASTE: ASSIGN ALL TO ONE PAD", "ADD + COPY: DELETE TAKE", nullptr, nullptr, nullptr}}};
+    static const char* const kTips[3][2][6] = {
+        {{"REC: PLAY", "LEFT / RIGHT: START OR END", "+ / -: ZOOM", "LOW / HIGH CUT GO INTO THE CHOPS", nullptr, nullptr},
+         {"ADD + COPY: DELETE TAKE", "ADD + FINE: ZERO CROSSING", "ADD + UP/DOWN: HEIGHT", "ADD + RIGHT: LOOP SEAM", nullptr, nullptr}},
+        {{"REC: PLAY", "TAP PADS: MARK", "CENTER: SPLIT CHOP", "CLEAR: MERGE WITH LAST", "+/-: ZOOM", nullptr},
+         {"ADD + LEFT: CLEAR MARKERS", "ADD + REC: PLAY ONLY", "PADS: AUDITION", "ADD + FINE: ZERO CROSSING", "ADD + UP/DOWN: HEIGHT", "ADD + RIGHT: LOOP SEAM"}},
+        {{"EMPTY PAD: ASSIGN", "ASSIGNED PAD: AUDITION", "CLEAR: UNASSIGN", "PASTE: AUTO ASSIGN", nullptr, nullptr},
+         {"ADD + PASTE: ASSIGN ALL TO ONE PAD", "ADD + COPY: DELETE TAKE", nullptr, nullptr, nullptr, nullptr}}};
     const char* const* row = kTips[chopStep % 3][sh ? 1 : 0];
     uint8_t n = 0;
-    while ((n < 5) && row[n]) n++;
+    while ((n < 6) && row[n]) n++;
     page_drawTips(row, n);
     if (sh) {   // holding ADD: the ADD keys in amber
-        uint16_t xs[5], ys[5];
+        uint16_t xs[6], ys[6];
         page_tipsLayout(row, n, xs, ys, 422);
         lcd.setForeColor(kThemeAmber);
         for (uint8_t q = 0; q < n; q++) lcd.drawText(row[q], strlen(row[q]), xs[q], ys[q]);
@@ -8132,25 +8150,40 @@ void Controller::chop_drawColumn(uint16_t c_, uint32_t vs_, uint32_t vl_) {
     const int16_t mid = (gTop + gBot) / 2 - gTop;
     const float half = (gBot - gTop) / 2.0f - 3.0f;
     static RGB16Color col[200];
-    const uint32_t a0 = vs_ + (uint32_t)(((uint64_t)vl_ * c_) / gw);
+    uint32_t a0 = vs_ + (uint32_t)(((uint64_t)vl_ * c_) / gw);
     uint32_t a1 = vs_ + (uint32_t)(((uint64_t)vl_ * (c_ + 1)) / gw);
+    bool seamLine = false;
+    if (chopSeam) {   // custom: LOOP SEAM - the take's last part (left) joined to its start (right), as the loop plays it
+        const uint32_t w = vl_ / 2 ? vl_ / 2 : 1, hw = gw / 2;
+        const uint32_t from = (c_ < hw) ? ((chopEnd > w) ? (chopEnd - w) : 0) : chopMark[0];
+        const uint32_t cc = (c_ < hw) ? c_ : (uint32_t)(c_ - hw);
+        a0 = from + (uint32_t)(((uint64_t)w * cc) / hw);
+        a1 = from + (uint32_t)(((uint64_t)w * (cc + 1)) / hw);
+        if ((c_ < hw) && (a1 > chopEnd)) a1 = chopEnd;
+        seamLine = (c_ == hw);
+    }
     if (a1 <= a0) a1 = a0 + 1;
     int8_t sl = -1;
     for (uint8_t k = 0; k < chopN; k++) if (chopMark[k] < a1) sl = (int8_t)k;
-    const bool cut = (sl >= 0) && (chopMark[sl] >= a0) && ((chopStep != 0) || (sl == 0));   // custom: TRIM shows start / end only
+    const bool cut = !chopSeam && (sl >= 0) && (chopMark[sl] >= a0) && ((chopStep != 0) || (sl == 0));   // custom: TRIM shows start / end only
     const bool inTake = (sl >= 0) && (a0 < chopEnd);
-    const bool endCut = (chopEnd >= a0) && (chopEnd < a1);
-    const bool sel = inTake && (sl == (int8_t)chopSel) && (chopStep != 0);
-    const bool head = chopPlay && (chopPlayPos >= a0) && (chopPlayPos < a1);
+    const bool endCut = !chopSeam && (chopEnd >= a0) && (chopEnd < a1);
+    const bool sel = !chopSeam && inTake && (sl == (int8_t)chopSel) && (chopStep != 0);
+    const bool head = !chopSeam && chopPlay && (chopPlayPos >= a0) && (chopPlayPos < a1);
     const int16_t* b = sampBuf();
     int16_t mx = -32767, mn = 32767;
     const uint32_t stepK = ((a1 - a0) > 48) ? ((a1 - a0) / 48) : 1;   // sampled: it's a picture
     for (uint32_t k = a0; (k < a1) && (k < chopLen); k += stepK) { const int16_t v = b[k]; if (v > mx) mx = v; if (v < mn) mn = v; }
     if (a1 < chopLen) { const int16_t v = b[a1]; if (v > mx) mx = v; if (v < mn) mn = v; }   // custom: joined to the next column (zoomed in: a line, not dots)
     if (mx < mn) { mx = 0; mn = 0; }
-    const float sc = 1.0f / (chopPeak * 32767.0f + 1.0f);
-    int16_t yMax = (int16_t)(mid - (float)mx * sc * half);
-    int16_t yMin = (int16_t)(mid - (float)mn * sc * half);
+    const float sc = (float)(1u << (chopVZoom & 7)) / (chopPeak * 32767.0f + 1.0f);   // custom: HEIGHT zooms in on the middle line
+    float fMax = (float)mid - (float)mx * sc * half, fMin = (float)mid - (float)mn * sc * half;
+    if (fMax < 1.0f) fMax = 1.0f;
+    if (fMin > (float)h - 2.0f) fMin = (float)h - 2.0f;
+    if (fMax > (float)h - 2.0f) fMax = (float)h - 2.0f;
+    if (fMin < 1.0f) fMin = 1.0f;
+    int16_t yMax = (int16_t)fMax;
+    int16_t yMin = (int16_t)fMin;
     if (yMax < 1) yMax = 1;
     if (yMin > (int16_t)h - 2) yMin = (int16_t)h - 2;
     const RGB16Color bg = sel ? page_mix(BLACK, kThemeAccent, 0.14f) : BLACK;
@@ -8160,6 +8193,7 @@ void Controller::chop_drawColumn(uint16_t c_, uint32_t vs_, uint32_t vl_) {
     if (yMin >= yMax) { for (int16_t r = yMax; r <= yMin; r++) col[r] = wave; } else col[mid] = wave;   // custom: a single sample shows where it is
     if (cut || endCut) { const RGB16Color k = (endCut && !cut) ? kThemeAmber : kThemeAccent; for (uint16_t r = 0; r < h; r++) col[r] = k; }
     if (head) for (uint16_t r = 0; r < h; r++) col[r] = kThemeInk;
+    if (seamLine) for (uint16_t r = 0; r < h; r += 2) col[r] = kThemeAmber;   // custom: where the loop joins
     lcd.drawColumn(gx + c_, gTop, h, col);
 }
 
@@ -8167,6 +8201,7 @@ void Controller::chop_drawTags(uint32_t vs_, uint32_t vl_) {
     /// @brief Number tags on the cut lines (selected = amber), skipped where they would overlap.
     const uint16_t gx = 30, gw = 900, gTop = 190;
     char text[4];
+    if (chopSeam) return;   // custom: LOOP SEAM view has no markers
     lcd.setFont(FONT_07x09);
     lcd.setAlignment(CENTER);
     int16_t lastTag = -100;
@@ -8189,7 +8224,7 @@ void Controller::chop_drawTags(uint32_t vs_, uint32_t vl_) {
 
 void Controller::chop_updateHead() {
     /// @brief While the take plays: redraw only the two columns the playhead left and entered.
-    if (chopStep == 2) return;   // custom: PADS shows the pads, not the waveform
+    if ((chopStep == 2) || chopSeam) return;   // custom: PADS shows the pads, not the waveform; no playhead on the seam view
     uint32_t vs, vl;
     chop_view(vs, vl);
     const int16_t now = (chopPlay && (chopPlayPos >= vs) && (chopPlayPos < vs + vl)) ? (int16_t)(((uint64_t)(chopPlayPos - vs) * 900) / vl) : -1;
@@ -8425,6 +8460,8 @@ void Controller::page_drawChop() {
         snprintf(text, sizeof(text), "%u %s     %u.%03u S     %u %s     %u.%u BPM", chopN, (chopN == 1) ? "CHOP" : "CHOPS", keepMs / 1000, keepMs % 1000, beats, (beats == 1) ? "BEAT" : "BEATS", bpm10 / 10, bpm10 % 10);
     }
     if (chopZoom) snprintf(text + strlen(text), sizeof(text) - strlen(text), "     ZOOM %uX", 1u << chopZoom);
+    if (chopVZoom) snprintf(text + strlen(text), sizeof(text) - strlen(text), "     HEIGHT %uX", 1u << chopVZoom);   // custom
+    if (chopSeam) snprintf(text + strlen(text), sizeof(text) - strlen(text), "     LOOP SEAM: END | START");    // custom
     lcd.setFont(FONT_07x09);
     lcd.setAlignment(LEFT);
     lcd.setForeColor(kThemeHeader);
@@ -8977,19 +9014,25 @@ void Controller::sample_setEnv(uint8_t which_, int16_t value_) {
     page_markDirty(PAGE_SAMPLE);
 }
 
-void Controller::voices_step(int8_t dir_) {
-    /// @brief Custom: Sample page knob 8 VOICES. MONO: a new hit cuts the last one (as before).
-    /// POLY: the last hit rings on under the new one. CHOKE 1-4: mute groups (MONO, and a hit cuts
-    /// the other drums in its group - a closed hat stopping the open one).
-    if ((selectedLayerNum < 0) || (selectedLayerNum >= kLayerLibrarySize)) return;
-    Layer& L = layerLibrary[selectedLayerNum];
+void Controller::voices_stepLayer(uint8_t l_, int8_t dir_) {
+    /// @brief Custom: one drum's VOICES one step: MONO, POLY, CHOKE 1-4, CUTS 1-4.
+    if (l_ >= kLayerLibrarySize) return;
+    Layer& L = layerLibrary[l_];
     int16_t idx = L.muteGroup ? (1 + L.muteGroup + (L.chokeCuts ? 4 : 0)) : (L.poly ? 1 : 0);
     idx += dir_;
     if (idx < 0) idx = 0;
-    if (idx > 9) idx = 9;   // custom: 6-9 = CUTS 1-4, one way (cuts its group, never cut)
+    if (idx > 9) idx = 9;
     L.poly = (idx == 1);
     L.muteGroup = (idx >= 6) ? (uint8_t)(idx - 5) : ((idx >= 2) ? (uint8_t)(idx - 1) : 0);
     L.chokeCuts = (idx >= 6);
+}
+
+void Controller::voices_step(int8_t dir_) {
+    /// @brief Custom: Sample page knob 8 VOICES. MONO: a new hit cuts the last one (as before).
+    /// POLY: the last hit rings on under the new one. CHOKE 1-4: mute groups (MONO, and a hit cuts
+    /// the other drums in its group). CUTS 1-4: cuts its group but is never cut (closed hat).
+    if ((selectedLayerNum < 0) || (selectedLayerNum >= kLayerLibrarySize)) return;
+    voices_stepLayer((uint8_t)selectedLayerNum, dir_);
     page_markDirty(PAGE_SAMPLE);
 }
 
@@ -11423,6 +11466,9 @@ void Controller::page_draw() {
             break;
         case PAGE_SYNTH:   // custom
             page_drawSynth();
+            break;
+        case PAGE_KIT:     // custom
+            page_drawKit();
             break;
         default:
             break;
@@ -21274,6 +21320,153 @@ void Controller::mix_item(uint8_t k_, char* label_, char* value_, float* level_)
     }
 }
 
+#pragma GCC push_options
+#pragma GCC optimize ("Os")   // custom: flash is tight - UI code built for size
+// ---------------------------------------------------------------------------------------------
+// Custom: KIT table (Mixer key three times) - all ten drums on one page, like an MPC program
+// screen. A pad picks a row; the knobs change that drum. Holding ADD, a knob changes all ten.
+// ---------------------------------------------------------------------------------------------
+static const char* const kKitHdr[8] = {"DRUM        ", "LEVEL       ", "PITCH       ", "VOICES      ", "DIRECTION   ", "REVERB SEND ", "ECHO SEND   ", "DECAY       "};
+static const char* const kKitDir[4] = {"FORWARD", "BACK", "PING", "PONG"};
+
+static void kit_voices(const Layer& L, char* o_, size_t n_) {
+    if (L.muteGroup) snprintf(o_, n_, "%s %u", L.chokeCuts ? "CUTS" : "CHOKE", L.muteGroup);
+    else snprintf(o_, n_, "%s", L.poly ? "POLY" : "MONO");
+}
+
+static void kit_decay(const Layer& L, char* o_, size_t n_) {
+    if (L.envHold >= kEnvFull) snprintf(o_, n_, "FULL");
+    else snprintf(o_, n_, "%u MS", (unsigned)(sample_envMs(L.envDecay, kEnvDecayMaxMs) + 0.5f));
+}
+
+void Controller::kit_knob(uint8_t k_, int8_t step_) {
+    /// @brief Knob 1 picks the drum; 2-8 change it (holding ADD: every drum by the same step).
+    if (k_ == 0) {
+        int16_t v = (int16_t)kitSel + step_;
+        if (v < 0) v = 0;
+        if (v >= kLayerLibrarySize) v = kLayerLibrarySize - 1;
+        kitSel = (int8_t)v;
+    } else {
+        const bool all = keyboard.shiftKeyPress;
+        for (uint8_t l = 0; l < kLayerLibrarySize; l++) {
+            if (!all && (l != (uint8_t)kitSel)) continue;
+            Layer& L = layerLibrary[l];
+            auto clamp = [&](int16_t v, int16_t lo, int16_t hi) -> int16_t { return (v < lo) ? lo : ((v > hi) ? hi : v); };
+            switch (k_) {
+                case 1: layerInst_setLevel(l, (uint8_t)clamp((int16_t)L.level + step_, kMinLayerLevel, kMaxLayerLevel)); break;
+                case 2: layerInst_setPitch(l, (uint8_t)clamp((int16_t)L.pitch + step_, kMinLayerPitch, kMaxLayerPitch)); break;
+                case 3: voices_stepLayer(l, step_); break;
+                case 4: layerInst_setDirection(l, (uint8_t)clamp((int16_t)L.direction + step_, kMinLayerDirection, kMaxLayerDirection)); break;
+                case 5: L.revSend = (uint8_t)clamp((int16_t)L.revSend + step_, 0, 10); break;
+                case 6: L.echoSend = (uint8_t)clamp((int16_t)L.echoSend + step_, 0, 10); break;
+                case 7:   // DECAY: turning it takes HOLD off FULL so the decay is heard
+                    if (L.envHold >= kEnvFull) { if (step_ < 0) { L.envHold = 0; L.envDecay = kEnvFull; } }
+                    else { L.envDecay = (uint16_t)clamp((int16_t)L.envDecay + step_ * env_step(), 0, kEnvFull); if ((step_ > 0) && (L.envDecay >= kEnvFull)) L.envHold = kEnvFull; }
+                    break;
+                default: break;
+            }
+        }
+        if (all) undo_showText("ALL  ");
+    }
+    lcd.setProtect(false);
+    kit_drawKnobs(false);
+    lcd.setProtect(true, kPageX, kPageY, kPageWidth, kPageHeight);
+    page_markDirty(PAGE_KIT);
+}
+
+void Controller::kit_drawKnobs(bool full_) {
+    /// @brief The 8 knob boxes while the KIT table is up: the picked drum's values.
+    if (page != PAGE_KIT) return;
+    if (full_) {
+        lcd.setBackColor(BLACK);
+        for (uint8_t k = 0; k < 8; k++) lcd.clearRect(kMenuLineX[k] + 2, kMenuHeaderY[k], 170, (kMenuDataY[k] + 16) - kMenuHeaderY[k]);
+    }
+    lcd_setMenuHeaderState(CYAN);
+    for (uint8_t k = 0; k < 8; k++) lcd.drawText(kKitHdr[k], 12, kMenuHeaderX[k], kMenuHeaderY[k]);
+    lcd_setMenuDataState(WHITE);
+    const uint8_t d = (uint8_t)((kitSel >= 0) ? kitSel : 0);
+    const Layer& L = layerLibrary[d];
+    char t[24], v[24];
+    auto put = [&](uint8_t k, const char* s_) { snprintf(t, sizeof(t), "%13s", s_); lcd.drawText(t, 13, kMenuDataX[k], kMenuDataY[k]); };
+    snprintf(v, sizeof(v), "%02u", d + 1); put(0, v);
+    snprintf(v, sizeof(v), "%u", L.level); put(1, v);
+    put(2, kLayerPitchDataLibrary[L.pitch].nameLongR);
+    kit_voices(L, v, sizeof(v)); put(3, v);
+    put(4, kKitDir[L.direction & 3]);
+    snprintf(v, sizeof(v), "%u%%", L.revSend * 10); put(5, v);
+    snprintf(v, sizeof(v), "%u%%", L.echoSend * 10); put(6, v);
+    kit_decay(L, v, sizeof(v)); put(7, v);
+}
+
+void Controller::page_drawKit() {
+    /// @brief Custom KIT table: one row per drum - sound, level, pitch, voices, direction, sends, decay.
+    /// The picked row is framed in amber. Rows redraw only when their text changes.
+    static const uint16_t cx[9] = {30, 70, 300, 370, 470, 570, 680, 770, 860};
+    static const char* const kCol[9] = {"#", "SOUND", "LEVEL", "PITCH", "VOICES", "DIRECTION", "REVERB", "ECHO", "DECAY"};
+    static uint32_t prev[kLayerLibrarySize];   // a hash of each row's text: redraw only what changed
+    static int8_t prevSel = -1;
+    const uint16_t top = 200, rowH = 21;
+    char row[9][24], text[96];
+    lcd.setBackColor(BLACK);
+    if (pageFullRedraw) {
+        pageFullRedraw = false;
+        memset(prev, 0, sizeof(prev));
+        prevSel = -1;
+        lcd.clearRect(kPageX, kPageY, kPageWidth, kPageHeight);
+        lcd.setFont(FONT_14x18);
+        lcd.setAlignment(LEFT);
+        lcd.setForeColor(kThemeAccent);
+        lcd.drawText("KIT", 3, 30, 133);
+        lcd.setForeColor(kThemeLine);
+        lcd.drawHLine(30, 177, 900);
+        lcd.setFont(FONT_07x09);
+        lcd.setForeColor(kThemeHeader);
+        for (uint8_t c = 0; c < 9; c++) lcd.drawText(kCol[c], strlen(kCol[c]), cx[c] + 4, 184);
+        static const char* const tips[] = {"PADS / KNOB 1: PICK A DRUM", "KNOBS: CHANGE IT", "HOLD ADD + KNOB: ALL DRUMS", "MIXER: BACK TO ROUTE"};
+        page_drawTips(tips, 4, 428);
+        kitKnobsDrawn = false;
+    }
+    if (!kitKnobsDrawn) { kit_drawKnobs(true); kitKnobsDrawn = true; }
+    lcd.setFont(FONT_07x09);
+    for (uint8_t l = 0; l < kLayerLibrarySize; l++) {
+        const Layer& L = layerLibrary[l];
+        snprintf(row[0], 24, "%02u", l + 1);
+        if (L.samplePlay && (L.sampleLoaded >= 0)) chop_padName(l, row[1], 24); else snprintf(row[1], 24, "-");
+        snprintf(row[2], 24, "%u", L.level);
+        snprintf(row[3], 24, "%s", kLayerPitchDataLibrary[L.pitch].nameLongR);
+        { char* p = row[3]; while (*p == ' ') p++; memmove(row[3], p, strlen(p) + 1); }
+        kit_voices(L, row[4], 24);
+        snprintf(row[5], 24, "%s", kKitDir[L.direction & 3]);
+        snprintf(row[6], 24, "%u%%", L.revSend * 10);
+        snprintf(row[7], 24, "%u%%", L.echoSend * 10);
+        kit_decay(L, row[8], 24);
+        const bool sel = (l == (uint8_t)kitSel);
+        snprintf(text, sizeof(text), "%c%s|%s|%s|%s|%s|%s|%s|%s|%s|%u", sel ? '*' : ' ', row[0], row[1], row[2], row[3], row[4], row[5], row[6], row[7], row[8], L.mute ? 1u : 0u);
+        uint32_t hsh = 2166136261u;
+        for (const char* q = text; *q; q++) hsh = (hsh ^ (uint8_t)*q) * 16777619u;
+        if (hsh == 0) hsh = 1;
+        if (prev[l] == hsh) continue;   // the '*' of the picked row is in the text, so picking redraws both rows
+        prev[l] = hsh;
+        const uint16_t y = (uint16_t)(top + l * rowH);
+        const RGB16Color fill = sel ? page_mix(BLACK, kThemeAmber, 0.14f) : BLACK;
+        lcd.setForeColor(fill);
+        lcd.fillRect(30, y, 900, rowH - 2);
+        if (sel) { lcd.setForeColor(kThemeAmber); lcd.drawRect(30, y, 900, rowH - 2); }
+        lcd.setBackColor(fill);
+        lcd.setAlignment(LEFT);
+        for (uint8_t c = 0; c < 9; c++) {
+            lcd.setForeColor(L.mute ? kThemeMid : (sel ? WHITE : ((c == 0) ? kThemeHeader : kThemeInk)));
+            lcd.drawText(row[c], strlen(row[c]), cx[c] + 4, y + 6);
+        }
+        lcd.setBackColor(BLACK);
+    }
+    prevSel = kitSel;
+    const uint8_t d = (uint8_t)((kitSel >= 0) ? kitSel : 0);
+    snprintf(text, sizeof(text), "DRUM %02u%s", d + 1, layerLibrary[d].mute ? "   MUTED" : "");
+    page_drawSummary(text, 7, kThemeAmber);
+}
+#pragma GCC pop_options
+
 void Controller::mix_change(int8_t step_) {
     /// @brief Custom Mix / Sync page: + / - changes the selected item (ADD held: PPQN or MIDI channel).
     auto clampStep = [&](int16_t v, int16_t lo, int16_t hi) -> int16_t { v += step_; return (v < lo) ? lo : ((v > hi) ? hi : v); };
@@ -21337,7 +21530,7 @@ void Controller::page_drawMix() {
         lcd.setForeColor(kThemeLine);
         lcd.drawHLine(30, 177, 900);
         static const char* const tips[] = {"LEFT/RIGHT: SELECT", "+/-: CHANGE", "ADD + +/-: PPQN / MIDI CHANNEL", "CENTER: ON/OFF",
-                                           "HOLD ADD: KNOB 1 RATE, KNOB 3 PITCH, KNOB 4 ACCENT", "MIXER: BACK TO ROUTE"};   // custom: the metronome's ADD layer
+                                           "HOLD ADD: KNOB 1 RATE, KNOB 3 PITCH, KNOB 4 ACCENT", "MIXER: KIT TABLE"};   // custom: the metronome's ADD layer
         page_drawTips(tips, 6, 422);
     }
     mix_item(mixSel, lab, val, &lv);

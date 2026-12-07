@@ -623,6 +623,8 @@ class Controller {
     uint32_t chopLen = 0;                                               // samples in the take
     uint32_t chopEnd = 0;                                               // end of the last slice
     uint32_t chopMark[kChopMaxSlices] = {0};                            // slice starts (sorted)
+    uint8_t chopVZoom = 0;   // custom: Chop page HEIGHT (vertical zoom, 1 << n)
+    bool chopSeam = false;   // custom: Chop page LOOP SEAM view
     uint8_t chopN = 1, chopSel = 0, chopZoom = 0, chopFirstPad = 0, chopAutoSens = 0, chopEqualIdx = 0;
     float chopGain = 1.0f, chopPeak = 1.0f;
     char chopBase[24] = "";
@@ -783,6 +785,12 @@ class Controller {
     int8_t echoDrum = 0;                         // drum the DRUM SEND knob changes
     volatile bool echoCleared = false;           // echo buffer zeroed (main loop, once)
     bool echoKnobsDrawn = false;
+    int8_t kitSel = 0;              // custom: KIT table - the picked drum
+    bool kitKnobsDrawn = false;     // custom: KIT table knob boxes drawn
+    void kit_knob(uint8_t k_, int8_t step_);
+    void kit_drawKnobs(bool full_);
+    void page_drawKit();
+    void voices_stepLayer(uint8_t l_, int8_t dir_);
     volatile uint8_t liSide = 0;                 // custom: Line In - 0 L + R (mono), 1 LEFT only, 2 RIGHT only, 3 RESAMPLE (the Drumboy's own output)
     bool resampPlay = false;                     // custom: RESAMPLE started the song (STOP ends the take)
     void echo_knob(uint8_t k_, int8_t step_);

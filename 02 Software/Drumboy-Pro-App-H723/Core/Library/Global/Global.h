@@ -2405,7 +2405,8 @@ typedef enum {
     PAGE_PERFORM                                    = 0x12,  // custom: hold FILL: glitch, tape stop and lowpass on the pads
     PAGE_ECHO                                       = 0x13,  // custom: REVERB key three times: tape echo
     PAGE_SP                                         = 0x14,  // custom: RESOLUTION turned to SP-1200: its output filter
-    PAGE_SYNTH                                      = 0x15   // custom: ADD + INST / INST on a SYNTH pad: the pad bank's synth
+    PAGE_SYNTH                                      = 0x15,  // custom: ADD + INST / INST on a SYNTH pad: the pad bank's synth
+    PAGE_KIT                                        = 0x16   // custom: Mixer key three times: all ten drums in a table
 } PageView;
 
 // Custom Pitch mode: scales (semitone steps from the root). Pads 1-10 climb the scale from the root.
@@ -2473,7 +2474,7 @@ const uint16_t kPageMfpWidth                        = 61;
 const uint16_t kPageMfpHeight                       = 11;
 
 // Shown on the boot screen so it's always clear which build is running.
-const char kFirmwareBootText[]                      = "[ CUSTOM FW V4.24 | ANALYZING SDCARD ]";
+const char kFirmwareBootText[]                      = "[ CUSTOM FW V4.25 | ANALYZING SDCARD ]";
 
 const uint8_t kMinSwing                             = 50;
 const uint8_t kMaxSwing                             = 75;
