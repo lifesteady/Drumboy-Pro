@@ -813,6 +813,8 @@ class Controller {
     int8_t chopTarget = -1;      // PADS: the PAD knob's pad
     uint16_t chopFitTempo = 0;   // tempo the take was last fitted to
     char chopMsg[72] = "";     // PADS: a message line (replace? / did not fit)
+    uint8_t chopRelease = 2;            // custom: RELEASE fade on chops put on pads (kChopReleaseMs index)
+    uint32_t writeFadeOut = 0;          // custom: sampling_writeWav fades its last n samples
     uint8_t chopLowCut = 0, chopHighCut = 0;   // editor LOW / HIGH CUT (table indexes)
     float chopCut[4][5] = {{1,0,0,0,0},{1,0,0,0,0},{1,0,0,0,0},{1,0,0,0,0}};
     volatile bool chopCutOn = false;

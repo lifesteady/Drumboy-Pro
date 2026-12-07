@@ -1614,6 +1614,8 @@ const uint8_t kSongMaxSteps = 32;
 // Knobs while the Chop page is open.
 const EncoderFunc kChopPageFunctions[8] = {ENC_CH_SLICE, ENC_CH_MOVE, ENC_CH_FINE, ENC_CH_PITCH,
                                            ENC_CH_AUTO, ENC_CH_EQUAL, ENC_CH_PAD, ENC_CH_END};
+const uint8_t kChopReleaseCount = 6;   // custom: RELEASE on chops (fade at the end, ms)
+const uint8_t kChopReleaseMs[kChopReleaseCount] = {0, 5, 10, 20, 30, 50};
 const uint8_t kChopMaxSlices = 10;   // one per pad
 const uint8_t kSongFileMark = 0xA5;
 
@@ -2471,7 +2473,7 @@ const uint16_t kPageMfpWidth                        = 61;
 const uint16_t kPageMfpHeight                       = 11;
 
 // Shown on the boot screen so it's always clear which build is running.
-const char kFirmwareBootText[]                      = "[ CUSTOM FW V4.23 | ANALYZING SDCARD ]";
+const char kFirmwareBootText[]                      = "[ CUSTOM FW V4.24 | ANALYZING SDCARD ]";
 
 const uint8_t kMinSwing                             = 50;
 const uint8_t kMaxSwing                             = 75;
@@ -7930,6 +7932,7 @@ struct Layer {
     uint8_t spFilter                                = kSpFilterDefault; // custom: SP-1200 output filter (SP_CH12 / SP_CH36 / SP_CH78)
     uint8_t spSweep                                 = kSpSweepDefault;  // custom: how far the CH 1-2 filter closes (0-100)
     uint8_t sliceCount                              = 0;                // custom: slicer drum - cue markers in its sample (0: none)
+    bool chokeCuts                                  = false;            // custom: CUTS - cuts its choke group, never cut itself (closed hat)
     uint32_t slicePos[16]                           = {0};              // custom: slice starts (samples)
     bool sliceOff                                   = false;            // custom: slices switched off on the Notes page
     bool sliceSync                                  = false;            // custom: SYNC - the loop plays itself on the clock

@@ -6984,6 +6984,7 @@ bool Controller::sampling_writeWav(const char* path_, const int16_t* src_, uint3
         for (; (n < 2048) && (k < n_); n++, k++) {
             float x = (float)src_[k];
             if (writeCut) x = chop_cutRun(x, wz);
+            if (writeFadeOut && (k + writeFadeOut > n_)) x *= (float)(n_ - k) / (float)writeFadeOut;   // custom: RELEASE - a short fade at the end, no click
             int32_t v = (int32_t)(x * gain_);
             if (v > 32767) v = 32767;
             if (v < -32767) v = -32767;
@@ -7293,6 +7294,24 @@ void Controller::chop_view(uint32_t& start_, uint32_t& len_) {
     if (start_ + len_ > chopLen) start_ = chopLen - len_;
 }
 
+static uint32_t chop_zeroCross(uint32_t from_, int8_t dir_, uint32_t lo_, uint32_t hi_) {
+    /// @brief Custom: the next place the waveform crosses zero, from from_ towards dir_ (within 0.1 s
+    /// and lo_..hi_): of the two samples either side of the crossing, the one nearer zero. None: from_.
+    const int16_t* b = sampBuf();
+    int32_t i = (int32_t)from_;
+    for (uint32_t n = 0; n < 4410; n++) {
+        const int32_t j = i + dir_;
+        if ((j < (int32_t)lo_) || (j + 1 > (int32_t)hi_) || (i < 0)) break;
+        const int16_t a = b[j], c = b[j + 1];
+        if (((a <= 0) && (c > 0)) || ((a >= 0) && (c < 0))) {
+            const int32_t at = ((a < 0 ? -a : a) <= (c < 0 ? -c : c)) ? j : (j + 1);
+            if (at != (int32_t)from_) return (uint32_t)at;
+        }
+        i = j;
+    }
+    return from_;
+}
+
 bool Controller::chop_key(uint8_t key_) {
     /// @brief Left keypad in the sample editor (TRIM / CHOP / PADS). Returns true when the key was used here.
     const bool add = keyboard.shiftKeyPress;
@@ -7326,7 +7345,7 @@ bool Controller::chop_key(uint8_t key_) {
                     chop_cutAt((p > lag) ? (p - lag) : 0);
                 } else {          // stopped: halfway through the selected chop
                     const uint32_t a = chopMark[chopSel], e = chop_sliceEnd(chopSel);
-                    if (e - a >= 512) chop_cutAt(a + (e - a) / 2);
+                    if (e - a >= 512) { const uint32_t m = a + (e - a) / 2; chop_cutAt(chop_zeroCross(m, 1, a + 64, e - 64)); }   // custom: on a zero crossing
                 }
             }
             break;
@@ -7382,9 +7401,9 @@ void Controller::chop_drawHints() {
     chopHintShift = sh;
     static const char* const kTips[3][2][5] = {
         {{"REC: PLAY", "LEFT / RIGHT: START OR END", "+ / -: ZOOM", "LOW / HIGH CUT GO INTO THE CHOPS", nullptr},
-         {"ADD + COPY: DELETE TAKE", nullptr, nullptr, nullptr, nullptr}},
-        {{"REC: PLAY", "TAP PADS: MARK", "CENTER: ADD MARKER", "CLEAR: DELETE MARKER", "+/-: ZOOM"},
-         {"ADD + LEFT: CLEAR MARKERS", "ADD + REC: PLAY ONLY", "PADS: AUDITION", nullptr, nullptr}},
+         {"ADD + COPY: DELETE TAKE", "ADD + FINE: ZERO CROSSING", nullptr, nullptr, nullptr}},
+        {{"REC: PLAY", "TAP PADS: MARK", "CENTER: SPLIT CHOP", "CLEAR: MERGE WITH LAST", "+/-: ZOOM"},
+         {"ADD + LEFT: CLEAR MARKERS", "ADD + REC: PLAY ONLY", "PADS: AUDITION", "ADD + FINE: ZERO CROSSING", nullptr}},
         {{"EMPTY PAD: ASSIGN", "ASSIGNED PAD: AUDITION", "CLEAR: UNASSIGN", "PASTE: AUTO ASSIGN", nullptr},
          {"ADD + PASTE: ASSIGN ALL TO ONE PAD", "ADD + COPY: DELETE TAKE", nullptr, nullptr, nullptr}}};
     const char* const* row = kTips[chopStep % 3][sh ? 1 : 0];
@@ -7634,9 +7653,9 @@ void Controller::chop_knob(uint8_t which_, int8_t step_) {
     if (chopStep == 0) {   // TRIM
         switch (which_) {
             case 0: chopTrimFocus = 0; moveMark(0, step_ * coarse); break;
-            case 1: chopTrimFocus = 0; moveMark(0, step_ * fine); break;
+            case 1: chopTrimFocus = 0; moveMark(0, keyboard.shiftKeyPress ? ((int32_t)chop_zeroCross(chopMark[0], step_ > 0 ? 1 : -1, 0, chopLen) - (int32_t)chopMark[0]) : step_ * fine); break;   // custom: ADD = next zero crossing
             case 2: chopTrimFocus = 1; moveEnd(step_ * coarse); break;
-            case 3: chopTrimFocus = 1; moveEnd(step_ * fine); break;
+            case 3: chopTrimFocus = 1; moveEnd(keyboard.shiftKeyPress ? ((int32_t)chop_zeroCross(chopEnd, step_ > 0 ? 1 : -1, 0, chopLen) - (int32_t)chopEnd) : step_ * fine); break;
             case 4: if ((step_ > 0) && ((chopMark[0] > 0) || (chopEnd < chopLen))) chop_truncate(); break;   // TRIM ENDS: turn right to cut the grey parts off
             case 5: { int16_t v = (int16_t)chopLowCut + step_; if (v < 0) v = 0; if (v > 13) v = 13; chopLowCut = (uint8_t)v; chop_cutSetup(); } break;    // LOW CUT
             case 6: { int16_t v = (int16_t)chopHighCut + step_; if (v < 0) v = 0; if (v > 11) v = 11; chopHighCut = (uint8_t)v; chop_cutSetup(); } break;   // HIGH CUT
@@ -7646,7 +7665,8 @@ void Controller::chop_knob(uint8_t which_, int8_t step_) {
         switch (which_) {
             case 0: { int16_t v = (int16_t)chopSel + step_; if (v < 0) v = 0; if (v >= chopN) v = chopN - 1; chopSel = (uint8_t)v; } break;
             case 1: moveMark(chopSel, step_ * coarse); break;
-            case 2: moveMark(chopSel, step_ * fine); break;
+            case 2: moveMark(chopSel, keyboard.shiftKeyPress ? ((int32_t)chop_zeroCross(chopMark[chopSel], step_ > 0 ? 1 : -1, 0, chopLen) - (int32_t)chopMark[chopSel]) : step_ * fine); break;   // custom: ADD = next zero crossing
+            case 3: { int16_t v = (int16_t)chopRelease + step_; if (v < 0) v = 0; if (v >= kChopReleaseCount) v = kChopReleaseCount - 1; chopRelease = (uint8_t)v; } break;   // custom: RELEASE
             case 4: { int16_t v = (int16_t)chopAutoSens + step_; if (v < 1) v = 1; if (v > 10) v = 10; chopAutoSens = (uint8_t)v; chop_auto(); } break;
             case 5: { int16_t v = (int16_t)chopEqualIdx + step_; if (v < 1) v = 1; if (v > 6) v = 6; chopEqualIdx = (uint8_t)v; chop_equal(); } break;
             default: return;
@@ -7657,7 +7677,7 @@ void Controller::chop_knob(uint8_t which_, int8_t step_) {
             case 0: { int16_t v = (int16_t)chopSel + step_; if (v < 0) v = 0; if (v >= chopN) v = chopN - 1; chopSel = (uint8_t)v; chopTarget = -1; } break;
             case 1: if (pad >= 0) { int16_t v = (int16_t)layerLibrary[pad].pitch + step_; if (v < kMinLayerPitch) v = kMinLayerPitch; if (v > kMaxLayerPitch) v = kMaxLayerPitch; layerInst_setPitch((uint8_t)pad, (uint8_t)v); } break;
             case 3: if (pad >= 0) { int16_t v = (int16_t)layerLibrary[pad].level + step_; if (v < kMinLayerLevel) v = kMinLayerLevel; if (v > kMaxLayerLevel) v = kMaxLayerLevel; layerInst_setLevel((uint8_t)pad, (uint8_t)v); } break;   // LEVEL
-            case 2: if (pad >= 0) { int16_t v = (int16_t)layerLibrary[pad].muteGroup + step_; if (v < 0) v = 0; if (v > 4) v = 4; layerLibrary[pad].muteGroup = (uint8_t)v; } break;
+            case 2: if (pad >= 0) { Layer& L = layerLibrary[pad]; int16_t v = (int16_t)L.muteGroup + ((L.chokeCuts && L.muteGroup) ? 4 : 0) + step_; if (v < 0) v = 0; if (v > 8) v = 8; L.chokeCuts = (v > 4); L.muteGroup = (uint8_t)((v > 4) ? (v - 4) : v); } break;   // custom: 5-8 = CUTS 1-4
             case 4: case 5: case 6:
                 if (pad >= 0) {
                     Layer& L = layerLibrary[pad];
@@ -7942,8 +7962,11 @@ bool Controller::chop_putSlice(uint8_t i_, uint8_t pad_) {
     snprintf(name, sizeof(name), "%s_%02u.wav", chopStem, i_ + 1);
     snprintf(path, sizeof(path), "Sample/RECORDED/%s", name);
     writeCut = true;   // custom: LOW / HIGH CUT baked into what goes on pads (the level stays as recorded)
+    writeFadeOut = (uint32_t)kChopReleaseMs[chopRelease % kChopReleaseCount] * 441u / 10u;   // custom: RELEASE
+    if (writeFadeOut > n / 2) writeFadeOut = n / 2;
     const bool ok = sampling_writeWav(path, sampBuf() + s, n, chopGain);
     writeCut = false;
+    writeFadeOut = 0;
     keyboard_enable();
     if (!ok) return false;
     int16_t inst = -1, idx = -1;
@@ -7979,6 +8002,7 @@ bool Controller::chop_putSlice(uint8_t i_, uint8_t pad_) {
     layerInst_setEnd(pad_, kInitialLayerEnd);
     layerInst_setStart(pad_, kInitialLayerStart);
     layerLibrary[pad_].muteGroup = chopGroup;
+    layerLibrary[pad_].chokeCuts = false;
     for (uint8_t k = 0; k < chopN; k++) if (chopPadOf[k] == (int8_t)pad_) chopPadOf[k] = -1;   // a pad holds one slice
     chopPadOf[i_] = (int8_t)pad_;
     return true;
@@ -8034,7 +8058,7 @@ void Controller::lcd_drawChopKnobs(bool full_) {
     }
     static const char* const kHdr[3][8] = {
         {"START       ", "START FINE  ", "END         ", "END FINE    ", "TRIM        ", "LOW CUT     ", "HIGH CUT    ", "STEP        "},
-        {"MARKER      ", "POSITION    ", "FINE        ", "            ", "AUTO CHOP   ", "EQUAL CHOPS ", "            ", "STEP        "},
+        {"MARKER      ", "POSITION    ", "FINE        ", "RELEASE     ", "AUTO CHOP   ", "EQUAL CHOPS ", "            ", "STEP        "},
         {"CHOP        ", "PITCH       ", "CHOKE GROUP ", "LEVEL       ", "ATTACK      ", "HOLD        ", "DECAY       ", "STEP        "}};
     static const uint8_t counts[7] = {1, 2, 3, 4, 6, 8, 10};
     const uint8_t st = chopStep % 3;
@@ -8077,7 +8101,7 @@ void Controller::lcd_drawChopKnobs(bool full_) {
         snprintf(t, sizeof(t), "%4u OF %2u", chopSel + 1, chopN); lcd.drawText(t, kMenuDataTextSize, kMenuDataX[0], kMenuDataY[0]);
         secs(chopMark[chopSel], t, sizeof(t)); lcd.drawText(t, kMenuDataTextSize, kMenuDataX[1], kMenuDataY[1]);
         secs4(chopMark[chopSel], t, sizeof(t)); lcd.drawText(t, kMenuDataTextSize, kMenuDataX[2], kMenuDataY[2]);
-        put(3, "");
+        if (kChopReleaseMs[chopRelease % kChopReleaseCount]) { snprintf(t, sizeof(t), "%7u MS", kChopReleaseMs[chopRelease % kChopReleaseCount]); lcd.drawText(t, kMenuDataTextSize, kMenuDataX[3], kMenuDataY[3]); } else put(3, "OFF");   // custom: RELEASE
         // custom: before use "TURN TO APPLY"; after, the number of chops it made
         if (chopAutoSens) { snprintf(t, sizeof(t), "%7u CHOPS", chopN); lcd.drawText(t, 13, kMenuDataX[4], kMenuDataY[4]); } else lcd.drawText("TURN TO APPLY", 13, kMenuDataX[4], kMenuDataY[4]);
         if (chopEqualIdx) { snprintf(t, sizeof(t), "%7u CHOPS", counts[chopEqualIdx]); lcd.drawText(t, 13, kMenuDataX[5], kMenuDataY[5]); } else lcd.drawText("TURN TO APPLY", 13, kMenuDataX[5], kMenuDataY[5]);
@@ -8089,7 +8113,7 @@ void Controller::lcd_drawChopKnobs(bool full_) {
             const Layer& L = layerLibrary[pad];
             snprintf(t, sizeof(t), "%10u", L.level); lcd.drawText(t, kMenuDataTextSize, kMenuDataX[3], kMenuDataY[3]);   // LEVEL
             lcd.drawText(kLayerPitchDataLibrary[L.pitch].nameLongR, kMenuDataTextSize, kMenuDataX[1], kMenuDataY[1]);
-            if (L.muteGroup) { snprintf(t, sizeof(t), "%10u", L.muteGroup); lcd.drawText(t, kMenuDataTextSize, kMenuDataX[2], kMenuDataY[2]); } else put(2, "OFF");
+            if (L.muteGroup) { snprintf(t, sizeof(t), L.chokeCuts ? "    CUTS %u" : "%10u", L.muteGroup); lcd.drawText(t, kMenuDataTextSize, kMenuDataX[2], kMenuDataY[2]); } else put(2, "OFF");
             snprintf(t, sizeof(t), "%7u MS", (unsigned)(sample_envMs(L.envAttack, kEnvAttackMaxMs) + 0.5f)); lcd.drawText(t, kMenuDataTextSize, kMenuDataX[4], kMenuDataY[4]);
             if (L.envHold >= kEnvFull) put(5, "FULL");
             else { snprintf(t, sizeof(t), "%7u MS", (unsigned)(sample_envMs(L.envHold, kEnvHoldMaxMs) + 0.5f)); lcd.drawText(t, kMenuDataTextSize, kMenuDataX[5], kMenuDataY[5]); }
@@ -8959,12 +8983,13 @@ void Controller::voices_step(int8_t dir_) {
     /// the other drums in its group - a closed hat stopping the open one).
     if ((selectedLayerNum < 0) || (selectedLayerNum >= kLayerLibrarySize)) return;
     Layer& L = layerLibrary[selectedLayerNum];
-    int16_t idx = L.muteGroup ? (1 + L.muteGroup) : (L.poly ? 1 : 0);
+    int16_t idx = L.muteGroup ? (1 + L.muteGroup + (L.chokeCuts ? 4 : 0)) : (L.poly ? 1 : 0);
     idx += dir_;
     if (idx < 0) idx = 0;
-    if (idx > 5) idx = 5;
+    if (idx > 9) idx = 9;   // custom: 6-9 = CUTS 1-4, one way (cuts its group, never cut)
     L.poly = (idx == 1);
-    L.muteGroup = (idx >= 2) ? (uint8_t)(idx - 1) : 0;
+    L.muteGroup = (idx >= 6) ? (uint8_t)(idx - 5) : ((idx >= 2) ? (uint8_t)(idx - 1) : 0);
+    L.chokeCuts = (idx >= 6);
     page_markDirty(PAGE_SAMPLE);
 }
 
@@ -9012,7 +9037,7 @@ void Controller::page_drawSampleKnobs() {
     if (layer.envHold >= kEnvFull) snprintf(text, sizeof(text), "         -");
     else snprintf(text, sizeof(text), "%10u", (unsigned)(sample_envMs(layer.envDecay, kEnvDecayMaxMs) + 0.5f));
     lcd.drawText(text, kMenuDataTextSize, kMenuDataX[6], kMenuDataY[6]);
-    if (layer.muteGroup) snprintf(text, sizeof(text), "   CHOKE %u", layer.muteGroup); else snprintf(text, sizeof(text), "%10s", layer.poly ? "POLY" : "MONO");
+    if (layer.muteGroup) snprintf(text, sizeof(text), layer.chokeCuts ? "    CUTS %u" : "   CHOKE %u", layer.muteGroup); else snprintf(text, sizeof(text), "%10s", layer.poly ? "POLY" : "MONO");
     lcd.drawText(text, kMenuDataTextSize, kMenuDataX[7], kMenuDataY[7]);
     lcd_drawLayerInst_StartData(selectedLayerNum);
     lcd_drawLayerInst_EndData(selectedLayerNum);
@@ -13694,7 +13719,7 @@ void Controller::ext_encode(uint8_t* d_, bool project_) {
         d_[extAddr(kExtSlice + l)] = (uint8_t)((L.sliceBeats & 0x3F) | (L.sliceSync ? 0x80 : 0));
         d_[extAddr(kExtVoice + l)] = (uint8_t)((L.spFilter & 0x03) | (L.poly ? 0x04 : 0));
         d_[extAddr(kExtSweep + l)] = L.spSweep;
-        d_[extAddr(kExtMuteBanks + l)] = L.muteBanks;
+        d_[extAddr(kExtMuteBanks + l)] = (uint8_t)((L.muteBanks & 0x0F) | (L.chokeCuts ? 0x80 : 0));   // custom: bit 7 = CUTS (one-way choke)
     }
     for (uint8_t i = 0; i < kEffectLibrarySize; i++) {
         const Vinyl& vv = effect[i].vinyl;
@@ -13743,7 +13768,8 @@ void Controller::ext_decode(const uint8_t* d_, bool project_) {
         L.poly = (x & 0x04) != 0;
         const uint8_t sw = d_[extAddr(kExtSweep + l)];
         L.spSweep = (sw <= 100) ? sw : kSpSweepDefault;
-        extMuteBanks[l] = d_[extAddr(kExtMuteBanks + l)] & 0x0F;   // custom: applied once the load is done (mute_afterLoad)
+        extMuteBanks[l] = d_[extAddr(kExtMuteBanks + l)] & 0x0F;
+        L.chokeCuts = (d_[extAddr(kExtMuteBanks + l)] & 0x80) != 0;   // custom: one-way choke   // custom: applied once the load is done (mute_afterLoad)
     }
     extMuteValid = true;
     const uint8_t mr = d_[extAddr(kExtMetro)];
@@ -23213,7 +23239,7 @@ void Controller::mixer_reset() {
     memset(songSteps, 0, sizeof(songSteps));
     routeLaneRev = 0;
     echo_defaults();   // custom
-    for (uint8_t l = 0; l < kLayerLibrarySize; l++) { layerLibrary[l].revSend = 0; layerLibrary[l].echoSend = 0; layerLibrary[l].muteGroup = 0; layerLibrary[l].sliceSync = false; layerLibrary[l].sliceBeats = 0; layerLibrary[l].poly = false; layerLibrary[l].spFilter = kSpFilterDefault; layerLibrary[l].spSweep = kSpSweepDefault; }   // custom
+    for (uint8_t l = 0; l < kLayerLibrarySize; l++) { layerLibrary[l].revSend = 0; layerLibrary[l].echoSend = 0; layerLibrary[l].muteGroup = 0; layerLibrary[l].chokeCuts = false; layerLibrary[l].sliceSync = false; layerLibrary[l].sliceBeats = 0; layerLibrary[l].poly = false; layerLibrary[l].spFilter = kSpFilterDefault; layerLibrary[l].spSweep = kSpSweepDefault; }   // custom
     /// @brief Restores mixer mute, level, routing, and dynamics parameters to default values.
 
     // 1. MUTE STATE RESET
@@ -28711,7 +28737,7 @@ void Controller::choke(uint8_t layerNum_) {
     const uint8_t g = layerLibrary[layerNum_].muteGroup;
     if (g == 0) return;
     for (uint8_t l = 0; l < kLayerLibrarySize; l++) {
-        if ((l == layerNum_) || (layerLibrary[l].muteGroup != g)) continue;
+        if ((l == layerNum_) || (layerLibrary[l].muteGroup != g) || layerLibrary[l].chokeCuts) continue;   // custom: CUTS drums are never cut
         for (uint8_t v = 0; v < 2; v++) {   // custom: and its second voice
             BeatPlayData& a = layerPlayData[l + v * kLayerLibrarySize].activeBeatPlayData;
             if (a.active && !a.fadeAction) { a.fadeAction = true; a.counterFade = 0; a.newBeatFlag = false; }
@@ -29223,6 +29249,7 @@ void Controller::layerInst_reset(uint8_t layerNum_) {
     layerLibrary[layerNum_].revSend = 0;        // custom: reverb send, mute group, slicer
     layerLibrary[layerNum_].echoSend = 0;
     layerLibrary[layerNum_].muteGroup = 0;
+    layerLibrary[layerNum_].chokeCuts = false;   // custom
     layerLibrary[layerNum_].poly = false;   // custom
     layerLibrary[layerNum_].muteBanks &= (uint8_t)~(1u << (liveBank & 3));   // custom: other banks keep their mutes
     layerLibrary[layerNum_].spFilter = kSpFilterDefault;
