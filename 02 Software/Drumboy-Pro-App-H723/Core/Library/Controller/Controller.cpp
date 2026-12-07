@@ -31756,8 +31756,16 @@ void Controller::layerSong_bankKnob(int8_t step_) {
         if (sv > (int8_t)kPadBankCount) sv = kPadBankCount;
         if (sv == (b.hasStack() ? (int8_t)(b.getStackBank() + 1) : 0)) return;
         undo_checkpoint(UNDO_FILL);
-        if (sv == 0) b.clearStack();
-        else b.setStack((uint8_t)(sv - 1), b.hasStack() ? b.getStackVel() : b.getVel());
+        // custom: the whole lane - every hit playing the same bank as this one gets (or loses) the stack,
+        // so a kick layers on every hit. One hit alone: record over it from the other bank.
+        const uint8_t mainBank = b.getBank();
+        for (int16_t i = 0; i <= bank.lastActiveBeatNum; i++) {
+            Beat& h = bank.beatLibrary[i];
+            if (!h.getActive() || (h.getBank() != mainBank)) continue;
+            if (sv == 0) h.clearStack();
+            else h.setStack((uint8_t)(sv - 1), h.hasStack() ? h.getStackVel() : h.getVel());
+        }
+        if (page == PAGE_MAIN) page_markDirty(PAGE_MAIN);
         if (!playActive && (sv > 0) && !layerLibrary[selectedLayerNum].mute) {
             __disable_irq();
             playVoice = 1;
@@ -37223,7 +37231,7 @@ void Controller::page_drawSynth() {
     {
         static const char* const how[4] = {"LAYER IT UNDER A SAMPLED KICK:",
                                             "1. PUT THE 808 ON ANOTHER BANK OF THE KICK PAD (THIS PAGE)",
-                                            "2. HITS: ADD + KNOB 3 ON A KICK HIT -> A + B (THE SECOND SOUND)",
+                                            "2. HITS: ADD + KNOB 3 -> A + B ON EVERY KICK HIT OF THE LANE",
                                             "3. PITCH SETS THE SUB NOTE: TUNE IT TO THE SONG'S KEY"};
         lcd.setFont(FONT_07x09);
         lcd.setAlignment(LEFT);
