@@ -31114,9 +31114,13 @@ void Controller::layerSong_drawKnob4Header() {
     // knobs 7 / 8: NOTE / GATE, or on a SYNTH hit with ADD held ARP / ACCENT + SLIDE
     if (selectedLayerNum >= 0) {
         const bool syn = layerSong_synthHit();
+        const Bank& hb = layerLibrary[selectedLayerNum].bankLibrary[activeSongBank];
+        const uint8_t hbk = ((selectedBeatNum >= 0) && (selectedBeatNum <= hb.lastActiveBeatNum)) ? hb.beatLibrary[selectedBeatNum].getBank() : layerLive[selectedLayerNum];
+        const bool mel = syn && (synth_engineOf((uint8_t)selectedLayerNum, hbk) >= (int8_t)kSynthDrumEngines);   // ARP / SLIDE: melodic engines
+        lcd_setMenuHeaderState((keyboard.shiftKeyPress && mel) ? kThemeAmber : CYAN);
+        lcd.drawText((keyboard.shiftKeyPress && mel) ? "ARP       " : "NOTE      ", kMenuHeaderTextSize, kMenuHeaderX[6], kMenuHeaderY[6]);
         lcd_setMenuHeaderState((keyboard.shiftKeyPress && syn) ? kThemeAmber : CYAN);
-        lcd.drawText((keyboard.shiftKeyPress && syn) ? "ARP       " : "NOTE      ", kMenuHeaderTextSize, kMenuHeaderX[6], kMenuHeaderY[6]);
-        lcd.drawText((keyboard.shiftKeyPress && syn) ? "ACC/SLIDE " : "GATE      ", kMenuHeaderTextSize, kMenuHeaderX[7], kMenuHeaderY[7]);
+        lcd.drawText((keyboard.shiftKeyPress && syn) ? (mel ? "ACC/SLIDE " : "ACCENT    ") : "GATE      ", kMenuHeaderTextSize, kMenuHeaderX[7], kMenuHeaderY[7]);
         lcd_drawLayerSong_NoteGateData((uint8_t)selectedLayerNum);
     }
     if (prot) lcd.setProtect(true, kPageX, kPageY, kPageWidth, kPageHeight);
@@ -31604,10 +31608,11 @@ void Controller::lcd_drawLayerSong_NoteGateData(uint8_t layerNum_) {
             if (b.note > 0) snprintf(t, sizeof(t), "  SLICE %2d", b.note); else snprintf(t, sizeof(t), "%10s", "BY STEP");
         } else if (b.note) snprintf(t, sizeof(t), "%5s %+3d", nm, b.note); else snprintf(t, sizeof(t), "%10s", nm);
         const bool synFx = keyboard.shiftKeyPress && synth_on(layerNum_, b.getBank());   // custom: ADD on a SYNTH hit
-        if (synFx) snprintf(t, sizeof(t), "%10s", kSynthArpName[(b.getArpIndex() <= kSynthArpIndexMax) ? b.getArpIndex() : 0]);
+        const bool synMel = synFx && (synth_engineOf(layerNum_, b.getBank()) >= (int8_t)kSynthDrumEngines);
+        if (synMel) snprintf(t, sizeof(t), "%10s", kSynthArpName[(b.getArpIndex() <= kSynthArpIndexMax) ? b.getArpIndex() : 0]);
         lcd.drawText(t, kMenuDataTextSize, kMenuDataX[6], kMenuDataY[6]);
         const uint16_t g = b.getGate();
-        if (synFx) snprintf(t, sizeof(t), "%10s", kSynthAccentName[b.getAccentSlide()]);
+        if (synFx) snprintf(t, sizeof(t), "%10s", synMel ? kSynthAccentName[b.getAccentSlide()] : ((b.getAccentSlide() & 1) ? "ACCENT" : "-"));
         else if (g == 0) snprintf(t, sizeof(t), "%10s", "RING OUT");
         else snprintf(t, sizeof(t), "%7u/32", (unsigned)((g + 50) / 100));
         lcd.drawText(t, kMenuDataTextSize, kMenuDataX[7], kMenuDataY[7]);
@@ -31634,7 +31639,7 @@ void Controller::layerSong_noteKnob(int8_t step_) {
     if ((selectedBeatNum < 0) || (selectedBeatNum > bank.lastActiveBeatNum)) return;
     undo_checkpoint(UNDO_FILL);
     Beat& b = bank.beatLibrary[selectedBeatNum];
-    if (keyboard.shiftKeyPress && synth_on((uint8_t)selectedLayerNum, b.getBank())) {   // custom: ADD on a SYNTH hit = ARP
+    if (keyboard.shiftKeyPress && (synth_engineOf((uint8_t)selectedLayerNum, b.getBank()) >= (int8_t)kSynthDrumEngines)) {   // custom: ADD on a melodic SYNTH hit = ARP
         undo_cancelShiftActions();
         int16_t a = (int16_t)b.getArpIndex() + step_;
         if (a < 0) a = 0;
@@ -31667,9 +31672,10 @@ void Controller::layerSong_gateKnob(int8_t step_) {
     Beat& b = bank.beatLibrary[selectedBeatNum];
     if (keyboard.shiftKeyPress && synth_on((uint8_t)selectedLayerNum, b.getBank())) {   // custom: ADD on a SYNTH hit = ACCENT / SLIDE
         undo_cancelShiftActions();
+        const bool mel = synth_engineOf((uint8_t)selectedLayerNum, b.getBank()) >= (int8_t)kSynthDrumEngines;   // a drum (808): ACCENT only
         int16_t a = (int16_t)b.getAccentSlide() + step_;
         if (a < 0) a = 0;
-        if (a > 3) a = 3;
+        if (a > (mel ? 3 : 1)) a = mel ? 3 : 1;
         b.setAccentSlide((uint8_t)a);
         lcd_drawLayerSong_NoteGateData(selectedLayerNum);
         return;
@@ -37063,7 +37069,7 @@ void Controller::synth_knob(uint8_t k_, int8_t dir_) {
     switch (k_) {
         case 0: {   // SAMPLE / engine
             const bool wasOn = synth_on(l, b);
-            changed = step(s.engine, 0, kSynthEngineTotal, dir_);
+            changed = step(s.engine, 0, (s.engine > kSynthEnginesOffered) ? s.engine : kSynthEnginesOffered, dir_);   // SAMPLE / 808 KICK
             if (changed) { s.spare[0] = 0; synthPut(l, b, s); }
             if (changed && wasOn) synth_release(l);
             if (changed) pageFullRedraw = true;
@@ -37105,7 +37111,7 @@ void Controller::synth_drawKnobs() {
     lcd_setMenuDataState(WHITE);
     char t[24], v[20];
     auto put = [&](uint8_t k, const char* s_) { snprintf(t, sizeof(t), "%13s", s_); lcd.drawText(t, 13, kMenuDataX[k], kMenuDataY[k]); };
-    put(0, on ? kSynthEngineLibrary[eng].name : "SAMPLE");
+    put(0, on ? ((eng == 0) ? "808 KICK" : kSynthEngineLibrary[eng].name) : "SAMPLE");
     synthNoteName((s.pitch <= kSynthPitchMax) ? s.pitch : kSynthDefaultPitch, v, sizeof(v)); put(1, v);
     synthTimeText(kSynthTimeMs[(s.attack <= kSynthMaxAttack) ? s.attack : 0], v, sizeof(v), true); put(2, v);
     synthTimeText(kSynthTimeMs[((s.decay >= kSynthMinDecay) && (s.decay <= kSynthMaxDecay)) ? s.decay : kSynthDefaultDecay], v, sizeof(v), false); put(3, v);
@@ -37136,7 +37142,7 @@ void Controller::page_drawSynth() {
         lcd.drawText("SYNTH", 5, 30, 133);
         lcd.setForeColor(kThemeLine);
         lcd.drawHLine(30, 177, 900);
-        static const char* const tips[] = {"+/-: PRESETS (ADD: BY ENGINE)", "COPY: SAVE AS YOURS", "CLEAR: DELETE YOURS", "ADD + KNOB: BIG STEPS",
+        static const char* const tips[] = {"+/-: KICK PRESETS", "COPY: SAVE AS YOURS", "CLEAR: DELETE YOURS", "ADD + KNOB: BIG STEPS",
                                            "PADS: PLAY", "INST + PAD: OTHER DRUM", "INST: CLOSE"};
         page_drawTips(tips, 7, 422);
         synthKnobsDrawn = false;
@@ -37146,28 +37152,25 @@ void Controller::page_drawSynth() {
     // summary
     char nn[8];
     synthNoteName((s.pitch <= kSynthPitchMax) ? s.pitch : kSynthDefaultPitch, nn, sizeof(nn));
-    if (on) snprintf(text, sizeof(text), "%02u%c  %s   %s   PITCH %s", l + 1, 'A' + b, kSynthEngineLibrary[eng].name, (eng < kSynthDrumEngines) ? "DRUM" : "MELODIC", nn);
-    else snprintf(text, sizeof(text), "%02u%c  SAMPLE   TURN KNOB 1 TO MAKE THIS PAD BANK A SYNTH", l + 1, 'A' + b);
+    if (on) snprintf(text, sizeof(text), "%02u%c  %s   PITCH %s", l + 1, 'A' + b, (eng == 0) ? "808 KICK" : kSynthEngineLibrary[eng].name, nn);
+    else snprintf(text, sizeof(text), "%02u%c  SAMPLE   TURN KNOB 1 FOR THE 808 KICK", l + 1, 'A' + b);
     page_drawSummary(text, 3, kThemeAmber);
 
-    // engines: two rows of five boxes, the chosen one lit
-    lcd.setFont(FONT_07x09);
-    lcd.setAlignment(LEFT);
-    for (uint8_t e = 0; e < kSynthEngineTotal; e++) {
-        const uint16_t x = (uint16_t)(30 + (e % 5) * 92), y = (uint16_t)(196 + (e / 5) * 40);
-        const bool sel = on && (e == eng);
-        lcd.setForeColor(sel ? kThemeAccent : kThemeLine);
-        lcd.drawRect(x, y, 84, 30);
-        lcd.setBackColor(sel ? page_mix(BLACK, kThemeAccent, 0.18f) : BLACK);
-        lcd.clearRect(x + 1, y + 1, 82, 28);
-        lcd.setForeColor(sel ? kThemeAccent : ((e < kSynthDrumEngines) ? kThemeHeader : kThemeMid));
-        const char* nm = kSynthEngineLibrary[e].name;
-        lcd.drawText(nm, strlen(nm), x + 42 - (uint16_t)(strlen(nm) * 9 / 2), y + 11);
+    // how to layer it: the 808 on one bank of the kick pad, stacked under the sample hits
+    {
+        static const char* const how[4] = {"LAYER IT UNDER A SAMPLED KICK:",
+                                            "1. PUT THE 808 ON ANOTHER BANK OF THE KICK PAD (THIS PAGE)",
+                                            "2. HITS: ADD + KNOB 3 ON A KICK HIT -> A + B (THE SECOND SOUND)",
+                                            "3. PITCH SETS THE SUB NOTE: TUNE IT TO THE SONG'S KEY"};
+        lcd.setFont(FONT_07x09);
+        lcd.setAlignment(LEFT);
+        lcd.setBackColor(BLACK);
+        lcd.clearRect(30, 192, 470, 100);
+        for (uint8_t k = 0; k < 4; k++) {
+            lcd.setForeColor((k == 0) ? kThemeAccent : kThemeHeader);
+            lcd.drawText(how[k], strlen(how[k]), 30, (uint16_t)(200 + k * 20));
+        }
     }
-    lcd.setBackColor(BLACK);
-    lcd.setForeColor(kThemeHeader);
-    lcd.drawText("DRUM", 4, 30, 282);
-    lcd.drawText("MELODIC: PITCH + THE HIT'S NOTE", 31, 122, 282);
     synth_drawPresetLine();
 
     // AD envelope in a box on the right
@@ -37263,42 +37266,8 @@ static const SynthPreset kSynthFactory[] = {
     {"808 BOOM", 0, 19, 0, 32, {40, 20, 10, 0}},
     {"PUNCH KICK", 0, 24, 0, 21, {70, 15, 40, 30}},
     {"HARD KICK", 0, 22, 0, 25, {80, 25, 30, 70}},
-    // SNARE: TONE, SNAP, COLOR, SWEEP
-    {"TIGHT SNR", 1, 26, 0, 19, {40, 70, 70, 20}},
-    {"FAT SNARE", 1, 22, 0, 23, {60, 50, 40, 40}},
-    {"NOISE SNR", 1, 24, 0, 21, {15, 90, 85, 10}},
-    // TOM: SWEEP, SWEEP TIME, NOISE, DRIVE
-    {"LOW TOM", 2, 17, 0, 26, {40, 40, 10, 0}},
-    {"HIGH TOM", 2, 27, 0, 24, {40, 35, 10, 0}},
-    {"ZAP TOM", 2, 22, 0, 27, {90, 60, 5, 20}},
-    // HAT: METAL, COLOR, RESONANCE, DRIVE
-    {"CLOSED HAT", 3, 24, 0, 10, {60, 70, 30, 0}},
-    {"OPEN HAT", 3, 24, 0, 27, {60, 70, 30, 0}},
-    {"METAL HAT", 3, 30, 0, 13, {90, 50, 60, 20}},
-    // CLAP: SPREAD, COLOR, TAIL, DRIVE
-    {"CLAP", 4, 24, 0, 21, {40, 60, 40, 0}},
-    {"WIDE CLAP", 4, 24, 0, 24, {80, 50, 60, 0}},
-    {"SNAP", 4, 24, 0, 17, {15, 80, 15, 10}},
-    // ANALOG: WAVE, SHAPE, SUB, DETUNE
-    {"SAW LEAD", 5, 24, 2, 31, {0, 0, 0, 12}},
-    {"SQR BASS", 5, 12, 1, 25, {1, 30, 60, 5}},
-    {"SOFT PAD", 5, 24, 27, 39, {2, 20, 20, 20}},
-    // FM: RATIO, INDEX, FEEDBACK, INDEX ENV
-    {"FM BELL", 6, 24, 1, 37, {12, 50, 0, 80}},
-    {"FM BASS", 6, 12, 1, 23, {2, 60, 20, 70}},
-    {"E-PIANO", 6, 24, 1, 33, {14, 30, 0, 60}},
-    // AM/RING: RATIO, DEPTH, WAVE, SUB
-    {"RING BELL", 7, 24, 1, 33, {9, 80, 3, 0}},
-    {"TREMOLO", 7, 24, 5, 31, {0, 50, 0, 20}},
-    {"METAL KEYS", 7, 24, 1, 29, {13, 65, 1, 0}},
-    // FOLD: FOLD, SYMMETRY, SUB, FOLD ENV
-    {"FOLD LEAD", 8, 24, 2, 29, {60, 50, 0, 50}},
-    {"WEST COAST", 8, 24, 1, 27, {80, 65, 30, 80}},
-    {"FOLD BASS", 8, 12, 1, 24, {45, 55, 50, 70}},
-    // PLUCK: DAMPING, BRIGHT, BODY, NOISE
-    {"NYLON", 9, 24, 0, 33, {40, 50, 20, 10}},
-    {"KALIMBA", 9, 24, 0, 30, {25, 30, 60, 5}},
-    {"HARP", 9, 24, 0, 37, {15, 70, 10, 15}}};
+    {"LONG 808", 0, 17, 0, 35, {35, 25, 5, 10}},
+    {"SUB KICK", 0, 15, 0, 29, {20, 15, 0, 0}}};   // V4.19: kicks only (see kSynthEnginesOffered)
 static const uint8_t kSynthFactoryCount = (uint8_t)(sizeof(kSynthFactory) / sizeof(kSynthFactory[0]));
 static const uint8_t kSynthUserMax = 20;
 
@@ -37495,3 +37464,9 @@ bool Controller::synth_laneName(uint8_t l_, char* out_, uint8_t n_, char* detail
 }
 
 #pragma GCC pop_options   // custom: back to -Ofast
+
+int8_t Controller::synth_engineOf(uint8_t l_, uint8_t b_) {
+    /// @brief Custom: the engine (0 .. 9) of a SYNTH pad bank, -1 for a SAMPLE.
+    if (!synth_on(l_, b_)) return -1;
+    return (int8_t)(synthSetOf(l_, b_).engine - 1);
+}

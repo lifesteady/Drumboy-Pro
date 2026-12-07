@@ -15,6 +15,9 @@
 /* Engines -------------------------------------------------------------------*/
 
 const uint8_t kSynthEngineTotal                     = 10;   // KICK SNARE TOM HAT CLAP | ANALOG FM AM/RING FOLD PLUCK
+// V4.19: only the 808 KICK is offered (the others weren't good enough); a project saved with another engine still
+// plays it. Raise this to offer more engines again (knob 1 steps through engines 1 .. kSynthEnginesOffered).
+const uint8_t kSynthEnginesOffered                  = 1;
 const uint8_t kSynthDrumEngines                     = 5;    // engines 0-4 are drums, 5-9 melodic
 
 // A-D value types: PCT 0..100 %, BIPCT 0..100 shown -50..+50 %, WAVE list, RATIO table, CENT 0..50

@@ -1311,6 +1311,7 @@ class Controller {
     bool pageSwap = false;   // custom: a menu change about to open another page - closing the old one skips the lanes redraw   // custom: when ADD was let go (FIT TO TEMPO ignores knob 4 just after ADD + knob 4)
     void layerSong_drawKnob4Header();
     bool layerSong_synthHit();
+    int8_t synth_engineOf(uint8_t l_, uint8_t b_);
     bool songAddTap = false;
     uint32_t songAddTick = 0;
     float song_grid() const;
