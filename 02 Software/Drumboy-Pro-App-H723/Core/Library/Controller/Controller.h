@@ -1547,6 +1547,7 @@ class Controller {
     void layerSong_resetSelectedBeat();
     void layerSong_resetBeats(uint8_t layerNum_, uint8_t bankNum_, uint16_t startInterval_);
     void layerSong_resetAllBeats(uint8_t layerNum_, uint8_t bankNum_);
+    void layerSong_resetPadBank(uint8_t layerNum_, uint8_t bankTab_, uint8_t padBank_);   // custom
     void layerSong_quantizeActiveBeats(uint8_t layerNum_, uint8_t bankNum_);
     void layerSong_arrangeActiveBeats(uint8_t layerNum_, uint8_t bankNum_, bool duplicate_, bool collect_, bool sort_, bool lastFill_);
     void layerSong_calculateLastActiveBeatNum(uint8_t layerNum_, uint8_t bankNum_);

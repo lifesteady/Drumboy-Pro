@@ -627,7 +627,7 @@ void Controller::update() {
         if ((layerSongResetActionFlag) && (selectedLayerNum != -1)) {
             layerSongResetActionFlag = false;
             undo_checkpoint(UNDO_SINGLE);
-            layerSong_resetAllBeats(selectedLayerNum, activeSongBank);
+            layerSong_resetPadBank(selectedLayerNum, activeSongBank, liveBank);   // custom: only the bank you're on
         }
 
         // 11. SECONDARY NAVIGATION
@@ -29224,7 +29224,7 @@ void Controller::layerInst_reset(uint8_t layerNum_) {
     layerLibrary[layerNum_].echoSend = 0;
     layerLibrary[layerNum_].muteGroup = 0;
     layerLibrary[layerNum_].poly = false;   // custom
-    layerLibrary[layerNum_].muteBanks = 0;
+    layerLibrary[layerNum_].muteBanks &= (uint8_t)~(1u << (liveBank & 3));   // custom: other banks keep their mutes
     layerLibrary[layerNum_].spFilter = kSpFilterDefault;
     layerLibrary[layerNum_].spSweep = kSpSweepDefault;
     layerLibrary[layerNum_].sliceCount = 0;
@@ -31944,7 +31944,7 @@ void Controller::layerSong_resetAllBeats(uint8_t layerNum_, uint8_t bankTab_) {
 
         // 3. CONDITIONAL UI REFRESH
         // Refresh beat widgets when target bank is currently visible.
-        if ((selectedLayerNum == layerNum_) && (activeSongBank == bankTab_) && (menu = LAYER_SONG_MENU)) {
+        if ((selectedLayerNum == layerNum_) && (activeSongBank == bankTab_) && (menu == LAYER_SONG_MENU)) {
             selectedBeatNum = -1;
             lcd_drawLayerSong_BeatFillTypeData(selectedLayerNum);
             lcd_drawLayerSong_BeatFillPatternData(selectedLayerNum);
@@ -31954,6 +31954,52 @@ void Controller::layerSong_resetAllBeats(uint8_t layerNum_, uint8_t bankTab_) {
         }
     }
 }
+
+#pragma GCC push_options
+#pragma GCC optimize ("Os")   // custom: flash is tight
+void Controller::layerSong_resetPadBank(uint8_t layerNum_, uint8_t bankTab_, uint8_t padBank_) {
+    /// @brief Custom: hold CLEAR in HITS - takes away only the hits that play pad bank padBank_ (the bank
+    /// you're on). Hits of other banks stay; a hit stacking this bank under another keeps its own sound
+    /// and just loses the stack. When every hit is this bank's, the lane is emptied as before.
+    Bank& bank = layerLibrary[layerNum_].bankLibrary[bankTab_];
+    if (bank.lastActiveBeatNum == -1) return;
+    bool other = false;
+    for (int16_t i = 0; i <= bank.lastActiveBeatNum; i++) if (bank.beatLibrary[i].getBank() != (padBank_ & 3)) { other = true; break; }
+    if (!other) { layerSong_resetAllBeats(layerNum_, bankTab_); return; }
+    // kept hits with a fill: remember it, it is worked out again for the new gap after
+    uint16_t fillStart[kBeatLibrarySize];
+    uint8_t fillData[kBeatLibrarySize][4];
+    uint8_t fills = 0;
+    HAL_NVIC_DisableIRQ(TIM15_IRQn);   // the sequencer reads this list
+    for (int16_t i = 0; i <= bank.lastActiveBeatNum; i++) {
+        Beat& bt = bank.beatLibrary[i];
+        if (bt.getBank() == (padBank_ & 3)) { bank.resetBeat(i); continue; }
+        if (bt.hasStack() && (bt.getStackBank() == (padBank_ & 3))) bt.clearStack();
+        if ((bt.getFillType() != 0) || (bt.getFillPattern() != 0)) {
+            fillStart[fills] = bt.getStartInterval();
+            fillData[fills][0] = bt.getFillType(); fillData[fills][1] = bt.getFillPattern();
+            fillData[fills][2] = bt.getFillTime(); fillData[fills][3] = bt.getFillLevel();
+            fills++;
+        }
+    }
+    layerSong_arrangeActiveBeats(layerNum_, bankTab_, false, true, true, true);
+    for (uint8_t f = 0; f < fills; f++)
+        for (int16_t i = 0; i <= bank.lastActiveBeatNum; i++)
+            if (bank.beatLibrary[i].getStartInterval() == fillStart[f]) {
+                layerSong_calculateBeatFill(layerNum_, bankTab_, (uint8_t)i, fillData[f][0], fillData[f][1], fillData[f][2], fillData[f][3]);
+                break;
+            }
+    layerSong_calculatePlayBeatNum(layerNum_, bankTab_, playInterval);
+    HAL_NVIC_EnableIRQ(TIM15_IRQn);
+    lcd_clearSong(layerNum_, bankTab_);
+    for (int16_t i = 0; i <= bank.lastActiveBeatNum; i++) lcd_drawBeat(layerNum_, bankTab_, (uint8_t)i, false);
+    if ((selectedLayerNum == layerNum_) && (activeSongBank == bankTab_) && (menu == LAYER_SONG_MENU)) {
+        selectedBeatNum = -1;
+        layerSong_refreshData();
+    }
+    if (page == PAGE_MAIN) page_markDirty(PAGE_MAIN);
+}
+#pragma GCC pop_options   // custom: back to -Ofast
 
 void Controller::layerSong_quantizeActiveBeats(uint8_t layerNum_, uint8_t bankTab_) {
     /// @brief Quantizes active beats to current rhythm grid and rebuilds beat ordering.
