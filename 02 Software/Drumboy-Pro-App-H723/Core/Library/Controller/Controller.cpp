@@ -6606,7 +6606,8 @@ void Controller::sampling_put(float x_) {
 }
 
 void Controller::sampling_arm() {
-    if (mixer.liMute) mixer_setLiMute(false);   // you want to hear and record Line In now
+    if (mixer.liMute && (liSide != 3)) mixer_setLiMute(false);   // you want to hear and record Line In now (not for RESAMPLE)
+    resampPlay = false;
     undo_reset();
     memset((void*)sampBuf(), 0, kSampPreRoll * sizeof(int16_t));
     sampLayer = (uint8_t)selectedLayerNum;
@@ -6686,10 +6687,11 @@ void Controller::sampling_knob(uint8_t function_, int8_t step_) {
         if (v != mixer.liVolume) { mixer_setLiVolume((uint8_t)v); sampling_drawKnobs(false); }
         return;
     }
-    if (function_ == kSamplePageFunctions[2]) {   // custom: knob 3 INPUT - L + R / LEFT / RIGHT
+    if (function_ == kSamplePageFunctions[2]) {   // custom: knob 3 INPUT - L + R / LEFT / RIGHT / RESAMPLE
+        if (sampState == 2) return;   // not while a take runs
         int8_t v = (int8_t)liSide + step_;
         if (v < 0) v = 0;
-        if (v > 2) v = 2;
+        if (v > 3) v = 3;
         if (v != (int8_t)liSide) { liSide = (uint8_t)v; sampling_drawKnobs(false); }
     }
 }
@@ -6722,8 +6724,8 @@ void Controller::sampling_drawKnobs(bool full_) {
     lcd_setMenuDataState(WHITE);
     lcd.drawText(kMixerLiVolumeDataLibrary[mixer.liVolume].nameLongR, kMenuDataTextSize, kMenuDataX[1], kMenuDataY[1]);
     {
-        static const char* const kSide[3] = {"     L + R", "      LEFT", "     RIGHT"};
-        lcd.drawText(kSide[liSide % 3], kMenuDataTextSize, kMenuDataX[2], kMenuDataY[2]);
+        static const char* const kSide[4] = {"     L + R", "      LEFT", "     RIGHT", "  RESAMPLE"};
+        lcd.drawText(kSide[liSide % 4], kMenuDataTextSize, kMenuDataX[2], kMenuDataY[2]);
     }
     for (uint8_t k = 3; k < 8; k++) lcd.drawText("          ", kMenuDataTextSize, kMenuDataX[k], kMenuDataY[k]);
     sampKnobsShown = true;
@@ -6755,7 +6757,17 @@ void Controller::sampling_key() {
     }
     switch (sampState) {
         case 0: sampling_arm(); break;                     // READY: meter + SPEED
-        case 1: sampCount = 0; sampState = 2; break;      // custom: REC starts the take now
+        case 1:   // custom: REC starts the take now; RESAMPLE with the song stopped starts it from the top too
+            sampCount = 0;
+            sampState = 2;
+            if ((liSide == 3) && !playActive && !io.sync.slaveMode) {
+                HAL_NVIC_DisableIRQ(TIM15_IRQn);
+                reset();
+                play();
+                HAL_NVIC_EnableIRQ(TIM15_IRQn);
+                resampPlay = true;
+            }
+            break;
         case 2: sampState = 3; break;                     // stop
         case 5: if (chopPlay) chopPlay = false; else sampling_listen(); break;   // custom: listen again / stop
         default: break;                 // saving: wait
@@ -6783,6 +6795,7 @@ void Controller::sampling_update() {
     }
     if (sampState == 0) return;
     if ((page != PAGE_SAMPLE) && (sampState == 1)) { sampState = 0; return; }   // left the page while armed
+    if ((sampState == 2) && resampPlay && !playActive) { resampPlay = false; sampState = 3; }   // custom: RESAMPLE - STOP ends the take
     if (sampState == 3) {   // custom: stopped - put the take in order, play it back, and ask KEEP / DISCARD
         sampling_prepare();
         sampState = 5;
@@ -6825,9 +6838,9 @@ void Controller::sampling_drawPanel(bool full_) {
         lcd.setFont(FONT_14x18);
         lcd.setAlignment(LEFT);
         lcd.setForeColor(kThemeAccent);
-        snprintf(text, sizeof(text), "DRUM %02u  SAMPLING FROM LINE IN", sampLayer + 1);
+        snprintf(text, sizeof(text), (liSide == 3) ? "DRUM %02u  RESAMPLING THE DRUMBOY" : "DRUM %02u  SAMPLING FROM LINE IN", sampLayer + 1);
         lcd.drawText(text, strlen(text), 30, 133);
-        const char* st = (sampState == 1) ? "READY   REC: START"
+        const char* st = (sampState == 1) ? ((liSide == 3) ? (playActive ? "READY   REC: START" : "READY   REC: START (PLAYS THE SONG FROM THE TOP)") : "READY   REC: START")
                        : (sampState == 2) ? "RECORDING"
                        : (sampState == 5) ? "RECORDED   CENTER: KEEP   CLEAR: DISCARD"
                                           : "SAVING TO THE SD CARD";
@@ -6842,12 +6855,12 @@ void Controller::sampling_drawPanel(bool full_) {
         lcd.drawText("INPUT", 5, x0, 200);
         lcd.drawText("TAKE", 4, x0, 290);
         {   // custom: the page's tips row says what the keys do right now
-            static const char* const kReady[] = {"REC: RECORD", "CLEAR: CANCEL", "KNOB 1: SPEED", "KNOB 2: INPUT LEVEL"};
-            static const char* const kRec[] = {"REC: STOP", "CLEAR: RESTART"};
+            static const char* const kReady[] = {"REC: RECORD", "CLEAR: CANCEL", "KNOB 1: SPEED", "KNOB 3: INPUT / RESAMPLE"};
+            static const char* const kRec[] = {"REC: STOP", "CLEAR: RESTART", "STOP: ENDS A RESAMPLE"};
             static const char* const kReview[] = {"CENTER: KEEP", "CLEAR: DISCARD", "REC: AUDITION"};
             static const char* const kSave[] = {"SAVING..."};
             if (sampState == 1) page_drawTips(kReady, 4);
-            else if (sampState == 2) page_drawTips(kRec, 2);
+            else if (sampState == 2) page_drawTips(kRec, (liSide == 3) ? 3 : 2);
             else if (sampState == 5) page_drawTips(kReview, 3);
             else page_drawTips(kSave, 1);
             lcd.clearRect(30, 380, 905, 12);
@@ -32803,7 +32816,7 @@ void Controller::processAudioReceive(uint32_t* inputBuffer_) {
         int32_t rawR = static_cast<int32_t>(inputBuffer_[i * 2 + 1]);
         // custom: INPUT - both sides summed (mono sources), or one side only (twice as loud, so a
         // mono source on one side comes in at the same level)
-        const uint8_t side = liSide;
+        const uint8_t side = (liSide <= 2) ? liSide : 0;   // custom: RESAMPLE keeps L + R monitoring
         float rawSignal = (side == 1) ? (2.0f * static_cast<float>(rawL) * LINE_IN_INPUT_SCALE)
                         : ((side == 2) ? (2.0f * static_cast<float>(rawR) * LINE_IN_INPUT_SCALE)
                                        : ((static_cast<float>(rawL) + static_cast<float>(rawR)) * LINE_IN_INPUT_SCALE));
@@ -32866,7 +32879,7 @@ void Controller::processAudioReceive(uint32_t* inputBuffer_) {
             audioReceiveR[i] = clamp(yR * gateGain * currentVol, -1.0f, 1.0f);
         }
         // custom: sampling takes Line In after its own volume knob, before the master volume
-        if (sampState == 1 || sampState == 2) sampling_put(signal * gateGain * kMixerLiVolumeDataLibrary[mixer.liVolume].data);
+        if ((liSide != 3) && (sampState == 1 || sampState == 2)) sampling_put(signal * gateGain * kMixerLiVolumeDataLibrary[mixer.liVolume].data);
     }
 }
 
@@ -33899,6 +33912,9 @@ void Controller::processAudioSend(uint32_t* outputBuffer) {
         // Apply soft knee clipping to prevent digital distortion
         outL = softKneeClip(outL);
         outR = softKneeClip(outR);
+
+        // custom: RESAMPLE - the take is what you hear (after master volume and the clipper), L + R folded to mono
+        if ((liSide == 3) && ((sampState == 1) || (sampState == 2))) sampling_put(0.5f * (outL + outR));
 
         // Convert float samples to 32-bit integers
         int32_t sampleL = static_cast<int32_t>(outL * INT32_MAX_FLOAT);
