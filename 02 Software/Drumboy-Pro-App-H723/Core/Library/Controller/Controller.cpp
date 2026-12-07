@@ -8461,7 +8461,8 @@ void Controller::page_drawChop() {
     }
     if (chopZoom) snprintf(text + strlen(text), sizeof(text) - strlen(text), "     ZOOM %uX", 1u << chopZoom);
     if (chopVZoom) snprintf(text + strlen(text), sizeof(text) - strlen(text), "     HEIGHT %uX", 1u << chopVZoom);   // custom
-    if (chopSeam) snprintf(text + strlen(text), sizeof(text) - strlen(text), "     LOOP SEAM: END | START");    // custom
+    if (chopSeam) snprintf(text, sizeof(text), "LOOP SEAM   LEFT: THE END   RIGHT: THE START   AMBER: WHERE THEY JOIN%s%s", chopVZoom ? "     HEIGHT " : "", "");   // custom: replaces the line (it would run off)
+    if (chopSeam && chopVZoom) snprintf(text + strlen(text), sizeof(text) - strlen(text), "%uX", 1u << chopVZoom);
     lcd.setFont(FONT_07x09);
     lcd.setAlignment(LEFT);
     lcd.setForeColor(kThemeHeader);
@@ -21402,7 +21403,7 @@ void Controller::page_drawKit() {
     /// @brief Custom KIT table: one row per drum - sound, level, pitch, voices, direction, sends, decay.
     /// The picked row is framed in amber. Rows redraw only when their text changes.
     static const uint16_t cx[9] = {30, 70, 300, 370, 470, 570, 680, 770, 860};
-    static const char* const kCol[9] = {"#", "SOUND", "LEVEL", "PITCH", "VOICES", "DIRECTION", "REVERB", "ECHO", "DECAY"};
+    static const char* const kCol[9] = {"#", "SOUND", "LEVEL", "PITCH", "VOICES", "DIRECTION", "REV SEND", "ECHO SEND", "DECAY"};
     static uint32_t prev[kLayerLibrarySize];   // a hash of each row's text: redraw only what changed
     static int8_t prevSel = -1;
     const uint16_t top = 200, rowH = 21;
@@ -21437,8 +21438,8 @@ void Controller::page_drawKit() {
         { char* p = row[3]; while (*p == ' ') p++; memmove(row[3], p, strlen(p) + 1); }
         kit_voices(L, row[4], 24);
         snprintf(row[5], 24, "%s", kKitDir[L.direction & 3]);
-        snprintf(row[6], 24, "%u%%", L.revSend * 10);
-        snprintf(row[7], 24, "%u%%", L.echoSend * 10);
+        snprintf(row[6], 24, "%u", L.revSend * 10);    // (the small font has no % sign: the header says it)
+        snprintf(row[7], 24, "%u", L.echoSend * 10);
         kit_decay(L, row[8], 24);
         const bool sel = (l == (uint8_t)kitSel);
         snprintf(text, sizeof(text), "%c%s|%s|%s|%s|%s|%s|%s|%s|%s|%u", sel ? '*' : ' ', row[0], row[1], row[2], row[3], row[4], row[5], row[6], row[7], row[8], L.mute ? 1u : 0u);
