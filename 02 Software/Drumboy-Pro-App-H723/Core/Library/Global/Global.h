@@ -2102,7 +2102,7 @@ typedef enum {
 
 // Custom routing layouts. CHAIN = stock: one line EQ > F1 > F2 > FX1 > FX2 > REVERB, each drum
 // enters at one point. 2 LANES: EQ (per drum) > lane A (F1 > FX1) or lane B (F2 > FX2) > REVERB.
-enum RouteMode : uint8_t { ROUTE_CHAIN = 0, ROUTE_LANES = 1 };
+enum RouteMode : uint8_t { ROUTE_CHAIN = 0, ROUTE_SENDS = 1 };   // custom: 1 was 2 LANES (converted to SENDS on load)
 enum LaneDest : uint8_t { LANE_DEST_A = 0, LANE_DEST_B = 1, LANE_DEST_REVERB = 2, LANE_DEST_DRY = 3, LANE_DEST_AUTO = 0xFF };
 const uint8_t kRouteModeFileMark                    = 0xC0;   // song byte 179 = 0xC0 | mode
 const uint8_t kLaneFileMark                         = 0xD0;   // drum byte 24 = 0xD0 | eq << 2 | dest
@@ -2475,7 +2475,7 @@ const uint16_t kPageMfpWidth                        = 61;
 const uint16_t kPageMfpHeight                       = 11;
 
 // Shown on the boot screen so it's always clear which build is running.
-const char kFirmwareBootText[]                      = "[ CUSTOM FW V4.34 | ANALYZING SDCARD ]";
+const char kFirmwareBootText[]                      = "[ CUSTOM FW V4.35 | ANALYZING SDCARD ]";
 
 const uint8_t kMinSwing                             = 50;
 const uint8_t kMaxSwing                             = 75;
@@ -6972,7 +6972,8 @@ const uint8_t kExtSweep = 80;      // 10: SP filter sweep
 const uint8_t kExtChord = 90;     // 1: Notes CHORD (project)
 const uint8_t kExtStrum = 91;     // 2: Notes STRUM, STRUM ORDER (project)
 const uint8_t kExtMuteBanks = 93; // 10: muted pad banks per drum
-const uint8_t kExtUsed = 103;
+const uint8_t kExtSends = 103;    // 50: SENDS, 5 per drum (F1, F2, E1, E2, REVERB; x 5 %)
+const uint8_t kExtUsed = 153;
 static_assert(kExtSong + 1 + kSongMaxSteps <= kExtVelocity, "song steps must fit");
 static_assert(kExtUsed <= 160, "the extension area is 160 bytes");
 
@@ -7934,6 +7935,7 @@ struct Layer {
     uint8_t spFilter                                = kSpFilterDefault; // custom: SP-1200 output filter (SP_CH12 / SP_CH36 / SP_CH78)
     uint8_t spSweep                                 = kSpSweepDefault;  // custom: how far the CH 1-2 filter closes (0-100)
     uint8_t sliceCount                              = 0;                // custom: slicer drum - cue markers in its sample (0: none)
+    uint8_t send[5]                                 = {0, 0, 0, 0, 0};  // custom: SENDS - FILTER 1, FILTER 2, EFFECT 1, EFFECT 2, REVERB (x 5 %)
     bool chokeCuts                                  = false;            // custom: CUTS - cuts its choke group, never cut itself (closed hat)
     uint32_t slicePos[16]                           = {0};              // custom: slice starts (samples)
     bool sliceOff                                   = false;            // custom: slices switched off on the Notes page

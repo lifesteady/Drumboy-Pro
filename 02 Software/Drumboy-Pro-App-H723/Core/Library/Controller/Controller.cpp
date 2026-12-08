@@ -3981,13 +3981,17 @@ void Controller::encoder_incValue(uint8_t encoderNum_) {
             break;
 
         case ENC_MIXER_LIVOLUME:
+            if ((menu == MIXER_MENU) && (routeMode == ROUTE_SENDS) && !keyboard.shiftKeyPress) { route_knob(5, 1); break; }   // custom: SENDS - EFFECT 2 (ADD: Line In)
             if (mixer.liVolume < kMaxMixerLiVolume)
                 mixer_setLiVolume(mixer.liVolume + 1);
+            if ((menu == MIXER_MENU) && (routeMode == ROUTE_SENDS)) undo_showText("LI VL");
             break;
 
         case ENC_MIXER_LIMIXERIN:
+            if ((menu == MIXER_MENU) && (routeMode == ROUTE_SENDS) && !keyboard.shiftKeyPress) { route_knob(4, 1); break; }   // custom: SENDS - EFFECT 1 (ADD: Line In)
             if (mixer.liMixerIn < kMaxMixerLiMixerIn)
                 mixer_setLiIn(mixer.liMixerIn + 1);
+            if ((menu == MIXER_MENU) && (routeMode == ROUTE_SENDS)) { page_markDirty(PAGE_ROUTE); undo_showText("LI IN"); }
             break;
 
         case ENC_MIXER_PAN:
@@ -4662,13 +4666,17 @@ void Controller::encoder_decValue(uint8_t encoderNum_) {
             break;
 
         case ENC_MIXER_LIVOLUME:
+            if ((menu == MIXER_MENU) && (routeMode == ROUTE_SENDS) && !keyboard.shiftKeyPress) { route_knob(5, -1); break; }   // custom: SENDS - EFFECT 2 (ADD: Line In)
             if (mixer.liVolume > kMinMixerLiVolume)
                 mixer_setLiVolume(mixer.liVolume - 1);
+            if ((menu == MIXER_MENU) && (routeMode == ROUTE_SENDS)) undo_showText("LI VL");
             break;
 
         case ENC_MIXER_LIMIXERIN:
+            if ((menu == MIXER_MENU) && (routeMode == ROUTE_SENDS) && !keyboard.shiftKeyPress) { route_knob(4, -1); break; }   // custom: SENDS - EFFECT 1 (ADD: Line In)
             if (mixer.liMixerIn > kMinMixerLiMixerIn)
                 mixer_setLiIn(mixer.liMixerIn - 1);
+            if ((menu == MIXER_MENU) && (routeMode == ROUTE_SENDS)) { page_markDirty(PAGE_ROUTE); undo_showText("LI IN"); }
             break;
 
         case ENC_MIXER_PAN:
@@ -6085,25 +6093,70 @@ MixerInMode Controller::route_laneCode(uint8_t layerNum_) {
     }
 }
 
+void Controller::route_sendStep(uint8_t which_, int8_t step_) {
+    /// @brief Custom SENDS: one of the selected drum's sends, 5 % a click (ADD held: every drum).
+    if (which_ > 4) return;
+    for (uint8_t l = 0; l < kLayerLibrarySize; l++) {
+        if (!keyboard.shiftKeyPress && (l != routeLayer)) continue;
+        int16_t v = (int16_t)layerLibrary[l].send[which_] + step_;
+        if (v < 0) v = 0;
+        if (v > 20) v = 20;
+        layerLibrary[l].send[which_] = (uint8_t)v;
+    }
+    routeSendsSet = true;
+    page_markDirty(PAGE_ROUTE);
+}
+
+void Controller::route_sendsFrom(bool lanes_) {
+    /// @brief Custom: every drum's sends from where it was routed before, so it sounds the same:
+    /// CHAIN entry point (FILTER 1 sends to everything after it, ...) or an old 2 LANES layout.
+    for (uint8_t l = 0; l < kLayerLibrarySize; l++) {
+        Layer& L = layerLibrary[l];
+        uint8_t v[5] = {0, 0, 0, 0, 0};   // F1, F2, E1, E2, REVERB (x 5 %)
+        if (lanes_) {
+            switch (route_laneDest(l)) {
+                case LANE_DEST_A: v[0] = 20; v[2] = 20; v[4] = ((routeLaneRev & 3) == 0 || (routeLaneRev & 3) == 1) ? 20 : 0; break;
+                case LANE_DEST_B: v[1] = 20; v[3] = 20; v[4] = ((routeLaneRev & 3) == 0 || (routeLaneRev & 3) == 2) ? 20 : 0; break;
+                case LANE_DEST_REVERB: v[4] = 20; break;
+                default: break;
+            }
+        } else {
+            switch (route_chainEntry(L)) {
+                case MIXER_IN_EQ:
+                case MIXER_IN_FILTER_0: v[0] = v[1] = v[2] = v[3] = v[4] = 20; break;
+                case MIXER_IN_FILTER_1: v[1] = v[2] = v[3] = v[4] = 20; break;
+                case MIXER_IN_EFFECT_0: v[2] = v[3] = v[4] = 20; break;
+                case MIXER_IN_EFFECT_1: v[3] = v[4] = 20; break;
+                case MIXER_IN_REVERB: v[4] = 20; break;
+                default: break;
+            }
+        }
+        for (uint8_t k = 0; k < 5; k++) L.send[k] = v[k];
+    }
+    routeSendsSet = true;
+}
+
 void Controller::route_knob(uint8_t slot_, int8_t step_) {
     /// @brief Custom: Routing menu knobs (also keyboard UP / DOWN on a selected knob).
     switch (slot_) {
-        case 0: route_setMode((step_ > 0) ? ROUTE_LANES : ROUTE_CHAIN); break;
+        case 0: route_setMode((step_ > 0) ? ROUTE_SENDS : ROUTE_CHAIN); break;
         case 1: {
             int16_t d = (int16_t)routeLayer + step_;
             if (d < 0) d = 0;
             if (d >= kLayerLibrarySize) d = kLayerLibrarySize - 1;
             routeLayer = (uint8_t)d;
         } break;
-        case 2: route_shift(step_ > 0); break;
-        case 3:
-            if (routeMode == ROUTE_LANES) {
-                route_laneDest(routeLayer);
-                layerLibrary[routeLayer].laneEq = (step_ > 0);
-                layerInst_calculateMixMode(routeLayer);
-            }
+        case 2:
+            if (routeMode == ROUTE_SENDS) { route_sendStep(0, step_); break; }
+            route_shift(step_ > 0);
             break;
+        case 3:
+            if (routeMode == ROUTE_SENDS) { route_sendStep(1, step_); break; }
+            break;
+        case 4: if (routeMode == ROUTE_SENDS) route_sendStep(2, step_); break;   // custom: SENDS (knobs 5 / 6; ADD: Line In)
+        case 5: if (routeMode == ROUTE_SENDS) route_sendStep(3, step_); break;
         case 6: {   // custom: REVERB SEND of the selected drum
+            if (routeMode == ROUTE_SENDS) { route_sendStep(4, step_); break; }
             int16_t v = (int16_t)layerLibrary[routeLayer].revSend + step_;
             if (v < 0) v = 0;
             if (v > 10) v = 10;
@@ -6117,24 +6170,26 @@ void Controller::route_knob(uint8_t slot_, int8_t step_) {
         } break;
         default: break;
     }
-    if (menu == MIXER_MENU) {
-        lcd_drawRoute_Data(0);
-        lcd_drawRoute_Data(1);
-        lcd_drawRoute_Data(2);
-        lcd_drawRoute_Data(3);
-        lcd_drawRoute_Data(6);
-        lcd_drawRoute_Data(7);
-    }
+    if (menu == MIXER_MENU) for (uint8_t k = 0; k < 8; k++) if ((routeMode == ROUTE_SENDS) || ((k != 4) && (k != 5))) lcd_drawRoute_Data(k);
     page_markDirty(PAGE_ROUTE);
 }
 
 void Controller::lcd_drawRoute_Data(uint8_t slot_) {
     /// @brief Custom: one value box of the Routing menu (10 characters, right aligned).
     if (menu != MIXER_MENU) return;
-    const bool lanes = (routeMode == ROUTE_LANES);
+    const bool lanes = (routeMode == ROUTE_SENDS);
     char t[16];
+    if (lanes && (slot_ >= 2) && (slot_ <= 6)) {   // custom: SENDS - the selected drum's five sends
+        const uint8_t v = layerLibrary[routeLayer].send[slot_ - 2];
+        if (v == 0) snprintf(t, sizeof(t), "%10s", "OFF");
+        else if (v >= 20) snprintf(t, sizeof(t), "%10s", "FULL");
+        else snprintf(t, sizeof(t), "%2u PERCENT", v * 5);
+        lcd_setMenuDataState(WHITE);
+        lcd.drawText(t, kMenuDataTextSize, kMenuDataX[slot_], kMenuDataY[slot_]);
+        return;
+    }
     switch (slot_) {
-        case 0: snprintf(t, sizeof(t), "%10s", lanes ? "2 LANES" : "CHAIN"); break;
+        case 0: snprintf(t, sizeof(t), "%10s", lanes ? "SENDS" : "CHAIN"); break;
         case 1: {
             char nm[13];
             memcpy(nm, layerLibrary[routeLayer].instLoadedData.nameShortL, 12);
@@ -6156,7 +6211,7 @@ void Controller::lcd_drawRoute_Data(uint8_t slot_) {
                 snprintf(t, sizeof(t), "%10s", chainName[e]);
             }
         } break;
-        case 3: snprintf(t, sizeof(t), "%10s", lanes ? (layerLibrary[routeLayer].laneEq ? "ON" : "OFF") : "IN CHAIN"); break;
+        case 3: snprintf(t, sizeof(t), "%10s", ""); break;
         case 4: lcd_drawMixer_LiInData(); return;
         case 5: lcd_drawMixer_LiVolumeData(); return;
         case 6: {   // custom: REVERB SEND
@@ -6167,8 +6222,8 @@ void Controller::lcd_drawRoute_Data(uint8_t slot_) {
             else snprintf(t, sizeof(t), "%10s", "OFF");
         } break;
         case 7: {
-            static const char* const rv[4] = {"A + B", "A ONLY", "B ONLY", "OFF"};
-            snprintf(t, sizeof(t), "%10s", lanes ? rv[routeLaneRev & 0x03] : "IN CHAIN");
+            static const char* const rv[4] = {"FX 1 + 2", "FX 1 ONLY", "FX 2 ONLY", "OFF"};
+            snprintf(t, sizeof(t), "%10s", lanes ? rv[routeLaneRev & 0x03] : "");
         } break;
         default: return;
     }
@@ -6177,24 +6232,20 @@ void Controller::lcd_drawRoute_Data(uint8_t slot_) {
 }
 
 void Controller::route_setMode(uint8_t mode_) {
-    /// @brief CHAIN (stock) or 2 LANES. Every drum's routing is recalculated; each layout keeps its own settings.
-    mode_ = (mode_ == ROUTE_LANES) ? ROUTE_LANES : ROUTE_CHAIN;
+    /// @brief CHAIN (stock) or SENDS. Every drum's routing is recalculated; each layout keeps its own settings.
+    /// The first time a project goes to SENDS, every drum's sends copy where it was in the CHAIN.
+    mode_ = (mode_ == ROUTE_SENDS) ? ROUTE_SENDS : ROUTE_CHAIN;
     if (mode_ == routeMode) return;
+    if ((mode_ == ROUTE_SENDS) && !routeSendsSet) route_sendsFrom(false);
     routeMode = mode_;
+    if (menu == MIXER_MENU) lcd_drawMixerMenu();
     for (uint8_t l = 0; l < kLayerLibrarySize; l++) layerInst_calculateMixMode(l);
     if (page == PAGE_ROUTE) { pageFullRedraw = true; page_markDirty(PAGE_ROUTE); }
     for (uint8_t k = 0; k < 8; k++) lcd_drawRoute_Data(k);
 }
 
 void Controller::route_shift(bool later_) {
-    if (routeMode == ROUTE_LANES) {   // 2 LANES: LANE A, LANE B, REVERB, DRY (left to right on screen)
-        const uint8_t d = route_laneDest(routeLayer);
-        if (later_ && (d < LANE_DEST_DRY)) layerLibrary[routeLayer].laneDest = d + 1;
-        else if (!later_ && (d > LANE_DEST_A)) layerLibrary[routeLayer].laneDest = d - 1;
-        layerInst_calculateMixMode(routeLayer);
-        page_markDirty(PAGE_ROUTE);
-        return;
-    }
+    if (routeMode == ROUTE_SENDS) return;   // custom: SENDS has no entry point
     const uint8_t now = (uint8_t)layerLibrary[routeLayer].mixerInMode;
     if (later_ && (now < MIXER_IN_SEND)) route_setEntry(routeLayer, now + 1);
     else if (!later_ && (now > MIXER_IN_EQ)) route_setEntry(routeLayer, now - 1);
@@ -6203,26 +6254,103 @@ void Controller::route_shift(bool later_) {
 
 void Controller::route_pad(uint8_t layerNum_) {
     routeLayer = layerNum_;
-    if (keyboard.shiftKeyPress && (routeMode == ROUTE_LANES)) {   // ADD + pad: this drum's EQ on / off
-        route_laneDest(layerNum_);
-        layerLibrary[layerNum_].laneEq = !layerLibrary[layerNum_].laneEq;
-        layerInst_calculateMixMode(layerNum_);
-        page_markDirty(PAGE_ROUTE);
-        lcd_drawRoute_Data(3);
-        return;
-    }
+    if (routeMode == ROUTE_SENDS) { for (uint8_t k = 0; k < 8; k++) lcd_drawRoute_Data(k); page_markDirty(PAGE_ROUTE); }   // custom: SENDS - the boxes show this drum
     Layer& layer = layerLibrary[layerNum_];
     if ((!liveSilent(layerNum_)) && (padPlayable(layerNum_))) layer_playBeat(layerNum_, 1.0f);
     page_markDirty(PAGE_ROUTE);
     for (uint8_t k = 1; k < 4; k++) lcd_drawRoute_Data(k);
 }
 
+#pragma GCC push_options
+#pragma GCC optimize ("Os")   // custom: flash is tight
+void Controller::page_drawSends() {
+    /// @brief Custom SENDS page: one row per drum, its five sends as bars (amber row: the drum the
+    /// knobs change), and under them where Line In goes and the effects' returns.
+    static const uint16_t cx[6] = {30, 250, 380, 510, 640, 770};
+    static const char* const kCol[6] = {"DRUM", "FILTER 1", "FILTER 2", "EFFECT 1", "EFFECT 2", "REVERB"};
+    static uint32_t prev[kLayerLibrarySize];
+    static uint32_t prevFoot = 0;
+    const uint16_t top = 200, rowH = 19, barW = 110;
+    lcd.setBackColor(BLACK);
+    if (pageFullRedraw) {
+        pageFullRedraw = false;
+        memset(prev, 0, sizeof(prev));
+        prevFoot = 0;
+        lcd.clearRect(kPageX, kPageY, kPageWidth, kPageHeight);
+        lcd.setFont(FONT_14x18);
+        lcd.setAlignment(LEFT);
+        lcd.setForeColor(kThemeAccent);
+        lcd.drawText("SENDS", 5, 30, 133);
+        lcd.setForeColor(kThemeLine);
+        lcd.drawHLine(30, 177, 900);
+        lcd.setFont(FONT_07x09);
+        lcd.setForeColor(kThemeHeader);
+        for (uint8_t c = 0; c < 6; c++) lcd.drawText(kCol[c], strlen(kCol[c]), cx[c] + 4, 184);
+        static const char* const tips[] = {"PADS / KNOB 2: PICK A DRUM", "KNOBS 3-7: ITS SENDS", "ADD + KNOB: EVERY DRUM", "ADD + KNOB 5 / 6: LINE IN", "MIXER: NEXT"};
+        page_drawTips(tips, 5, 418);
+    }
+    lcd.setFont(FONT_07x09);
+    lcd.setAlignment(LEFT);
+    char text[96];
+    for (uint8_t l = 0; l < kLayerLibrarySize; l++) {
+        const Layer& L = layerLibrary[l];
+        const bool sel = (l == routeLayer);
+        char nm[24];
+        if (!name_get(l, nm)) {
+            memcpy(nm, L.instLoadedData.nameShortL, 12); nm[12] = 0;
+            for (int8_t k = 11; (k >= 0) && (nm[k] == ' '); k--) nm[k] = 0;
+        }
+        const char* pn = nm; while (*pn == ' ') pn++;
+        uint32_t h = 2166136261u;
+        h = (h ^ (sel ? 1u : 0u)) * 16777619u;
+        for (uint8_t k = 0; k < 5; k++) h = (h ^ L.send[k]) * 16777619u;
+        for (const char* q = pn; *q; q++) h = (h ^ (uint8_t)*q) * 16777619u;
+        h = (h ^ (L.mute ? 7u : 3u)) * 16777619u;
+        if (h == 0) h = 1;
+        if (prev[l] == h) continue;
+        prev[l] = h;
+        const uint16_t y = (uint16_t)(top + l * rowH);
+        const RGB16Color fill = sel ? page_mix(BLACK, kThemeAmber, 0.14f) : BLACK;
+        lcd.setForeColor(fill);
+        lcd.fillRect(30, y, 900, rowH - 2);
+        if (sel) { lcd.setForeColor(kThemeAmber); lcd.drawRect(30, y, 900, rowH - 2); }
+        lcd.setBackColor(fill);
+        snprintf(text, sizeof(text), "%02u %.14s", l + 1, (*pn && (*pn != '-')) ? pn : "");
+        lcd.setForeColor(L.mute ? kThemeMid : (sel ? WHITE : kThemeInk));
+        lcd.drawText(text, strlen(text), cx[0] + 4, y + 5);
+        for (uint8_t k = 0; k < 5; k++) {   // a bar and its percent
+            const uint16_t bx = cx[k + 1] + 4, w = (uint16_t)((uint32_t)barW * L.send[k] / 20);
+            lcd.setForeColor(page_mix(BLACK, kThemeLine, 0.5f));
+            lcd.fillRect(bx, y + 4, barW, 9);
+            if (w) { lcd.setForeColor(L.mute ? kThemeMid : ((k == 4) ? kThemeAmber : kThemeAccent)); lcd.fillRect(bx, y + 4, w, 9); }
+        }
+        lcd.setBackColor(BLACK);
+    }
+    {   // the foot: Line In and the effects' returns
+        static const char* const rv[4] = {"EFFECT 1 AND 2", "EFFECT 1 ONLY", "EFFECT 2 ONLY", "NEITHER"};
+        static const char* const li[8] = {"EQ", "FILTER 1", "FILTER 2", "EFFECT 1", "EFFECT 2", "REVERB", "STRAIGHT OUT", "STRAIGHT OUT"};
+        snprintf(text, sizeof(text), "INTO THE REVERB TOO: %s      LINE IN SENDS AS IF IN THE CHAIN AT: %s", rv[routeLaneRev & 3], li[mixer.liMixerInMode & 7]);
+        uint32_t h = 2166136261u;
+        for (const char* q = text; *q; q++) h = (h ^ (uint8_t)*q) * 16777619u;
+        if (h != prevFoot) {
+            prevFoot = h;
+            lcd.clearRect(30, 394, 900, 12);
+            lcd.setForeColor(kThemeHeader);
+            lcd.drawText(text, strlen(text), 30, 396);
+        }
+    }
+    snprintf(text, sizeof(text), "DRUM %02u", routeLayer + 1);
+    page_drawSummary(text, 7, kThemeAmber);
+}
+#pragma GCC pop_options
+
 void Controller::page_drawRoute() {
     /// @brief Routing page, "buckets": one column per place a drum can go. Each column lists what
     /// it adds (filter / effect) and holds a chip for every drum routed there.
     /// 2 LANES: LANE A, LANE B, REVERB ONLY, DRY. CHAIN: EQ ... REVERB, DRY - a drum goes through
     /// its column and every column to the right of it.
-    const bool lanes = (routeMode == ROUTE_LANES);
+    if (routeMode == ROUTE_SENDS) { page_drawSends(); return; }   // custom: SENDS - a table of every drum's sends
+    const bool lanes = false;   // (2 LANES became SENDS)
     auto rgb = [](uint8_t r, uint8_t g, uint8_t b) -> RGB16Color { return (RGB16Color)(((r >> 3) << 11) | ((g >> 2) << 5) | (b >> 3)); };
     const RGB16Color cBlue = rgb(0x5F, 0xA8, 0xE8), cPurple = rgb(0xB4, 0x8C, 0xE0), cTeal = rgb(0x5C, 0xC8, 0xB8);
     const uint8_t nCol = lanes ? 4 : 7;
@@ -13445,7 +13573,8 @@ SdResult Controller::sd_loadFile(uint8_t fileNum_) {
                     for (uint8_t i = 0; i < kEffectLibrarySize; i++) { effect[i].mixTransition.active = false; effect_updateMixFloats(i); }   // custom: mix of the type in use
 
                     // custom: routing layout (older files: CHAIN). Drums are recalculated as they load.
-                    routeMode = ((data[179] & 0xF0) == kRouteModeFileMark) ? ((data[179] & 0x01) ? ROUTE_LANES : ROUTE_CHAIN) : ROUTE_CHAIN;
+                    routeMode = ((data[179] & 0xF0) == kRouteModeFileMark) ? ((data[179] & 0x01) ? ROUTE_SENDS : ROUTE_CHAIN) : ROUTE_CHAIN;
+                    routeSendsSet = ((data[179] & 0xF0) == kRouteModeFileMark) && ((data[179] & 0x02) != 0);   // custom: SENDS saved (else an old 2 LANES layout: converted after loading)
                     routeLaneRev = ((data[179] & 0xF0) == kRouteModeFileMark) ? ((data[179] >> 2) & 0x03) : 0;
                     {   // custom: reverb sends (older files: none)
                         const bool has = (data[kRevSendFileAddr + kLayerLibrarySize] == kRevSendFileMark);
@@ -13885,7 +14014,7 @@ void Controller::sd_encodeProject(uint8_t* data) {
     // 2.9 REVERB SETTINGS
     data[167] = reverb.active;
     data[178] = kReverbTypeFileMark | reverb.type;   // custom: reverb type
-    data[179] = kRouteModeFileMark | (uint8_t)((routeLaneRev & 0x03) << 2) | (routeMode & 0x01);   // custom: layout + lane reverb
+    data[179] = kRouteModeFileMark | (uint8_t)((routeLaneRev & 0x03) << 2) | (routeMode & 0x01) | (routeSendsSet ? 0x02 : 0);   // custom: layout + FX into reverb + sends saved
     for (uint8_t l = 0; l < kLayerLibrarySize; l++) data[kRevSendFileAddr + l] = (uint8_t)((layerLibrary[l].revSend & 0x0F) | ((layerLibrary[l].muteGroup & 0x07) << 4) | (layerLibrary[l].sliceOff ? 0x80 : 0));   // custom: reverb send + mute group + slices off
     for (uint8_t l = 0; l < kLayerLibrarySize; l++) data[kSliceFileAddr + l] = (uint8_t)((layerLibrary[l].sliceBeats & 0x3F) | (layerLibrary[l].sliceSync ? 0x80 : 0));   // custom: slicer SYNC + BEATS
     data[kSliceFileAddr + kLayerLibrarySize] = kSliceFileMark;
@@ -14016,6 +14145,7 @@ void Controller::ext_encode(uint8_t* d_, bool project_) {
         d_[extAddr(kExtVoice + l)] = (uint8_t)((L.spFilter & 0x03) | (L.poly ? 0x04 : 0));
         d_[extAddr(kExtSweep + l)] = L.spSweep;
         d_[extAddr(kExtMuteBanks + l)] = (uint8_t)((L.muteBanks & 0x0F) | (L.chokeCuts ? 0x80 : 0));   // custom: bit 7 = CUTS (one-way choke)
+        for (uint8_t k = 0; k < 5; k++) d_[extAddr(kExtSends + l * 5 + k)] = L.send[k];   // custom: SENDS
     }
     for (uint8_t i = 0; i < kEffectLibrarySize; i++) {
         const Vinyl& vv = effect[i].vinyl;
@@ -14065,7 +14195,8 @@ void Controller::ext_decode(const uint8_t* d_, bool project_) {
         const uint8_t sw = d_[extAddr(kExtSweep + l)];
         L.spSweep = (sw <= 100) ? sw : kSpSweepDefault;
         extMuteBanks[l] = d_[extAddr(kExtMuteBanks + l)] & 0x0F;
-        L.chokeCuts = (d_[extAddr(kExtMuteBanks + l)] & 0x80) != 0;   // custom: one-way choke   // custom: applied once the load is done (mute_afterLoad)
+        L.chokeCuts = (d_[extAddr(kExtMuteBanks + l)] & 0x80) != 0;   // custom: one-way choke
+        for (uint8_t k = 0; k < 5; k++) { const uint8_t sv = d_[extAddr(kExtSends + l * 5 + k)]; L.send[k] = (sv <= 20) ? sv : 0; }   // custom: SENDS   // custom: applied once the load is done (mute_afterLoad)
     }
     extMuteValid = true;
     const uint8_t mr = d_[extAddr(kExtMetro)];
@@ -14500,7 +14631,8 @@ SdResult Controller::sd_loadDrumkit(uint8_t kitNum_) {
                     for (uint8_t i = 0; i < kEffectLibrarySize; i++) { effect[i].mixTransition.active = false; effect_updateMixFloats(i); }   // custom: mix of the type in use
 
                     // custom: routing layout (older files: CHAIN). Drums are recalculated as they load.
-                    routeMode = ((data[179] & 0xF0) == kRouteModeFileMark) ? ((data[179] & 0x01) ? ROUTE_LANES : ROUTE_CHAIN) : ROUTE_CHAIN;
+                    routeMode = ((data[179] & 0xF0) == kRouteModeFileMark) ? ((data[179] & 0x01) ? ROUTE_SENDS : ROUTE_CHAIN) : ROUTE_CHAIN;
+                    routeSendsSet = ((data[179] & 0xF0) == kRouteModeFileMark) && ((data[179] & 0x02) != 0);   // custom: SENDS saved (else an old 2 LANES layout: converted after loading)
                     routeLaneRev = ((data[179] & 0xF0) == kRouteModeFileMark) ? ((data[179] >> 2) & 0x03) : 0;
                     {   // custom: reverb sends (older files: none)
                         const bool has = (data[kRevSendFileAddr + kLayerLibrarySize] == kRevSendFileMark);
@@ -14852,7 +14984,7 @@ SdResult Controller::sd_saveDrumkit(uint8_t kitNum_) {
     // 2.9 REVERB SETTINGS
     data[167] = reverb.active;
     data[178] = kReverbTypeFileMark | reverb.type;   // custom: reverb type
-    data[179] = kRouteModeFileMark | (uint8_t)((routeLaneRev & 0x03) << 2) | (routeMode & 0x01);   // custom: layout + lane reverb
+    data[179] = kRouteModeFileMark | (uint8_t)((routeLaneRev & 0x03) << 2) | (routeMode & 0x01) | (routeSendsSet ? 0x02 : 0);   // custom: layout + FX into reverb + sends saved
     for (uint8_t l = 0; l < kLayerLibrarySize; l++) data[kRevSendFileAddr + l] = (uint8_t)((layerLibrary[l].revSend & 0x0F) | ((layerLibrary[l].muteGroup & 0x07) << 4) | (layerLibrary[l].sliceOff ? 0x80 : 0));   // custom: reverb send + mute group + slices off
     for (uint8_t l = 0; l < kLayerLibrarySize; l++) data[kSliceFileAddr + l] = (uint8_t)((layerLibrary[l].sliceBeats & 0x3F) | (layerLibrary[l].sliceSync ? 0x80 : 0));   // custom: slicer SYNC + BEATS
     data[kSliceFileAddr + kLayerLibrarySize] = kSliceFileMark;
@@ -18086,16 +18218,17 @@ void Controller::lcd_drawMixerMenu() {
     lcd_setMenuHeaderState(CYAN);
     lcd.clearRect(kMenuNumX, kMenuNumY, 7, 9);
     lcd_setMenuHeaderState(CYAN);
+    const bool snd = (routeMode == ROUTE_SENDS);   // custom: SENDS - knobs 3-7 are the drum's sends
     lcd.drawText("LAYOUT    ", kMenuHeaderTextSize, kMenuHeaderX[0], kMenuHeaderY[0]);
     lcd.drawText("DRUM      ", kMenuHeaderTextSize, kMenuHeaderX[1], kMenuHeaderY[1]);
-    lcd.drawText("GOES TO   ", kMenuHeaderTextSize, kMenuHeaderX[2], kMenuHeaderY[2]);
-    lcd.drawText("DRUM EQ   ", kMenuHeaderTextSize, kMenuHeaderX[3], kMenuHeaderY[3]);
-    lcd.drawText("LINE IN TO", kMenuHeaderTextSize, kMenuHeaderX[4], kMenuHeaderY[4]);
-    lcd.drawText("LINE IN VOL", 11, kMenuHeaderX[5], kMenuHeaderY[5]);
-    lcd.drawText("          ", kMenuHeaderTextSize, kMenuHeaderX[6], kMenuHeaderY[6]);   // (metronome is always dry)
-    lcd.drawText("LANE REVERB", 11, kMenuHeaderX[7], kMenuHeaderY[7]);
+    lcd.drawText(snd ? "FILTER 1  " : "GOES TO   ", kMenuHeaderTextSize, kMenuHeaderX[2], kMenuHeaderY[2]);
+    lcd.drawText(snd ? "FILTER 2  " : "          ", kMenuHeaderTextSize, kMenuHeaderX[3], kMenuHeaderY[3]);
+    lcd.drawText(snd ? "EFFECT 1  " : "LINE IN TO", kMenuHeaderTextSize, kMenuHeaderX[4], kMenuHeaderY[4]);
+    lcd.drawText(snd ? "EFFECT 2   " : "LINE IN VOL", 11, kMenuHeaderX[5], kMenuHeaderY[5]);
+    lcd.drawText(snd ? "REVERB    " : "REV SEND  ", kMenuHeaderTextSize, kMenuHeaderX[6], kMenuHeaderY[6]);
+    lcd.drawText(snd ? "FX>REVERB  " : "           ", 11, kMenuHeaderX[7], kMenuHeaderY[7]);
     lcd_setMenuSignState(CYAN);
-    for (uint8_t k = 0; k < 8; k++) lcd.drawText((k == 5) ? " DB" : "   ", kMenuSignTextSize, kMenuSignBoxX[k], kMenuSignBoxY[k]);
+    for (uint8_t k = 0; k < 8; k++) lcd.drawText(((k == 5) && !snd) ? " DB" : "   ", kMenuSignTextSize, kMenuSignBoxX[k], kMenuSignBoxY[k]);
     for (uint8_t k = 0; k < 8; k++) lcd_drawRoute_Data(k);
 }
 
@@ -29454,6 +29587,10 @@ void Controller::bank_loadSidecar(bool kit_, uint8_t num_) {
     mute_afterLoad();  // custom: per-bank mutes
     synth_load(kit_, num_);   // custom: SYNTH settings (.rws)
     names_load(kit_, num_);   // custom: drum names (.rwn)
+    if ((routeMode == ROUTE_SENDS) && !routeSendsSet) {   // custom: an old 2 LANES project: its lanes as sends
+        route_sendsFrom(true);
+        for (uint8_t l = 0; l < kLayerLibrarySize; l++) layerInst_calculateMixMode(l);
+    }
     /// @brief After a project / drumkit loaded (bank A): banks B-D from the file next to it.
     char path[64];
     bank_sidecarName(path, sizeof(path), kit_, num_);
@@ -31469,8 +31606,8 @@ void Controller::layerInst_calculateMixMode(uint8_t layerNum_) {
     // 1. ROUTING PRIORITY RESOLUTION
     // Apply fixed priority chain to choose single mixer input source.
     Layer& layer = layerLibrary[layerNum_];
-    if (routeMode == ROUTE_LANES) {   // custom: 2 LANES uses the drum's lane settings instead
-        layer.mixerInMode = route_laneCode(layerNum_);
+    if (routeMode == ROUTE_SENDS) {   // custom: SENDS - processAudioSends takes every drum
+        layer.mixerInMode = MIXER_IN_LANE_A;
         return;
     }
     if (layer.eq) {
@@ -33588,9 +33725,9 @@ void Controller::processAudioBlock(uint32_t* inputBuffer_, uint32_t* outputBuffe
         // 3. SERIAL DSP CHAIN
         // Run EQ, Filter, Effect, and Reverb stages in order.
         // Custom: 2 LANES routing replaces the EQ / filter / effect stages with parallel lanes.
-        routeLanesBlock = (routeMode == ROUTE_LANES);
-        if (routeLanesBlock) {
-            processAudioLanes();
+        routeSendsBlock = (routeMode == ROUTE_SENDS);
+        if (routeSendsBlock) {
+            processAudioSends();   // custom: SENDS (after Randomwaves V1.10)
         } else {
             processAudioEq();
 
@@ -34341,100 +34478,156 @@ void Controller::processAudioEffect() {
     }
 }
 
-void Controller::processAudioLanes() {
-    /// @brief Custom 2 LANES routing: per-drum EQ, then lane A (FILTER 1 > EFFECT 1) or lane B
-    /// (FILTER 2 > EFFECT 2) running side by side; both lanes then feed the reverb stage.
-    /// EQ'd drums are summed per destination and each sum gets its own copy of the EQ (same settings).
-    static float eqIn[4][I2S_BLOCK_SIZE];
-    float* busA = audioFilter[0];
-    float* busB = audioFilter[1];
-    memset(audioEq, 0, I2S_BLOCK_SIZE * sizeof(float));
-    memset(audioFilter[0], 0, I2S_BLOCK_SIZE * sizeof(float));
-    memset(audioFilter[1], 0, I2S_BLOCK_SIZE * sizeof(float));
-    memset(eqIn, 0, sizeof(eqIn));
-    memset(laneEqRev, 0, sizeof(laneEqRev));
-    memset(laneEqDry, 0, sizeof(laneEqDry));
-    bool used[4] = {false, false, false, false};
+void Controller::processAudioSends() {
+    /// @brief Custom SENDS routing (after Randomwaves V1.10). Every drum has five sends, 0-100 %:
+    /// FILTER 1, FILTER 2, EFFECT 1, EFFECT 2, REVERB, after its level (post-fader).
+    ///   - The filter sends split a drum four ways - no filter, FILTER 1, FILTER 2, FILTER 1 then 2 -
+    ///     and that happens for each place it goes (dry, EFFECT 1, EFFECT 2, REVERB), so a filtered
+    ///     drum still feeds the effects. Each place has its own filter memory (12 at most, only the
+    ///     ones in use run); the filters' settings are shared.
+    ///   - The effects return wet only. Their MIX (dry level) turns the drum's dry down as it is sent:
+    ///     dry = 1 - max(e1 (1 - dry1), e2 (1 - dry2)): a low MIX is a send, 100 % wet an insert.
+    ///   - The REVERB send takes the dry part; FX INTO REVERB sends the effects' returns too.
+    /// Outputs: laneEqDry (straight out, after the EQ), laneEqRev (the reverb engine only).
+    struct FState { float x1, x2, y1, y2, vs[4], ph, held; };
+    static FState fs1[4][2], fs2[4];
+    static float split[4][I2S_BLOCK_SIZE];
+    float* const out[4] = {laneEqDry, audioEffect[0], audioEffect[1], laneEqRev};
+    for (uint8_t d = 0; d < 4; d++) memset(out[d], 0, I2S_BLOCK_SIZE * sizeof(float));
 
-    auto addSrc = [&](uint8_t code_, const float* src_) {
-        float* dst = nullptr;
-        switch (code_) {
-            case MIXER_IN_LANE_A: dst = busA; break;
-            case MIXER_IN_LANE_B: dst = busB; break;
-            case MIXER_IN_LANE_A_EQ: dst = eqIn[0]; used[0] = true; break;
-            case MIXER_IN_LANE_B_EQ: dst = eqIn[1]; used[1] = true; break;
-            case MIXER_IN_REVERB_EQ: dst = eqIn[2]; used[2] = true; break;
-            case MIXER_IN_SEND_EQ: dst = eqIn[3]; used[3] = true; break;
-            default: return;   // REVERB / SEND are picked up by the stock reverb and output stages
-        }
-        for (uint16_t i = 0; i < I2S_BLOCK_SIZE; i++) dst[i] += src_[i];
-    };
-    // Line In and metronome keep their stock (chain) setting: map it onto the lanes.
-    auto mapChain = [](uint8_t m_) -> uint8_t {
+    const bool actF1 = filter[0].active || filter[0].genTransition.active;
+    const bool actF2 = filter[1].active || filter[1].genTransition.active;
+    const float D1 = effect_dryNow(0), D2 = effect_dryNow(1);
+    const float m1 = 1.0f - D1, m2 = 1.0f - D2;
+
+    // the sources and their sends (0..1)
+    struct Src { const float* x; float a, b, e1, e2, r; };
+    Src src[kLayerLibrarySize + 2];
+    uint8_t n = 0;
+    for (uint8_t l = 0; l < kLayerLibrarySize; l++) {
+        const float* x = audioLayer[l];
+        bool any = false;
+        for (uint16_t k = 0; k < I2S_BLOCK_SIZE; k += 4) if ((x[k] != 0.0f) || (x[k + 1] != 0.0f) || (x[k + 2] != 0.0f) || (x[k + 3] != 0.0f)) { any = true; break; }
+        if (!any) continue;
+        const Layer& L = layerLibrary[l];
+        src[n++] = {x, L.send[0] * 0.05f, L.send[1] * 0.05f, L.send[2] * 0.05f, L.send[3] * 0.05f, L.send[4] * 0.05f};
+    }
+    auto chainSrc = [&](uint8_t m_, const float* x_) {   // Line In / metronome: their CHAIN entry point as sends
+        Src v = {x_, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f};
         switch (m_) {
-            case MIXER_IN_EQ: return MIXER_IN_LANE_A_EQ;
-            case MIXER_IN_FILTER_0:
-            case MIXER_IN_EFFECT_0: return MIXER_IN_LANE_A;
-            case MIXER_IN_FILTER_1:
-            case MIXER_IN_EFFECT_1: return MIXER_IN_LANE_B;
-            default: return m_;
+            case MIXER_IN_EQ:
+            case MIXER_IN_FILTER_0: v.a = v.b = v.e1 = v.e2 = v.r = 1.0f; break;
+            case MIXER_IN_FILTER_1: v.b = v.e1 = v.e2 = v.r = 1.0f; break;
+            case MIXER_IN_EFFECT_0: v.e1 = v.e2 = v.r = 1.0f; break;
+            case MIXER_IN_EFFECT_1: v.e2 = v.r = 1.0f; break;
+            case MIXER_IN_REVERB: v.r = 1.0f; break;
+            default: return;   // SEND: the output stage has it (Line In in stereo)
         }
+        src[n++] = v;
     };
-    addSrc(mapChain(mixer.liMixerInMode), audioReceive);
-    if (metroPlayData.active) addSrc(mapChain(metroPlayData.mixerInMode), audioMetronome);
-    for (uint8_t l = 0; l < kLayerLibrarySize; l++) addSrc(layerPlayData[l].activeBeatPlayData.mixerInMode, audioLayer[l]);
+    chainSrc(mixer.liMixerInMode, audioReceive);
+    if (metroPlayData.active) chainSrc(metroPlayData.mixerInMode, audioMetronome);
 
-    // EQ: one copy per destination, same coefficients as the EQ menu
-    const bool eqOn = eq.active || eq.genTransition.active;
-    const EqFilter* srcF[6] = {&eq.filterLowShelf, &eq.filterHighShelf, &eq.filterPeak[0], &eq.filterPeak[1], &eq.filterPeak[2], &eq.filterPeak[3]};
-    const bool act[6] = {eq.gainLowShelf != kEqGainZero, eq.gainHighShelf != kEqGainZero, eq.gainPeak[0] != kEqGainZero,
-                         eq.gainPeak[1] != kEqGainZero, eq.gainPeak[2] != kEqGainZero, eq.gainPeak[3] != kEqGainZero};
-    float* outs[4] = {busA, busB, laneEqRev, laneEqDry};
-    for (uint8_t p = 0; p < 4; p++) {
-        EqFilter* f = laneEqF[p];
-        if (!used[p]) {
-            for (uint8_t k = 0; k < 6; k++) f[k].x1 = f[k].x2 = f[k].y1 = f[k].y2 = 0.0f;
-            continue;
+    // each place in turn: the four filter splits summed, filtered, into its output
+    auto runFilter = [&](uint8_t f_, FState& st_, float* buf_) {
+        Filter& F = filter[f_];
+        const FState keep = {F.x1, F.x2, F.y1, F.y2, {F.vs[0], F.vs[1], F.vs[2], F.vs[3]}, F.spPhase, F.spHeld};
+        F.x1 = st_.x1; F.x2 = st_.x2; F.y1 = st_.y1; F.y2 = st_.y2;
+        for (uint8_t q = 0; q < 4; q++) F.vs[q] = st_.vs[q];
+        F.spPhase = st_.ph; F.spHeld = st_.held;
+        for (uint16_t k = 0; k < I2S_BLOCK_SIZE; k++) buf_[k] = processAudioFilterHelper(f_, buf_[k]);
+        st_ = {F.x1, F.x2, F.y1, F.y2, {F.vs[0], F.vs[1], F.vs[2], F.vs[3]}, F.spPhase, F.spHeld};
+        F.x1 = keep.x1; F.x2 = keep.x2; F.y1 = keep.y1; F.y2 = keep.y2;
+        for (uint8_t q = 0; q < 4; q++) F.vs[q] = keep.vs[q];
+        F.spPhase = keep.ph; F.spHeld = keep.held;
+    };
+    static bool wasUsed[4][4];
+    for (uint8_t d = 0; d < 4; d++) {
+        bool used[4] = {false, false, false, false};
+        for (uint8_t s = 0; s < n; s++) {
+            const Src& v = src[s];
+            const float a = actF1 ? v.a : 0.0f, b = actF2 ? v.b : 0.0f;
+            const float dry = 1.0f - ((v.e1 * m1 > v.e2 * m2) ? v.e1 * m1 : v.e2 * m2);
+            const float gd = (d == 0) ? dry : ((d == 1) ? v.e1 : ((d == 2) ? v.e2 : v.r * dry));
+            if (gd <= 0.0f) continue;
+            const float sp[4] = {(1.0f - a) * (1.0f - b), a * (1.0f - b), (1.0f - a) * b, a * b};
+            for (uint8_t k = 0; k < 4; k++) {
+                const float w = gd * sp[k];
+                if (w <= 0.0f) continue;
+                if (!used[k]) { memset(split[k], 0, sizeof(split[k])); used[k] = true; }
+                for (uint16_t j = 0; j < I2S_BLOCK_SIZE; j++) split[k][j] += w * v.x[j];
+            }
         }
-        if (!eqOn) {
-            for (uint16_t i = 0; i < I2S_BLOCK_SIZE; i++) outs[p][i] += eqIn[p][i];
-            continue;
+        float* o = out[d];
+        if (used[0]) for (uint16_t j = 0; j < I2S_BLOCK_SIZE; j++) o[j] += split[0][j];
+        // a filter memory that just went quiet starts from silence next time
+        if (!used[1] && wasUsed[d][1]) fs1[d][0] = {};
+        if (!used[3] && wasUsed[d][3]) fs1[d][1] = {};
+        if (!used[2] && !used[3] && (wasUsed[d][2] || wasUsed[d][3])) fs2[d] = {};
+        if (used[1]) { runFilter(0, fs1[d][0], split[1]); for (uint16_t j = 0; j < I2S_BLOCK_SIZE; j++) o[j] += split[1][j]; }
+        if (used[3]) {   // FILTER 1 then FILTER 2
+            runFilter(0, fs1[d][1], split[3]);
+            if (!used[2]) { memcpy(split[2], split[3], sizeof(split[2])); used[2] = true; }
+            else for (uint16_t j = 0; j < I2S_BLOCK_SIZE; j++) split[2][j] += split[3][j];
         }
-        for (uint8_t k = 0; k < 6; k++) {
-            f[k].b0 = srcF[k]->b0; f[k].b1 = srcF[k]->b1; f[k].b2 = srcF[k]->b2;
-            f[k].a1 = srcF[k]->a1; f[k].a2 = srcF[k]->a2;
-        }
-        for (uint16_t i = 0; i < I2S_BLOCK_SIZE; i++) {
-            const float in = eqIn[p][i];
+        if (used[2]) { runFilter(1, fs2[d], split[2]); for (uint16_t j = 0; j < I2S_BLOCK_SIZE; j++) o[j] += split[2][j]; }
+        for (uint8_t k = 0; k < 4; k++) wasUsed[d][k] = used[k];
+    }
+
+    // the effects, wet only: what they give back minus the dry they mix in
+    const float Dn[2] = {D1, D2};
+    for (uint8_t e = 0; e < kEffectLibrarySize && e < 2; e++) {
+        float* b = audioEffect[e];
+        if (!effect[e].active && !effect[e].genTransition.active) { memset(b, 0, I2S_BLOCK_SIZE * sizeof(float)); continue; }
+        for (uint16_t j = 0; j < I2S_BLOCK_SIZE; j++) { const float x = b[j]; b[j] = processAudioEffectHelper(e, x) - Dn[e] * x; }
+    }
+    // returns: out, and into the reverb engine by FX INTO REVERB (A + B, A ONLY, B ONLY, OFF)
+    const uint8_t lr = routeLaneRev & 0x03;
+    const bool rv1 = (lr == 0) || (lr == 1), rv2 = (lr == 0) || (lr == 2);
+    for (uint16_t j = 0; j < I2S_BLOCK_SIZE; j++) {
+        const float w1 = audioEffect[0][j], w2 = audioEffect[1][j];
+        laneEqDry[j] += w1 + w2;
+        laneEqRev[j] += (rv1 ? w1 : 0.0f) + (rv2 ? w2 : 0.0f);
+    }
+    // the EQ on what goes straight out (for now: the dry mix and the returns; the reverb after it)
+    if (eq.active || eq.genTransition.active) {
+        const bool act[6] = {eq.gainLowShelf != kEqGainZero, eq.gainHighShelf != kEqGainZero, eq.gainPeak[0] != kEqGainZero,
+                             eq.gainPeak[1] != kEqGainZero, eq.gainPeak[2] != kEqGainZero, eq.gainPeak[3] != kEqGainZero};
+        for (uint16_t j = 0; j < I2S_BLOCK_SIZE; j++) {
+            const float in = laneEqDry[j];
             float x = in;
-            for (uint8_t k = 0; k < 6; k++) x = processEqBiquad(f[k], x, act[k]);
-            if (eq.genTransition.active) x = (x * eq.genTransition.activeWet) + (in * eq.genTransition.activeDry);
-            outs[p][i] += x;
+            x = processEqBiquad(eq.filterLowShelf, x, act[0]);
+            x = processEqBiquad(eq.filterHighShelf, x, act[1]);
+            x = processEqBiquad(eq.filterPeak[0], x, act[2]);
+            x = processEqBiquad(eq.filterPeak[1], x, act[3]);
+            x = processEqBiquad(eq.filterPeak[2], x, act[4]);
+            x = processEqBiquad(eq.filterPeak[3], x, act[5]);
+            laneEqDry[j] = eq.genTransition.active ? ((x * eq.genTransition.activeWet) + (in * eq.genTransition.activeDry)) : x;
         }
     }
+    memset(audioEffect[1], 0, I2S_BLOCK_SIZE * sizeof(float));   // the reverb stage reads this as its dry input: none in SENDS
+}
 
-    // Lane filters (side by side, no cross feed)
-    if ((filter[0].active) || (filter[0].genTransition.active))
-        for (uint16_t i = 0; i < I2S_BLOCK_SIZE; i++) busA[i] = processAudioFilterHelper(0, busA[i]);
-    if ((filter[1].active) || (filter[1].genTransition.active))
-        for (uint16_t i = 0; i < I2S_BLOCK_SIZE; i++) busB[i] = processAudioFilterHelper(1, busB[i]);
-
-    // Lane effects, then both lanes into effect bus 1 (= what the reverb stage reads)
-    memcpy(audioEffect[0], busA, I2S_BLOCK_SIZE * sizeof(float));
-    memcpy(audioEffect[1], busB, I2S_BLOCK_SIZE * sizeof(float));
-    if ((effect[0].active) || (effect[0].genTransition.active))
-        for (uint16_t i = 0; i < I2S_BLOCK_SIZE; i++) audioEffect[0][i] = processAudioEffectHelper(0, audioEffect[0][i]);
-    if ((effect[1].active) || (effect[1].genTransition.active))
-        for (uint16_t i = 0; i < I2S_BLOCK_SIZE; i++) audioEffect[1][i] = processAudioEffectHelper(1, audioEffect[1][i]);
-    // Lanes into the reverb stage (bus 1) or straight out (LANE REVERB knob)
-    const uint8_t lr = routeLaneRev;
-    const bool revA = (lr == 0) || (lr == 1);
-    const bool revB = (lr == 0) || (lr == 2);
-    for (uint16_t i = 0; i < I2S_BLOCK_SIZE; i++) {
-        const float a = audioEffect[0][i], b = audioEffect[1][i];
-        audioEffect[1][i] = (revA ? a : 0.0f) + (revB ? b : 0.0f);
-        laneEqDry[i] += (revA ? 0.0f : a) + (revB ? 0.0f : b);
+float Controller::effect_dryNow(uint8_t e_) {
+    /// @brief Custom: how much of its input an effect puts back in its output right now (its dry level,
+    /// with an on / off / type fade). An effect that is off gives back all of it.
+    if (e_ >= kEffectLibrarySize) return 1.0f;
+    const Effect& E = effect[e_];
+    if (!E.active && !E.genTransition.active) return 1.0f;
+    const uint8_t type = E.genTransition.active ? E.genTransition.activeType : E.type;
+    float d = 1.0f;
+    switch (type) {
+        case EF_DELAY: d = E.delay.eDry * 0.01f; break;
+        case EF_CHORUS: d = E.chorus.eDry * 0.01f; break;
+        case EF_FLANGER: d = E.flanger.eDry * 0.01f; break;
+        case EF_PHASER: d = E.phaser.eDry * 0.01f; break;
+        case EF_OVERDRIVE: d = E.overdrive.eDry * 0.01f; break;
+        case EF_DISTORTION: d = E.distortion.eDry * 0.01f; break;
+        case EF_COMPRESSOR: case EF_EXPANDER: case EF_BITCRUSHER: case EF_SPACE: case EF_VINYL: d = E.dryFloat; break;
+        default: return 1.0f;   // unknown: passes through
     }
+    if (E.genTransition.active) d = d * E.genTransition.activeWet + E.genTransition.activeDry;
+    return d;
 }
 
 void Controller::processAudioReverb() {
@@ -34450,17 +34643,15 @@ void Controller::processAudioReverb() {
     for (uint16_t i = 0; i < I2S_BLOCK_SIZE; i++) {
         audioReverb_L[i] += audioEffect[1][i];
     }
-    if (routeLanesBlock) {   // custom: 2 LANES, EQ'd drums that go to the reverb only
-        for (uint16_t i = 0; i < I2S_BLOCK_SIZE; i++) audioReverb_L[i] += laneEqRev[i];
-    }
+    if (routeSendsBlock) memset(audioReverb_L, 0, I2S_BLOCK_SIZE * sizeof(float));   // custom: SENDS - nothing goes through the reverb stage dry
 
     // Accumulate line-in
-    if (mixer.liMixerInMode == MIXER_IN_REVERB) {
+    if (!routeSendsBlock && (mixer.liMixerInMode == MIXER_IN_REVERB)) {
         for (uint16_t i = 0; i < I2S_BLOCK_SIZE; i++) audioReverb_L[i] += audioReceive[i];
     }
 
     // Accumulate metronome
-    if (metroPlayData.active && metroPlayData.mixerInMode == MIXER_IN_REVERB) {
+    if (!routeSendsBlock && metroPlayData.active && metroPlayData.mixerInMode == MIXER_IN_REVERB) {
         for (uint16_t i = 0; i < I2S_BLOCK_SIZE; i++) audioReverb_L[i] += audioMetronome[i];
     }
 
@@ -34475,7 +34666,11 @@ void Controller::processAudioReverb() {
     // amount, whatever its routing, so e.g. only the snare gets reverb.
     static float revSendBus[I2S_BLOCK_SIZE];
     bool anySend = false;
-    for (uint8_t i = 0; i < kLayerLibrarySize; i++) {
+    if (routeSendsBlock) {   // custom: SENDS - the reverb sends (and the effects' returns) feed the engine only
+        memcpy(revSendBus, laneEqRev, sizeof(revSendBus));
+        anySend = true;
+    }
+    for (uint8_t i = 0; (i < kLayerLibrarySize) && !routeSendsBlock; i++) {
         const uint8_t sv = layerLibrary[i].revSend;
         if (!sv) continue;
         const float g = sv * 0.1f;
@@ -34671,7 +34866,7 @@ void Controller::processAudioSend(uint32_t* outputBuffer) {
     // Merge reverb output with routed line-in, metronome, and layer signals.
     memcpy(audioSend_L, audioReverb_L, I2S_BLOCK_SIZE * sizeof(float));
     memcpy(audioSend_R, audioReverb_R, I2S_BLOCK_SIZE * sizeof(float));
-    if (routeLanesBlock) {   // custom: 2 LANES, EQ'd drums that go straight out
+    if (routeSendsBlock) {   // custom: SENDS - the dry mix and the effects' returns go straight out
         for (uint16_t i = 0; i < I2S_BLOCK_SIZE; i++) { audioSend_L[i] += laneEqDry[i]; audioSend_R[i] += laneEqDry[i]; }
     }
 

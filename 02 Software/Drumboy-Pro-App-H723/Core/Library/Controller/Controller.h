@@ -549,7 +549,6 @@ class Controller {
     void route_pad(uint8_t layerNum_);
     void route_setEntry(uint8_t layerNum_, uint8_t entry_);
     void page_drawCpu(uint16_t x_, uint16_t y_);
-    void processAudioLanes();
     void route_setMode(uint8_t mode_);
     void route_knob(uint8_t slot_, int8_t step_);
     void lcd_drawRoute_Data(uint8_t slot_);
@@ -954,10 +953,15 @@ class Controller {
     uint8_t routeLayer = 0;                                             // Routing page: selected drum
     volatile uint8_t routeMode = ROUTE_CHAIN;                           // CHAIN (stock) or 2 LANES
     volatile uint8_t routeLaneRev = 0;                                  // 2 LANES reverb: 0 A+B, 1 A only, 2 B only, 3 none
-    bool routeLanesBlock = false;                                       // audio: this block uses 2 LANES
+    bool routeSendsBlock = false;                                       // audio: this block uses SENDS
+    bool routeSendsSet = false;                                         // custom: the project's sends are set (else made from its routing)
+    void processAudioSends();
+    void page_drawSends();
+    float effect_dryNow(uint8_t e_);
+    void route_sendStep(uint8_t which_, int8_t step_);
+    void route_sendsFrom(bool lanes_);
     float laneEqRev[I2S_BLOCK_SIZE] = {0};                              // 2 LANES: EQ'd drums going to the reverb only
     float laneEqDry[I2S_BLOCK_SIZE] = {0};                              // 2 LANES: EQ'd drums going straight out
-    EqFilter laneEqF[4][6];                                             // 2 LANES: EQ state per path (A, B, REVERB, DRY)
     uint32_t routeCpuTick = 0;
     volatile int8_t noteRepeatPitchPad = -1;                            // Notes: pad the roll plays
     bool mainFollowHit = false;                                         // main screen follows the selected hit (HITS menu, stopped)
