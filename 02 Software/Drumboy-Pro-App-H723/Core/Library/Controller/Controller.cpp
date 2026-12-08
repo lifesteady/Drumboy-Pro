@@ -1839,7 +1839,9 @@ void Controller::keyboard_action() {
                     case KEYSTATE_PRESS:
                         gLastKey = (uint16_t)layerNum;   // custom: for the crash / stuck screen
                         if ((page == PAGE_KIT) && !alertFlag && (kitSel != (int8_t)layerNum)) { kitSel = (int8_t)layerNum; page_markDirty(PAGE_KIT); kitKnobsDrawn = false; }   // custom: KIT table: a pad picks its row
-                        if ((page == PAGE_ECHO) && !keyboard.muteKeyPress && !keyboard.styleKeyPress && !keyboard.fillKeyPress && !alertFlag) {
+                        if ((page == PAGE_RENAME) && !alertFlag) {
+                            rename_pad(layerNum);   // custom: RENAME - a pad types its letters (silently)
+                        } else if ((page == PAGE_ECHO) && !keyboard.muteKeyPress && !keyboard.styleKeyPress && !keyboard.fillKeyPress && !alertFlag) {
                             if (echoDrum != (int8_t)layerNum) { echoDrum = (int8_t)layerNum; page_markDirty(PAGE_ECHO); echo_drawKnobs(false); }   // custom: Echo page: a pad picks its drum (silently)
                         } else if ((page == PAGE_PERFORM) && !keyboard.muteKeyPress && !keyboard.styleKeyPress && !alertFlag) {
                             perform_pad(layerNum, true);   // custom: PERFORM page up: pads play effects (no FILL needed)
@@ -1971,6 +1973,8 @@ void Controller::keyboard_action() {
                         if ((page == PAGE_BROWSE) && !alertFlag && browse_key(i)) break;   // custom: sound browser
                         if ((page == PAGE_MIX) && !alertFlag && mix_key(i)) break;   // custom: Mix / Sync page
                         if ((page == PAGE_SYNTH) && !alertFlag && synth_key(i)) break;   // custom: SYNTH presets
+                        if ((page == PAGE_RENAME) && !alertFlag && rename_key(i)) break;   // custom: RENAME
+                        if ((page == PAGE_KIT) && !alertFlag && (i == KEY_CENTER) && keyboard.shiftKeyPress) { undo_cancelShiftActions(); rename_open((uint8_t)((kitSel >= 0) ? kitSel : 0)); break; }   // custom: KIT: ADD + CENTER = RENAME
                         if ((page == PAGE_SAMPLE) && (sampState == 2) && (i == KEY_CLEAR) && !alertFlag) { sampling_restart(); break; }   // custom
                         if ((page == PAGE_SAMPLE) && (sampState == 1) && (i == KEY_CLEAR) && !alertFlag) { sampState = 0; page_markDirty(PAGE_SAMPLE); pageFullRedraw = true; break; }   // custom: cancel READY
                         if ((page == PAGE_SAMPLE) && (sampState == 5) && (i == KEY_CENTER) && !alertFlag) { chopPlay = false; sampState = 6; break; }   // custom: KEEP
@@ -3022,7 +3026,8 @@ void Controller::keyboard_action() {
                                 // and I/O keys can be given new jobs.
                                 if (!alertFlag) {
                                     // custom: ROUTE -> MIX / SYNC page -> ROUTE (Sync settings live on the Mix / Sync page)
-                                    if (menu == MIXER_MENU) { pageSwap = kMainView; metro_select(); pageSwap = false; if (kMainView) { mixSel = 0; page_open(PAGE_MIX); } }
+                                    if (page == PAGE_RENAME) rename_close(false);   // custom: RENAME - cancel, back to the KIT table
+                                    else if (menu == MIXER_MENU) { pageSwap = kMainView; metro_select(); pageSwap = false; if (kMainView) { mixSel = 0; page_open(PAGE_MIX); } }
                                     else if ((page == PAGE_MIX) && kMainView) { kitKnobsDrawn = false; page_open(PAGE_KIT); }   // custom: third press - the KIT table
                                     else { pageSwap = kMainView; mixer_select(); pageSwap = false; }   // custom: straight to the Routing page
                                 }
@@ -3928,6 +3933,7 @@ void Controller::encoder_incValue(uint8_t encoderNum_) {
     if ((page == PAGE_SP) && ((encoderNum_ == 2) || (encoderNum_ == 3))) { sp_knob(encoderNum_, 1); return; }   // custom: SP FILTER / SWEEP
     if (page == PAGE_SYNTH) { synth_knob(encoderNum_, 1); return; }   // custom: SYNTH knobs
     if (page == PAGE_KIT) { kit_knob(encoderNum_, 1); return; }       // custom: KIT table knobs
+    if (page == PAGE_RENAME) { rename_knob(encoderNum_, 1); return; } // custom: RENAME
     if (page == PAGE_PERFORM) { perform_knob(encoderNum_, 1); return; }   // custom: PERFORM knobs
     if (page == PAGE_ECHO) { echo_knob(encoderNum_, 1); return; }         // custom: ECHO knobs
     if (page == PAGE_GROOVE) { groove_pageKnob(encoderNum_, 1); return; } // custom: GROOVE knobs
@@ -4608,6 +4614,7 @@ void Controller::encoder_decValue(uint8_t encoderNum_) {
     if ((page == PAGE_SP) && ((encoderNum_ == 2) || (encoderNum_ == 3))) { sp_knob(encoderNum_, -1); return; }   // custom: SP FILTER / SWEEP
     if (page == PAGE_SYNTH) { synth_knob(encoderNum_, -1); return; }   // custom: SYNTH knobs
     if (page == PAGE_KIT) { kit_knob(encoderNum_, -1); return; }       // custom: KIT table knobs
+    if (page == PAGE_RENAME) { rename_knob(encoderNum_, -1); return; } // custom: RENAME
     if (page == PAGE_PERFORM) { perform_knob(encoderNum_, -1); return; }   // custom: PERFORM knobs
     if (page == PAGE_ECHO) { echo_knob(encoderNum_, -1); return; }         // custom: ECHO knobs
     if (page == PAGE_GROOVE) { groove_pageKnob(encoderNum_, -1); return; } // custom: GROOVE knobs
@@ -5935,7 +5942,7 @@ void Controller::page_close(bool toStock_) {
     const bool wasMain = (page == PAGE_MAIN);
     const bool wasChop = (page == PAGE_CHOP);
     const bool wasSp = (page == PAGE_SP) || (page == PAGE_SYNTH);   // custom: the SYNTH page took the knob boxes too
-    const bool wasKit = (page == PAGE_KIT);   // custom: KIT table took the knob boxes
+    const bool wasKit = (page == PAGE_KIT) || (page == PAGE_RENAME);   // custom: KIT table / RENAME took the knob boxes
     if (wasChop) { chopActive = false; chopPlay = false; }   // custom: leaving Chop frees the undo region
     page = PAGE_NONE;
     if (wasKit && (menu == METRO_MENU)) {   // custom: the metronome's own boxes back
@@ -9575,6 +9582,7 @@ void Controller::main_drawLabels(uint8_t lane_) {
     char synDetail[40];
     const bool syn = synth_laneName(lane_, name, sizeof(name), synDetail, sizeof(synDetail));   // custom: SYNTH pad
     if (syn) nm = name;
+    if (!syn && name_get(lane_, name)) nm = name;   // custom: a name you gave it (RENAME)
     const bool empty = !syn && ((*nm == 0) || (*nm == '-'));
     char num[4];
     snprintf(num, sizeof(num), "%02u", lane_ + 1);
@@ -11506,6 +11514,9 @@ void Controller::page_draw() {
             break;
         case PAGE_KIT:     // custom
             page_drawKit();
+            break;
+        case PAGE_RENAME:  // custom
+            page_drawRename();
             break;
         default:
             break;
@@ -21459,8 +21470,8 @@ void Controller::page_drawKit() {
         lcd.setFont(FONT_07x09);
         lcd.setForeColor(kThemeHeader);
         for (uint8_t c = 0; c < 9; c++) lcd.drawText(kCol[c], strlen(kCol[c]), cx[c] + 4, 184);
-        static const char* const tips[] = {"PADS / KNOB 1: PICK A DRUM", "KNOBS: CHANGE IT", "HOLD ADD + KNOB: ALL DRUMS", "MIXER: BACK TO ROUTE"};
-        page_drawTips(tips, 4, 428);
+        static const char* const tips[] = {"PADS / KNOB 1: PICK A DRUM", "KNOBS: CHANGE IT", "HOLD ADD + KNOB: ALL DRUMS", "ADD + CENTER: RENAME", "MIXER: BACK TO ROUTE"};
+        page_drawTips(tips, 5, 428);
         kitKnobsDrawn = false;
     }
     if (!kitKnobsDrawn) { kit_drawKnobs(true); kitKnobsDrawn = true; }
@@ -21468,7 +21479,8 @@ void Controller::page_drawKit() {
     for (uint8_t l = 0; l < kLayerLibrarySize; l++) {
         const Layer& L = layerLibrary[l];
         snprintf(row[0], 24, "%02u", l + 1);
-        if (L.samplePlay && (L.sampleLoaded >= 0)) chop_padName(l, row[1], 24); else snprintf(row[1], 24, "-");
+        if (name_get(l, row[1])) {}   // custom: RENAME
+        else if (L.samplePlay && (L.sampleLoaded >= 0)) chop_padName(l, row[1], 24); else snprintf(row[1], 24, "-");
         snprintf(row[2], 24, "%u", L.level);
         snprintf(row[3], 24, "%s", kLayerPitchDataLibrary[L.pitch].nameLongR);
         { char* p = row[3]; while (*p == ' ') p++; memmove(row[3], p, strlen(p) + 1); }
@@ -21501,6 +21513,320 @@ void Controller::page_drawKit() {
     const uint8_t d = (uint8_t)((kitSel >= 0) ? kitSel : 0);
     snprintf(text, sizeof(text), "DRUM %02u%s", d + 1, layerLibrary[d].mute ? "   MUTED" : "");
     page_drawSummary(text, 7, kThemeAmber);
+}
+
+// ---------------------------------------------------------------------------------------------
+// Custom: RENAME (KIT table, ADD + CENTER) - a name of your own for a drum, on its lane and in the
+// KIT table. Only this project's name: the WAV on the card keeps its own. Kept per drum and pad
+// bank in SDRAM with a tag of the sound it was given to, so a different sound shows its own name.
+// Saved next to the project as NNN.rwn ("RWN1" + 40 x 12 bytes).
+// ---------------------------------------------------------------------------------------------
+struct alignas(4) DrumName {   // alignas(4): SDRAM is Device memory - only whole aligned copies (see SynthSet)
+    char n[10];
+    uint16_t tag;
+};
+static_assert(sizeof(DrumName) == 12, "drum name record");
+#define RAM_NAME_ADDRESS                            (kSynthRegionEnd)   // 10 drums x 4 banks x 12 = 480 bytes, after the PLUCK lines
+static_assert(RAM_NAME_ADDRESS + kLayerLibrarySize * kPadBankCount * sizeof(DrumName) <= 0xC0FB9640, "drum names overlap the images");
+static DrumName* nameRec(uint8_t l_, uint8_t b_) { return (DrumName*)(RAM_NAME_ADDRESS) + (l_ * kPadBankCount + (b_ & 3)); }
+static const char kRenameChars[] = " ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-._#!";
+static const uint8_t kRenameCharCount = (uint8_t)(sizeof(kRenameChars) - 1);
+static const char* const kRenamePads[kLayerLibrarySize] = {"ABC", "DEF", "GHI", "JKL", "MNO", "PQR", "STU", "VWX", "YZ ", "0123456789-.#"};
+
+uint16_t Controller::name_tag(uint8_t l_) {
+    /// @brief The sound a drum plays now, as 16 bits: its name, folder and sample number.
+    const Layer& L = layerLibrary[l_];
+    uint32_t h = 2166136261u;
+    for (uint8_t k = 0; k < 12; k++) h = (h ^ (uint8_t)L.instLoadedData.nameShortL[k]) * 16777619u;
+    h = (h ^ (uint16_t)L.instLoaded) * 16777619u;
+    h = (h ^ (uint16_t)L.sampleLoaded) * 16777619u;
+    const uint16_t t = (uint16_t)(h ^ (h >> 16));
+    return t ? t : 1;
+}
+
+bool Controller::name_get(uint8_t l_, char* out_) {
+    /// @brief The name you gave drum l_ on the bank you're on (out_: 11 bytes), if it still plays that sound.
+    if (l_ >= kLayerLibrarySize) return false;
+    DrumName r;
+    memcpy(&r, nameRec(l_, liveBank), sizeof(r));
+    if ((r.n[0] == 0) || (r.tag != name_tag(l_))) return false;
+    memcpy(out_, r.n, 10);
+    out_[10] = 0;
+    for (int8_t k = 9; (k >= 0) && (out_[k] == ' '); k--) out_[k] = 0;
+    if (out_[0] == 0) return false;
+    return true;
+}
+
+void Controller::name_put(uint8_t l_, const char* in_) {
+    DrumName r;
+    memset(&r, 0, sizeof(r));
+    bool any = false;
+    for (uint8_t k = 0; k < 10; k++) { r.n[k] = in_[k] ? in_[k] : ' '; if (!in_[k]) { for (uint8_t j = k; j < 10; j++) r.n[j] = ' '; break; } if (in_[k] != ' ') any = true; }
+    if (!any) memset(&r, 0, sizeof(r)); else r.tag = name_tag(l_);
+    memcpy(nameRec(l_, liveBank), &r, sizeof(r));
+    if (l_ < kLayerLibrarySize) mainLaneKey[l_] = 0;   // the lane redraws with it
+}
+
+void Controller::names_save(bool kit_, uint8_t num_) {
+    char path[64];
+    snprintf(path, sizeof(path), "%s%03d.rwn", kit_ ? kDrumkitStart : kFileStart, num_ + 1);
+    DrumName r;
+    bool any = false;
+    for (uint8_t i = 0; i < kLayerLibrarySize * kPadBankCount; i++) { memcpy(&r, (DrumName*)(RAM_NAME_ADDRESS) + i, sizeof(r)); if (r.n[0]) any = true; }
+    f_close(&sd.file);
+    if (!any) { f_unlink(path); return; }
+    if (f_open(&sd.file, path, FA_WRITE | FA_CREATE_ALWAYS) != FR_OK) return;
+    f_write(&sd.file, "RWN1", 4, &sd.byteswritten);
+    for (uint8_t i = 0; i < kLayerLibrarySize * kPadBankCount; i++) {
+        memcpy(&r, (DrumName*)(RAM_NAME_ADDRESS) + i, sizeof(r));
+        f_write(&sd.file, &r, sizeof(r), &sd.byteswritten);
+    }
+    f_close(&sd.file);
+}
+
+void Controller::names_load(bool kit_, uint8_t num_) {
+    char path[64];
+    snprintf(path, sizeof(path), "%s%03d.rwn", kit_ ? kDrumkitStart : kFileStart, num_ + 1);
+    DrumName r;
+    memset(&r, 0, sizeof(r));
+    for (uint8_t i = 0; i < kLayerLibrarySize * kPadBankCount; i++) memcpy((DrumName*)(RAM_NAME_ADDRESS) + i, &r, sizeof(r));
+    f_close(&sd.file);
+    if (f_open(&sd.file, path, FA_READ) != FR_OK) return;
+    char hdr[4];
+    if ((f_read(&sd.file, hdr, 4, &sd.bytesread) == FR_OK) && (sd.bytesread == 4) && (memcmp(hdr, "RWN1", 4) == 0)) {
+        for (uint8_t i = 0; i < kLayerLibrarySize * kPadBankCount; i++) {
+            if ((f_read(&sd.file, &r, sizeof(r), &sd.bytesread) != FR_OK) || (sd.bytesread != sizeof(r))) break;
+            for (uint8_t k = 0; k < 10; k++) if ((r.n[k] < ' ') || (r.n[k] > 'Z' + 5)) r.n[k] = ' ';   // a damaged record: spaces
+            memcpy((DrumName*)(RAM_NAME_ADDRESS) + i, &r, sizeof(r));
+        }
+    }
+    f_close(&sd.file);
+    for (uint8_t l = 0; l < kLayerLibrarySize; l++) mainLaneKey[l] = 0;
+}
+
+void Controller::rename_open(uint8_t l_) {
+    /// @brief The RENAME page for drum l_: starts from the name it shows now.
+    renDrum = (l_ < kLayerLibrarySize) ? l_ : 0;
+    char cur[24];
+    if (!name_get(renDrum, cur)) {
+        const Layer& L = layerLibrary[renDrum];
+        if (L.samplePlay && (L.sampleLoaded >= 0)) chop_padName(renDrum, cur, sizeof(cur)); else cur[0] = 0;
+    }
+    for (uint8_t k = 0; k < 10; k++) {
+        char c = cur[k];
+        if ((c >= 'a') && (c <= 'z')) c = (char)(c - 32);
+        if (!c) { for (uint8_t j = k; j < 10; j++) renBuf[j] = ' '; break; }
+        renBuf[k] = strchr(kRenameChars, c) ? c : ' ';
+    }
+    renBuf[10] = 0;
+    renCur = 0;
+    renPad = 0xFF;
+    renTyped = false;
+    renKnobsDrawn = false;
+    page_open(PAGE_RENAME);
+}
+
+void Controller::rename_close(bool keep_) {
+    /// @brief CENTER: keep the name (all spaces: back to the sound's own name). Mixer: cancel.
+    if (keep_) { name_put(renDrum, renBuf); undo_showText("SAVED"); }
+    kitSel = (int8_t)renDrum;
+    kitKnobsDrawn = false;
+    page_open(PAGE_KIT);
+}
+
+void Controller::rename_setChar(char c_) {
+    renBuf[renCur] = c_;
+    page_markDirty(PAGE_RENAME);
+}
+
+void Controller::rename_knob(uint8_t k_, int8_t step_) {
+    /// @brief Knob 1 moves the cursor, knob 2 turns the letter under it.
+    if (k_ == 0) {
+        int16_t v = (int16_t)renCur + step_;
+        if (v < 0) v = 0;
+        if (v > 9) v = 9;
+        renCur = (uint8_t)v;
+        renPad = 0xFF;
+        renTyped = false;
+    } else if (k_ == 1) {
+        const char* at = strchr(kRenameChars, renBuf[renCur]);
+        int16_t i = at ? (int16_t)(at - kRenameChars) : 0;
+        i = (int16_t)((i + step_ + kRenameCharCount) % kRenameCharCount);
+        renBuf[renCur] = kRenameChars[i];
+        renPad = 0xFF;
+    }
+    page_markDirty(PAGE_RENAME);
+}
+
+void Controller::rename_pad(uint8_t pad_) {
+    /// @brief A pad types its letters, phone style: the same pad again within a second = the next of
+    /// its letters; another pad (or the same one later) moves on to the next box first.
+    if (pad_ >= kLayerLibrarySize) return;
+    const char* g = kRenamePads[pad_];
+    const uint8_t gn = (uint8_t)strlen(g);
+    if ((renPad == pad_) && ((HAL_GetTick() - renTick) < 1000)) {
+        renTap = (uint8_t)((renTap + 1) % gn);
+    } else {
+        if (renTyped && (renCur < 9)) renCur++;
+        renTap = 0;
+    }
+    renPad = pad_;
+    renTick = HAL_GetTick();
+    renTyped = true;
+    rename_setChar(g[renTap]);
+}
+
+bool Controller::rename_key(uint8_t key_) {
+    switch (key_) {
+        case KEY_CENTER: rename_close(true); return true;
+        case KEY_LEFT: if (renCur > 0) renCur--; renPad = 0xFF; renTyped = false; page_markDirty(PAGE_RENAME); return true;
+        case KEY_RIGHT: if (renCur < 9) renCur++; renPad = 0xFF; renTyped = false; page_markDirty(PAGE_RENAME); return true;
+        case KEY_CLEAR:
+            if (keyboard.shiftKeyPress) { undo_cancelShiftActions(); for (uint8_t k = 0; k < 10; k++) renBuf[k] = ' '; renCur = 0; renTyped = false; }   // ADD + CLEAR: all of it
+            else { for (uint8_t k = renCur; k < 9; k++) renBuf[k] = renBuf[k + 1]; renBuf[9] = ' '; }                                                  // the letter, the rest close up
+            renPad = 0xFF;
+            page_markDirty(PAGE_RENAME);
+            return true;
+        case KEY_ADD:
+        case KEY_RESET:
+        case KEY_PLAYSTOP:
+        case KEY_REC: return false;   // ADD and the transport work as always
+        default: return true;         // nothing else while typing
+    }
+}
+
+void Controller::rename_drawKnobs(bool full_) {
+    if (page != PAGE_RENAME) return;
+    if (full_) {
+        lcd.setBackColor(BLACK);
+        for (uint8_t k = 0; k < 8; k++) lcd.clearRect(kMenuLineX[k] + 2, kMenuHeaderY[k], 170, (kMenuDataY[k] + 16) - kMenuHeaderY[k]);
+        lcd_setMenuHeaderState(CYAN);
+        static const char* const h[8] = {"CURSOR      ", "LETTER      ", "            ", "            ", "            ", "            ", "            ", "DRUM        "};
+        for (uint8_t k = 0; k < 8; k++) lcd.drawText(h[k], 12, kMenuHeaderX[k], kMenuHeaderY[k]);
+    }
+    lcd_setMenuDataState(WHITE);
+    char t[24], v[16];
+    snprintf(v, sizeof(v), "%u OF 10", renCur + 1); snprintf(t, sizeof(t), "%13s", v); lcd.drawText(t, 13, kMenuDataX[0], kMenuDataY[0]);
+    snprintf(v, sizeof(v), "%c", (renBuf[renCur] == ' ') ? '_' : renBuf[renCur]); snprintf(t, sizeof(t), "%13s", v); lcd.drawText(t, 13, kMenuDataX[1], kMenuDataY[1]);
+    snprintf(v, sizeof(v), "%02u", renDrum + 1); snprintf(t, sizeof(t), "%13s", v); lcd.drawText(t, 13, kMenuDataX[7], kMenuDataY[7]);
+}
+
+void Controller::page_drawRename() {
+    /// @brief RENAME: ten boxes (the cursor's in amber), the letter wheel of knob 2, the pads' letters.
+    static int8_t lit = -2;   // the pad lit for the letter under the cursor
+    lcd.setBackColor(BLACK);
+    lcd.setAlignment(LEFT);
+    if (pageFullRedraw) {
+        pageFullRedraw = false;
+        lcd.clearRect(kPageX, kPageY, kPageWidth, kPageHeight);
+        lcd.setFont(FONT_14x18);
+        lcd.setForeColor(kThemeAccent);
+        lcd.drawText("RENAME", 6, 30, 133);
+        lcd.setForeColor(kThemeLine);
+        lcd.drawHLine(30, 177, 900);
+        char text[64], file[24];
+        const Layer& L = layerLibrary[renDrum];
+        if (L.samplePlay && (L.sampleLoaded >= 0)) chop_padName(renDrum, file, sizeof(file)); else snprintf(file, sizeof(file), "-");
+        snprintf(text, sizeof(text), "ON THE CARD: %s - NOT RENAMED", file);
+        lcd.setFont(FONT_07x09);
+        lcd.setForeColor(kThemeHeader);
+        lcd.setAlignment(RIGHT);
+        lcd.drawText(text, strlen(text), 930, 137);
+        lcd.setAlignment(LEFT);
+        lcd.drawText("KNOB 2", 6, 30, 304);
+        // the pads' letters
+        for (uint8_t p = 0; p < kLayerLibrarySize; p++) {
+            const uint16_t x = (uint16_t)(30 + p * 90);
+            lcd.setForeColor(kThemeLine);
+            lcd.drawRect(x, 338, 86, 30);
+            char a[8], b[16];
+            snprintf(a, sizeof(a), "PAD %u", p + 1);
+            if (p == 8) snprintf(b, sizeof(b), "Y Z _");
+            else if (p == 9) snprintf(b, sizeof(b), "0-9 - .");
+            else snprintf(b, sizeof(b), "%c %c %c", kRenamePads[p][0], kRenamePads[p][1], kRenamePads[p][2]);
+            lcd.setAlignment(CENTER);
+            lcd.setForeColor(kThemeHeader);
+            lcd.drawText(a, strlen(a), x + 43, 342);
+            lcd.setForeColor(kThemeInk);
+            lcd.drawText(b, strlen(b), x + 43, 354);
+            lcd.setAlignment(LEFT);
+        }
+        static const char* const tips[] = {"KNOB 1 / LEFT / RIGHT: MOVE", "KNOB 2 / PADS: LETTER", "CLEAR: DELETE", "ADD + CLEAR: CLEAR ALL", "CENTER: SAVE", "MIXER: CANCEL"};
+        page_drawTips(tips, 6, 400);
+        renKnobsDrawn = false;
+        lit = -2;
+    }
+    if (!renKnobsDrawn) { lcd.setProtect(false); rename_drawKnobs(true); lcd.setProtect(true, kPageX, kPageY, kPageWidth, kPageHeight); renKnobsDrawn = true; }
+    else { lcd.setProtect(false); rename_drawKnobs(false); lcd.setProtect(true, kPageX, kPageY, kPageWidth, kPageHeight); }
+    char sum[16];
+    snprintf(sum, sizeof(sum), "DRUM %02u", renDrum + 1);
+    page_drawSummary(sum, (uint8_t)strlen(sum), kThemeAmber);
+    // the ten boxes
+    const uint16_t bw = 64, bh = 72, gap = 8, x0 = (uint16_t)((960 - (10 * bw + 9 * gap)) / 2), y0 = 196;
+    for (uint8_t i = 0; i < 10; i++) {
+        const uint16_t x = (uint16_t)(x0 + i * (bw + gap));
+        const bool sel = (i == renCur);
+        const RGB16Color fill = sel ? page_mix(BLACK, kThemeAmber, 0.18f) : page_mix(BLACK, kThemeLine, 0.18f);
+        lcd.setForeColor(fill);
+        lcd.fillRect(x, y0, bw, bh);
+        lcd.setForeColor(sel ? kThemeAmber : kThemeLine);
+        lcd.drawRect(x, y0, bw, bh);
+        if (sel) lcd.drawRect(x + 1, y0 + 1, bw - 2, bh - 2);
+        lcd.setBackColor(fill);
+        if (renBuf[i] != ' ') {
+            char c[2] = {renBuf[i], 0};
+            lcd.setFont(FONT_14x18);
+            lcd.setAlignment(CENTER);
+            lcd.setForeColor(sel ? WHITE : kThemeInk);
+            lcd.drawText(c, 1, x + bw / 2, y0 + 27);
+        } else {
+            lcd.setForeColor(kThemeMid);
+            lcd.drawHLine(x + 18, y0 + 52, bw - 36);
+        }
+        lcd.setBackColor(BLACK);
+        char n[4];
+        snprintf(n, sizeof(n), "%u", i + 1);
+        lcd.setFont(FONT_07x09);
+        lcd.setAlignment(CENTER);
+        lcd.setForeColor(kThemeHeader);
+        lcd.drawText(n, strlen(n), x + bw / 2, y0 + bh + 6);
+    }
+    // knob 2's letter wheel
+    const char* at = strchr(kRenameChars, renBuf[renCur]);
+    const int16_t ci = at ? (int16_t)(at - kRenameChars) : 0;
+    lcd.clearRect(240, 292, 480, 30);
+    for (int8_t k = -6; k <= 6; k++) {
+        char c = kRenameChars[(ci + k + kRenameCharCount) % kRenameCharCount];
+        char t[2] = {(c == ' ') ? '_' : c, 0};
+        const uint16_t x = (uint16_t)(480 + k * 34);
+        lcd.setAlignment(CENTER);
+        if (k == 0) {
+            lcd.setForeColor(kThemeAmber);
+            lcd.fillRect(x - 15, 294, 30, 26);
+            lcd.setBackColor(kThemeAmber);
+            lcd.setFont(FONT_14x18);
+            lcd.setForeColor(BLACK);
+            lcd.drawText(t, 1, x, 298);
+            lcd.setBackColor(BLACK);
+        } else {
+            lcd.setFont(FONT_10x14);
+            lcd.setForeColor(((k > -4) && (k < 4)) ? kThemeInk : kThemeMid);
+            lcd.drawText(t, 1, x, 300);
+        }
+    }
+    // the pad of the letter under the cursor
+    int8_t now = -1;
+    for (uint8_t p = 0; p < kLayerLibrarySize; p++) if ((renBuf[renCur] != ' ') ? (strchr(kRenamePads[p], renBuf[renCur]) != nullptr) : (p == 8)) { now = (int8_t)p; break; }
+    if (now != lit) {
+        for (int8_t p : {lit, now}) {
+            if ((p < 0) || (p >= kLayerLibrarySize)) continue;
+            const uint16_t x = (uint16_t)(30 + p * 90);
+            lcd.setForeColor((p == now) ? kThemeAccent : kThemeLine);
+            lcd.drawRect(x, 338, 86, 30);
+        }
+        lit = now;
+    }
+    lcd.setAlignment(LEFT);
 }
 #pragma GCC pop_options
 
@@ -28853,6 +29179,7 @@ void Controller::bank_sidecarName(char* out_, size_t n_, bool kit_, uint8_t num_
 void Controller::bank_saveSidecar(bool kit_, uint8_t num_) {
     /// @brief Banks B-D of every pad (sample + its settings) next to the project / drumkit file.
     synth_save(kit_, num_);   // custom: SYNTH settings (.rws)
+    names_save(kit_, num_);   // custom: drum names (.rwn)
     char path[64];
     bank_sidecarName(path, sizeof(path), kit_, num_);
     bool any = false;
@@ -28924,6 +29251,7 @@ void Controller::bank_loadSidecar(bool kit_, uint8_t num_) {
     gMainStep = 106;   // custom: crash / stuck screen
     mute_afterLoad();  // custom: per-bank mutes
     synth_load(kit_, num_);   // custom: SYNTH settings (.rws)
+    names_load(kit_, num_);   // custom: drum names (.rwn)
     /// @brief After a project / drumkit loaded (bank A): banks B-D from the file next to it.
     char path[64];
     bank_sidecarName(path, sizeof(path), kit_, num_);

@@ -794,6 +794,24 @@ class Controller {
     void kit_drawKnobs(bool full_);
     void page_drawKit();
     void voices_stepLayer(uint8_t l_, int8_t dir_);
+    // custom: RENAME
+    char renBuf[11] = {0};
+    uint8_t renCur = 0, renDrum = 0, renPad = 0xFF, renTap = 0;
+    bool renTyped = false, renKnobsDrawn = false;
+    uint32_t renTick = 0;
+    uint16_t name_tag(uint8_t l_);
+    bool name_get(uint8_t l_, char* out_);
+    void name_put(uint8_t l_, const char* in_);
+    void names_save(bool kit_, uint8_t num_);
+    void names_load(bool kit_, uint8_t num_);
+    void rename_open(uint8_t l_);
+    void rename_close(bool keep_);
+    void rename_setChar(char c_);
+    void rename_knob(uint8_t k_, int8_t step_);
+    void rename_pad(uint8_t pad_);
+    bool rename_key(uint8_t key_);
+    void rename_drawKnobs(bool full_);
+    void page_drawRename();
     volatile uint8_t liSide = 0;                 // custom: Line In - 0 L + R (mono), 1 LEFT only, 2 RIGHT only, 3 RESAMPLE (the Drumboy's own output)
     bool resampPlay = false;                     // custom: RESAMPLE started the song (STOP ends the take)
     void echo_knob(uint8_t k_, int8_t step_);
