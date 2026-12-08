@@ -11756,7 +11756,7 @@ void Controller::page_drawFilter(uint8_t filterNum_) {
 
     // ---- 2. layout: log frequency across, dB up
     const uint16_t gx = 80, gw = 790;
-    const uint16_t gTop = 190, gBot = 400;          // +24 dB .. -36 dB
+    const uint16_t gTop = 190, gBot = 392;          // +24 dB .. -36 dB (custom: 400 -> 392, the scale clears the tips)
     const float dbTop = 24.0f, dbBot = -36.0f;
     const float pxPerDb = (gBot - gTop) / (dbTop - dbBot);
     auto dbToY = [&](float db) -> int16_t {
@@ -11902,7 +11902,7 @@ void Controller::page_drawEq() {
     const RGB16Color label = kThemeHeader;
 
     const uint16_t gx = 80, gw = 790;
-    const uint16_t gTop = 190, gBot = 400;
+    const uint16_t gTop = 190, gBot = 392;   // custom: 400 -> 392, the scale clears the tips
     const float dbTop = 24.0f, dbBot = -24.0f;
     const float pxPerDb = (gBot - gTop) / (dbTop - dbBot);
     auto dbToY = [&](float db) -> int16_t {
@@ -12065,7 +12065,7 @@ void Controller::page_drawEffect(uint8_t effectNum_) {
     const RGB16Color ink = on ? kThemeInk : kThemeMid;
     const RGB16Color accent = on ? kThemeAccent : kThemeLine;
     const RGB16Color label = kThemeHeader;
-    const uint16_t gx = 80, gw = 790, gTop = 190, gBot = 400;
+    const uint16_t gx = 80, gw = 790, gTop = 190, gBot = 392;   // custom: 400 -> 392, the scale clears the tips
     const uint16_t gh = gBot - gTop;
 
     // (in spare SDRAM: internal RAM is full)
