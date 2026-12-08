@@ -9901,6 +9901,17 @@ void Controller::main_stripTick() {
     static uint32_t t = 0;
     if ((HAL_GetTick() - t) < kMainFrameMs) return;
     t = HAL_GetTick();
+    {   // the orange window (the 2 bars the main screen shows) follows the playhead as it does there
+        const uint32_t song = songInterval ? songInterval : kMeasureInterval;
+        const uint32_t twoBars = (uint32_t)barInterval * 2;
+        const uint32_t viewLen = (song <= twoBars) ? song : twoBars;
+        if (playActive && viewLen) {
+            uint32_t viewStart = (playInterval / viewLen) * viewLen;
+            if (viewStart >= song) viewStart = 0;
+            mainViewStart = viewStart;
+            mainViewLen = viewLen;
+        }
+    }
     uint32_t sig = songInterval ^ ((uint32_t)activeSongBank << 28) ^ mainViewStart ^ (mainViewLen << 3);
     for (uint8_t l = 0; l < kLayerLibrarySize; l++) {
         const Bank& bank = layerLibrary[l].bankLibrary[activeSongBank];
