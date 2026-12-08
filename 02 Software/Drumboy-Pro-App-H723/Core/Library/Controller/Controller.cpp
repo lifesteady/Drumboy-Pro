@@ -21714,7 +21714,7 @@ void Controller::rename_drawKnobs(bool full_) {
     lcd_setMenuDataState(WHITE);
     char t[24], v[16];
     snprintf(v, sizeof(v), "%u OF 10", renCur + 1); snprintf(t, sizeof(t), "%13s", v); lcd.drawText(t, 13, kMenuDataX[0], kMenuDataY[0]);
-    snprintf(v, sizeof(v), "%c", (renBuf[renCur] == ' ') ? '_' : renBuf[renCur]); snprintf(t, sizeof(t), "%13s", v); lcd.drawText(t, 13, kMenuDataX[1], kMenuDataY[1]);
+    snprintf(v, sizeof(v), "%c ", (renBuf[renCur] == ' ') ? '_' : renBuf[renCur]); snprintf(t, sizeof(t), "%13s", v); lcd.drawText(t, 13, kMenuDataX[1], kMenuDataY[1]);   // one place in from the edge: a W's right side was cut off
     snprintf(v, sizeof(v), "%02u", renDrum + 1); snprintf(t, sizeof(t), "%13s", v); lcd.drawText(t, 13, kMenuDataX[7], kMenuDataY[7]);
 }
 
