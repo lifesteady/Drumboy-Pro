@@ -572,6 +572,9 @@ class Controller {
     void main_drawStripColumn(uint16_t col_);
     void main_drawLabels(uint8_t lane_);
     void main_drawTransport();
+    void main_drawStrip();     // custom
+    void main_stripTick();     // custom: the strip on every page
+    uint32_t stripSig = 0;     // custom: hits / window signature for main_stripTick
     uint32_t main_laneKey(uint8_t lane_);
     void page_close(bool toStock_);
     uint16_t groove_swingDelay(uint8_t layerNum_, uint16_t interval_);

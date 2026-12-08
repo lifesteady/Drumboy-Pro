@@ -9682,6 +9682,12 @@ void Controller::main_drawTransport() {
         lcd.drawText(text, strlen(text), 140, cy + 4);
         lcd.setSpacing(1);
     }
+    main_drawStrip();
+}
+
+void Controller::main_drawStrip() {
+    /// @brief Custom: the song overview strip under the knobs (hits of every lane + the playhead).
+    /// Split out of main_drawTransport so every page keeps it moving (main_stripTick).
     // overview strip (whole song): cached hit bits per column; full redraw only when hits/window change
     const int32_t px = songInterval ? (int32_t)(((uint64_t)playInterval * kMainGridW) / songInterval) : -10;   // custom: also when stopped
     if (stripDirty) {
@@ -9883,10 +9889,29 @@ void Controller::main_update() {
     if (!kMainView) return;
     if (alertFlag) return;
     if (page == PAGE_NONE) { page_open(PAGE_MAIN); return; }
-    if (page != PAGE_MAIN) return;
+    if (page != PAGE_MAIN) { main_stripTick(); return; }   // custom: the strip moves on every page
     if ((HAL_GetTick() - mainLastTick) < kMainFrameMs) return;
     mainLastTick = HAL_GetTick();
     page_draw();
+}
+
+void Controller::main_stripTick() {
+    /// @brief Custom: on pages other than the main screen, keep the song overview strip (under the
+    /// knobs, outside the page) live: the playhead moves, and hits added / moved / cleared show.
+    static uint32_t t = 0;
+    if ((HAL_GetTick() - t) < kMainFrameMs) return;
+    t = HAL_GetTick();
+    uint32_t sig = songInterval ^ ((uint32_t)activeSongBank << 28) ^ mainViewStart ^ (mainViewLen << 3);
+    for (uint8_t l = 0; l < kLayerLibrarySize; l++) {
+        const Bank& bank = layerLibrary[l].bankLibrary[activeSongBank];
+        sig = sig * 31u + (uint32_t)(bank.lastActiveBeatNum + 2);
+        for (int16_t j = 0; j <= bank.lastActiveBeatNum; j++) sig = sig * 31u + bank.beatLibrary[j].getStartInterval();
+    }
+    static uint8_t lastPage = 0xFF;
+    if ((sig != stripSig) || (page != lastPage)) { stripSig = sig; stripDirty = true; lastPage = page; }   // a new page: draw it whole once
+    lcd.setProtect(false);
+    main_drawStrip();
+    if (page != PAGE_NONE) lcd.setProtect(true, kPageX, kPageY, kPageWidth, kPageHeight);
 }
 
 ////////////////////////////////////////////////////////////////////////////////
