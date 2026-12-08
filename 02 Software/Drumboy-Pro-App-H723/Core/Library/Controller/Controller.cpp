@@ -21781,11 +21781,11 @@ void Controller::page_drawRename() {
         if (sel) lcd.drawRect(x + 1, y0 + 1, bw - 2, bh - 2);
         lcd.setBackColor(fill);
         if (renBuf[i] != ' ') {
-            char c[2] = {renBuf[i], 0};
+            char c[4] = {' ', renBuf[i], ' ', 0};   // padded: the smooth font's W, M, Q are wider than one cell
             lcd.setFont(FONT_14x18);
             lcd.setAlignment(CENTER);
             lcd.setForeColor(sel ? WHITE : kThemeInk);
-            lcd.drawText(c, 1, x + bw / 2, y0 + 27);
+            lcd.drawText(c, 3, x + bw / 2, y0 + 27);
         } else {
             lcd.setForeColor(kThemeMid);
             lcd.drawHLine(x + 18, y0 + 52, bw - 36);
@@ -21802,23 +21802,23 @@ void Controller::page_drawRename() {
     const char* at = strchr(kRenameChars, renBuf[renCur]);
     const int16_t ci = at ? (int16_t)(at - kRenameChars) : 0;
     lcd.clearRect(240, 292, 480, 30);
-    for (int8_t k = -6; k <= 6; k++) {
+    for (int8_t k = -4; k <= 4; k++) {   // padded letters (see the boxes), so 9 of them, 48 apart
         char c = kRenameChars[(ci + k + kRenameCharCount) % kRenameCharCount];
-        char t[2] = {(c == ' ') ? '_' : c, 0};
-        const uint16_t x = (uint16_t)(480 + k * 34);
+        char t[4] = {' ', (c == ' ') ? '_' : c, ' ', 0};
+        const uint16_t x = (uint16_t)(480 + k * 48);
         lcd.setAlignment(CENTER);
         if (k == 0) {
             lcd.setForeColor(kThemeAmber);
-            lcd.fillRect(x - 15, 294, 30, 26);
+            lcd.fillRect(x - 23, 294, 46, 26);
             lcd.setBackColor(kThemeAmber);
             lcd.setFont(FONT_14x18);
             lcd.setForeColor(BLACK);
-            lcd.drawText(t, 1, x, 298);
+            lcd.drawText(t, 3, x, 298);
             lcd.setBackColor(BLACK);
         } else {
             lcd.setFont(FONT_10x14);
-            lcd.setForeColor(((k > -4) && (k < 4)) ? kThemeInk : kThemeMid);
-            lcd.drawText(t, 1, x, 300);
+            lcd.setForeColor(((k > -3) && (k < 3)) ? kThemeInk : kThemeMid);
+            lcd.drawText(t, 3, x, 300);
         }
     }
     // the pad of the letter under the cursor
