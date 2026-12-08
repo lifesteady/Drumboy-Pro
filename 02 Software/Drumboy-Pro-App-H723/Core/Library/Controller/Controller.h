@@ -608,6 +608,13 @@ class Controller {
     // custom: Chop page (slice a take onto pads)
     void chop_begin(const char* base_, uint8_t firstPad_);
     bool chop_loadLayer(uint8_t layerNum_);
+    bool chop_loadFile(const char* path_, uint32_t sRate, uint16_t nch_, uint16_t bits_, uint32_t dataStart_, uint32_t dataSize_, uint8_t layerNum_, const char* base_);   // custom
+    // custom: RE-CHOP (editable chops)
+    bool chopRe = false;
+    uint8_t chopReLayer = 0;
+    void chop_writeInfo(const char* wavPath_, uint32_t start_, uint32_t end_);
+    bool chop_reOpen(uint8_t layerNum_);
+    void chop_reApply();
     bool chop_key(uint8_t key_);
     void chop_pad(uint8_t pad_);
     void chop_knob(uint8_t which_, int8_t step_);

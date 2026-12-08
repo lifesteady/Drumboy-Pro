@@ -5900,7 +5900,7 @@ void Controller::page_drawSummary(const char* text_, uint8_t accentChars_, RGB16
 void Controller::page_open(PageView page_) {
     /// @brief Shows a full-screen page over the song grid and protects it from background drawing.
     if (page_ == PAGE_NONE) return;
-    if ((page == PAGE_CHOP) && (page_ != PAGE_CHOP)) { chopActive = false; chopPlay = false; }   // custom: leaving Chop frees the undo region
+    if ((page == PAGE_CHOP) && (page_ != PAGE_CHOP)) { chopActive = false; chopPlay = false; chopRe = false; }   // custom: leaving Chop frees the undo region
     const bool fromStock = (page == PAGE_NONE);
     page = page_;
     pageFullRedraw = true;
@@ -5943,7 +5943,7 @@ void Controller::page_close(bool toStock_) {
     const bool wasChop = (page == PAGE_CHOP);
     const bool wasSp = (page == PAGE_SP) || (page == PAGE_SYNTH);   // custom: the SYNTH page took the knob boxes too
     const bool wasKit = (page == PAGE_KIT) || (page == PAGE_RENAME);   // custom: KIT table / RENAME took the knob boxes
-    if (wasChop) { chopActive = false; chopPlay = false; }   // custom: leaving Chop frees the undo region
+    if (wasChop) { chopActive = false; chopPlay = false; chopRe = false; }   // custom: leaving Chop frees the undo region
     page = PAGE_NONE;
     if (wasKit && (menu == METRO_MENU)) {   // custom: the metronome's own boxes back
         lcd.setProtect(false);
@@ -7179,6 +7179,7 @@ void Controller::chop_begin(const char* base_, uint8_t firstPad_) {
     chopEqualIdx = 0;
     chopGroup = 0;
     chopFromTake = false;
+    chopRe = false;   // custom
     for (uint8_t k = 0; k < kChopMaxSlices; k++) { chopPadOf[k] = -1; chopSavedIdx[k] = -1; }
     chopFirstPad = (firstPad_ < kLayerLibrarySize) ? firstPad_ : 0;
     chopStep = 0; chopTrimFocus = 0; chopTarget = -1; chopFitTempo = 0; chopMsg[0] = 0;
@@ -7191,13 +7192,29 @@ bool Controller::chop_loadLayer(uint8_t layerNum_) {
     /// @brief ADD + REC on the Sample page: the drum's sample file, read from the SD card in full
     /// (up to 30 s, not just the 5.4 s a pad holds), into the chop buffer. Cue markers in the
     /// file (from a DAW, or a REX loop exported to WAV) become the slices.
+    /// Custom: a chop placed by the editor reopens its whole take instead, its edges marked (RE-CHOP).
     Layer& layer = layerLibrary[layerNum_];
     if ((layer.sampleLoaded < 0) || (layer.sampleLoadedData.fileName[0] == 0)) return false;
+    if (chop_reOpen(layerNum_)) return true;
     const WavData& wav = layer.wavLoadedData;
-    const uint32_t sRate = wav.fmt_chunk.sampleRate;
+    char base[24];
+    strncpy(base, layer.sampleLoadedData.nameLong, sizeof(base) - 1);
+    base[sizeof(base) - 1] = 0;
+    char* dot = strrchr(base, '.');
+    if (dot) *dot = 0;
+    base[14] = 0;   // room for _nn.wav and a letter
+    if (!chop_loadFile(layer.sampleLoadedData.fileName, wav.fmt_chunk.sampleRate, wav.fmt_chunk.nbrChannels, wav.fmt_chunk.bitPerSample,
+                       wav.data_chunk.chunkStartByte + 8, wav.data_chunk.chunkSize, layerNum_, base)) return false;
+    strncpy(chopTakePath, layer.sampleLoadedData.fileName, sizeof(chopTakePath) - 1);   // custom: the source, for the chops' records
+    chopTakePath[sizeof(chopTakePath) - 1] = 0;
+    return true;
+}
+
+bool Controller::chop_loadFile(const char* path_, uint32_t sRate, uint16_t nch_, uint16_t bits_, uint32_t dataStart_, uint32_t dataSize_, uint8_t layerNum_, const char* base_) {
+    /// @brief Custom: any WAV (format given) read in full into the chop buffer, cue markers as slices.
     const uint8_t coefSamplerate = (sRate >= 176400) ? 4 : (sRate >= 88200 ? 2 : 1);
-    const uint8_t coefChannel = (wav.fmt_chunk.nbrChannels == 2) ? 2 : 1;
-    const uint8_t coefBps = (uint8_t)(wav.fmt_chunk.bitPerSample / 8);
+    const uint8_t coefChannel = (nch_ == 2) ? 2 : 1;
+    const uint8_t coefBps = (uint8_t)(bits_ / 8);
     if ((coefBps < 1) || (coefBps > 4) || (sRate == 0)) return false;
     const uint32_t offsetSize = coefSamplerate * coefChannel * coefBps;
     uint16_t writeCount = 1;
@@ -7221,9 +7238,9 @@ bool Controller::chop_loadLayer(uint8_t layerNum_) {
     bool ok = false;
     uint32_t cue[kChopMaxSlices];
     uint8_t nCue = 0;
-    if ((f_open(&sd.file, layer.sampleLoadedData.fileName, FA_READ) == FR_OK) && (f_lseek(&sd.file, wav.data_chunk.chunkStartByte + 8) == FR_OK)) {
-        const uint32_t onDisk = f_size(&sd.file) - (wav.data_chunk.chunkStartByte + 8);
-        const uint32_t total = (wav.data_chunk.chunkSize <= onDisk) ? wav.data_chunk.chunkSize : onDisk;
+    if ((f_open(&sd.file, path_, FA_READ) == FR_OK) && (f_lseek(&sd.file, dataStart_) == FR_OK)) {
+        const uint32_t onDisk = f_size(&sd.file) - dataStart_;
+        const uint32_t total = (dataSize_ <= onDisk) ? dataSize_ : onDisk;
         uint32_t done = 0;
         ok = true;
         while ((done < total) && (outCount < kSampMaxLength)) {
@@ -7283,13 +7300,7 @@ bool Controller::chop_loadLayer(uint8_t layerNum_) {
     chopPeak = (float)peak / 32767.0f;
     chopGain = (0.89f * 32767.0f) / (float)peak;
     if (chopGain > 16.0f) chopGain = 16.0f;
-    char base[24];
-    strncpy(base, layer.sampleLoadedData.nameLong, sizeof(base) - 1);
-    base[sizeof(base) - 1] = 0;
-    char* dot = strrchr(base, '.');
-    if (dot) *dot = 0;
-    base[14] = 0;   // room for _nn.wav and a letter
-    chop_begin(base, layerNum_);
+    chop_begin(base_, layerNum_);
     if (nCue > 0) {   // slices from the file's markers
         for (uint8_t q = 1; q < nCue; q++)
             for (uint8_t r = q; (r > 0) && (cue[r] < cue[r - 1]); r--) { const uint32_t t = cue[r]; cue[r] = cue[r - 1]; cue[r - 1] = t; }
@@ -7303,6 +7314,152 @@ bool Controller::chop_loadLayer(uint8_t layerNum_) {
 
 uint32_t Controller::chop_sliceEnd(uint8_t i_) {
     return ((uint8_t)(i_ + 1) < chopN) ? chopMark[i_ + 1] : chopEnd;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Custom: RE-CHOP (editable chops). Each chop the editor puts on a pad gets a record next to it,
+// NAME.rwc: the take it came from, where in it, and how it was cut (release, low / high cut,
+// level). Opening the editor on that drum (LAYER INST or ADD + REC on the Sample page) reopens
+// the whole take with the chop's start and end, which move freely (over the neighbours too).
+// CENTER writes the chop again and every drum playing it reloads. If the take is gone or was
+// trimmed since (its length differs), the chop opens as a sample of its own, as before.
+// ---------------------------------------------------------------------------------------------
+struct ChopInfo {
+    char magic[4];       // "RWC1"
+    char src[64];        // the take
+    uint32_t start, end, srcLen;
+    uint8_t release, lowCut, highCut, spare;
+    float gain;
+};
+
+static void chop_infoPath(const char* wav_, char* out_, size_t n_) {
+    snprintf(out_, n_, "%s", wav_);
+    char* dot = strrchr(out_, '.');
+    if (dot && (strlen(dot) == 4)) strcpy(dot, ".rwc");
+}
+
+void Controller::chop_writeInfo(const char* wavPath_, uint32_t start_, uint32_t end_) {
+    if (chopTakePath[0] == 0) return;
+    ChopInfo ci;
+    memset(&ci, 0, sizeof(ci));
+    memcpy(ci.magic, "RWC1", 4);
+    strncpy(ci.src, chopTakePath, sizeof(ci.src) - 1);
+    ci.start = start_; ci.end = end_; ci.srcLen = chopLen;
+    ci.release = chopRelease; ci.lowCut = chopLowCut; ci.highCut = chopHighCut;
+    ci.gain = chopGain;
+    char path[96];
+    chop_infoPath(wavPath_, path, sizeof(path));
+    f_close(&sd.file);
+    if (f_open(&sd.file, path, FA_WRITE | FA_CREATE_ALWAYS) != FR_OK) return;
+    f_write(&sd.file, &ci, sizeof(ci), &sd.byteswritten);
+    f_close(&sd.file);
+}
+
+static bool chop_wavFormat(FIL* f_, uint32_t& rate_, uint16_t& nch_, uint16_t& bits_, uint32_t& dataStart_, uint32_t& dataSize_) {
+    /// @brief Walks a WAV's chunks for its format and where its samples are.
+    uint8_t h[24];
+    UINT br = 0;
+    if ((f_lseek(f_, 0) != FR_OK) || (f_read(f_, h, 12, &br) != FR_OK) || (br < 12) || (memcmp(h, "RIFF", 4) != 0) || (memcmp(h + 8, "WAVE", 4) != 0)) return false;
+    uint32_t pos = 12;
+    bool fmt = false;
+    const uint32_t fsz = f_size(f_);
+    for (uint8_t guard = 0; (guard < 64) && (pos + 8 <= fsz); guard++) {
+        if ((f_lseek(f_, pos) != FR_OK) || (f_read(f_, h, 8, &br) != FR_OK) || (br < 8)) return false;
+        const uint32_t size = h[4] | (h[5] << 8) | (h[6] << 16) | ((uint32_t)h[7] << 24);
+        if (memcmp(h, "fmt ", 4) == 0) {
+            if ((f_read(f_, h, 16, &br) != FR_OK) || (br < 16)) return false;
+            nch_ = (uint16_t)(h[2] | (h[3] << 8));
+            rate_ = h[4] | (h[5] << 8) | (h[6] << 16) | ((uint32_t)h[7] << 24);
+            bits_ = (uint16_t)(h[14] | (h[15] << 8));
+            fmt = true;
+        } else if (memcmp(h, "data", 4) == 0) {
+            dataStart_ = pos + 8;
+            dataSize_ = size;
+            return fmt;
+        }
+        pos += 8 + size + (size & 1);
+    }
+    return false;
+}
+
+bool Controller::chop_reOpen(uint8_t layerNum_) {
+    /// @brief The drum's sample is a chop with a record: open its take, the chop's edges set.
+    Layer& layer = layerLibrary[layerNum_];
+    char path[96];
+    chop_infoPath(layer.sampleLoadedData.fileName, path, sizeof(path));
+    ChopInfo ci;
+    f_close(&sd.file);
+    if (f_open(&sd.file, path, FA_READ) != FR_OK) return false;
+    UINT br = 0;
+    const bool got = (f_read(&sd.file, &ci, sizeof(ci), &br) == FR_OK) && (br == sizeof(ci)) && (memcmp(ci.magic, "RWC1", 4) == 0);
+    f_close(&sd.file);
+    if (!got) return false;
+    ci.src[sizeof(ci.src) - 1] = 0;
+    uint32_t rate = 0, dataStart = 0, dataSize = 0;
+    uint16_t nch = 0, bits = 0;
+    if (f_open(&sd.file, ci.src, FA_READ) != FR_OK) { undo_showText("NOSRC"); return false; }   // the take is gone
+    const bool fmtOk = chop_wavFormat(&sd.file, rate, nch, bits, dataStart, dataSize);
+    f_close(&sd.file);
+    if (!fmtOk) return false;
+    char base[24];
+    const char* slash = strrchr(ci.src, '/');
+    strncpy(base, slash ? slash + 1 : ci.src, sizeof(base) - 1);
+    base[sizeof(base) - 1] = 0;
+    char* dot = strrchr(base, '.');
+    if (dot) *dot = 0;
+    base[14] = 0;
+    if (!chop_loadFile(ci.src, rate, nch, bits, dataStart, dataSize, layerNum_, base)) return false;
+    if ((chopLen != ci.srcLen) || (ci.end > chopLen) || (ci.start + 64 > ci.end)) {   // the take changed since: as before
+        chopActive = false;
+        undo_showText("CHNGD");
+        return false;
+    }
+    strncpy(chopTakePath, ci.src, sizeof(chopTakePath) - 1);
+    chopTakePath[sizeof(chopTakePath) - 1] = 0;
+    chopN = 1;
+    chopMark[0] = ci.start;
+    chopEnd = ci.end;
+    chopSel = 0;
+    chopStep = 0;
+    chopTrimFocus = 0;
+    chopRelease = (uint8_t)(ci.release % kChopReleaseCount);
+    chopLowCut = (uint8_t)(ci.lowCut % 14);
+    chopHighCut = (uint8_t)(ci.highCut % 12);
+    chop_cutSetup();
+    if ((ci.gain > 0.0f) && (ci.gain <= 16.0f)) chopGain = ci.gain;
+    chopRe = true;
+    chopReLayer = layerNum_;
+    undo_showText("EDIT ");
+    return true;
+}
+
+void Controller::chop_reApply() {
+    /// @brief CENTER while re-chopping: the chop written again from its new start / end, and every
+    /// drum playing that file loads it again.
+    char wav[96];
+    snprintf(wav, sizeof(wav), "%s", layerLibrary[chopReLayer].sampleLoadedData.fileName);
+    if ((wav[0] == 0) || (chopEnd <= chopMark[0] + 64)) { undo_showText("ERROR"); return; }
+    chopPlay = false;
+    uint32_t n = chopEnd - chopMark[0];
+    if (n > kSampleSize - 64) n = kSampleSize - 64;
+    keyboard_disable();
+    writeCut = true;
+    writeFadeOut = (uint32_t)kChopReleaseMs[chopRelease % kChopReleaseCount] * 441u / 10u;
+    if (writeFadeOut > n / 2) writeFadeOut = n / 2;
+    const bool ok = sampling_writeWav(wav, sampBuf() + chopMark[0], n, chopGain);
+    writeCut = false;
+    writeFadeOut = 0;
+    if (ok) chop_writeInfo(wav, chopMark[0], chopMark[0] + n);
+    keyboard_enable();
+    if (!ok) { undo_showText("ERROR"); return; }
+    for (uint8_t l = 0; l < kLayerLibrarySize; l++) {   // everyone playing it hears the new cut
+        Layer& L = layerLibrary[l];
+        if ((L.sampleLoaded < 0) || (strcmp(L.sampleLoadedData.fileName, wav) != 0)) continue;
+        memset(L.sampleLoadedData.fileName, 0, sizeof(L.sampleLoadedData.fileName));
+        layerInst_setSampleLoaded(l);
+    }
+    undo_showText("SAVED");
+    page_markDirty(PAGE_CHOP);
 }
 
 void Controller::chop_view(uint32_t& start_, uint32_t& len_) {
@@ -7335,6 +7492,13 @@ static uint32_t chop_zeroCross(uint32_t from_, int8_t dir_, uint32_t lo_, uint32
 bool Controller::chop_key(uint8_t key_) {
     /// @brief Left keypad in the sample editor (TRIM / CHOP / PADS). Returns true when the key was used here.
     const bool add = keyboard.shiftKeyPress;
+    if (chopRe) {   // custom: RE-CHOP - CENTER saves the chop; nothing may cut or delete the take
+        switch (key_) {
+            case KEY_CENTER: chop_reApply(); return true;
+            case KEY_CLEAR: case KEY_PASTE: case KEY_COPY: undo_showText("NO   "); return true;
+            default: break;
+        }
+    }
     switch (key_) {
         case KEY_ADD: keyboard.shiftKeyPress = true; return true;   // modifier only
         case KEY_LEFT:
@@ -7431,7 +7595,10 @@ void Controller::chop_drawHints() {
          {"ADD + LEFT: CLEAR MARKERS", "ADD + REC: PLAY ONLY", "PADS: AUDITION", "ADD + FINE: ZERO CROSSING", "ADD + UP/DOWN: HEIGHT", "ADD + RIGHT: LOOP SEAM"}},
         {{"EMPTY PAD: ASSIGN", "ASSIGNED PAD: AUDITION", "CLEAR: UNASSIGN", "PASTE: AUTO ASSIGN", nullptr, nullptr},
          {"ADD + PASTE: ASSIGN ALL TO ONE PAD", "ADD + COPY: DELETE TAKE", nullptr, nullptr, nullptr, nullptr}}};
-    const char* const* row = kTips[chopStep % 3][sh ? 1 : 0];
+    static const char* const kReTips[2][6] = {   // custom: RE-CHOP
+        {"CENTER: SAVE THE CHOP", "REC: PLAY", "LEFT / RIGHT: START OR END", "LAYER INST: CLOSE, NOT SAVED", nullptr, nullptr},
+        {"ADD + FINE: ZERO CROSSING", "ADD + UP/DOWN: HEIGHT", "ADD + RIGHT: LOOP SEAM", nullptr, nullptr, nullptr}};
+    const char* const* row = chopRe ? kReTips[sh ? 1 : 0] : kTips[chopStep % 3][sh ? 1 : 0];
     uint8_t n = 0;
     while ((n < 6) && row[n]) n++;
     page_drawTips(row, n);
@@ -7661,6 +7828,18 @@ void Controller::chop_knob(uint8_t which_, int8_t step_) {
         if (v > (int32_t)chopLen) v = (int32_t)chopLen;
         chopEnd = (uint32_t)v;
     };
+    if (chopRe && (which_ == 7)) return;   // custom: RE-CHOP stays on TRIM
+    if (chopRe && (chopStep == 0) && (which_ == 4)) {   // custom: RE-CHOP - knob 5 is RELEASE (no TRIM: the take stays whole)
+        int16_t v = (int16_t)chopRelease + step_;
+        if (v < 0) v = 0;
+        if (v >= kChopReleaseCount) v = kChopReleaseCount - 1;
+        chopRelease = (uint8_t)v;
+        page_markDirty(PAGE_CHOP);
+        lcd.setProtect(false);
+        lcd_drawChopKnobs(false);
+        lcd.setProtect(true, kPageX, kPageY, kPageWidth, kPageHeight);
+        return;
+    }
     if (which_ == 7) {   // STEP
         int8_t v = (int8_t)chopStep + step_;
         if (v < 0) v = 0;
@@ -7992,6 +8171,7 @@ bool Controller::chop_putSlice(uint8_t i_, uint8_t pad_) {
     const bool ok = sampling_writeWav(path, sampBuf() + s, n, chopGain);
     writeCut = false;
     writeFadeOut = 0;
+    if (ok) chop_writeInfo(path, s, s + n);   // custom: where it came from, so it can be opened again
     keyboard_enable();
     if (!ok) return false;
     int16_t inst = -1, idx = -1;
@@ -8111,6 +8291,14 @@ void Controller::lcd_drawChopKnobs(bool full_) {
         secs4(chopMark[0], t, sizeof(t)); lcd.drawText(t, kMenuDataTextSize, kMenuDataX[1], kMenuDataY[1]);
         secs(chopEnd, t, sizeof(t)); lcd.drawText(t, kMenuDataTextSize, kMenuDataX[2], kMenuDataY[2]);
         secs4(chopEnd, t, sizeof(t)); lcd.drawText(t, kMenuDataTextSize, kMenuDataX[3], kMenuDataY[3]);
+        if (chopRe) {   // custom: RE-CHOP - knob 5 RELEASE, knob 8 says what this is
+            lcd_setMenuHeaderState(CYAN);
+            lcd.drawText("RELEASE     ", 12, kMenuHeaderX[4], kMenuHeaderY[4]);
+            lcd.drawText("EDITING     ", 12, kMenuHeaderX[7], kMenuHeaderY[7]);
+            lcd_setMenuDataState(WHITE);
+            if (kChopReleaseMs[chopRelease % kChopReleaseCount]) { snprintf(t, sizeof(t), "%7u MS", kChopReleaseMs[chopRelease % kChopReleaseCount]); lcd.drawText(t, kMenuDataTextSize, kMenuDataX[4], kMenuDataY[4]); } else put(4, "OFF");
+            snprintf(t, sizeof(t), "%10s", "ONE CHOP"); lcd.drawText(t, kMenuDataTextSize, kMenuDataX[7], kMenuDataY[7]);
+        } else
         if ((chopMark[0] > 0) || (chopEnd < chopLen)) { lcd.drawText("TURN RIGHT TO TRIM", 18, kMenuDataX[4], kMenuDataY[4]); } else lcd.drawText("              DONE", 18, kMenuDataX[4], kMenuDataY[4]);
         auto hz = [&](uint8_t k, uint16_t f) {
             if (!f) { put(k, "OFF"); return; }
@@ -8281,7 +8469,14 @@ void Controller::page_drawChop() {
     lcd.setAlignment(LEFT);
     lcd.setBackColor(BLACK);
     lcd.setForeColor(kThemeAccent);
-    snprintf(text, sizeof(text), "%s  %-30s", kTitle[st], chopBase);
+    if (chopRe) {   // custom: RE-CHOP - the chop's own name
+        char nm[24];
+        snprintf(nm, sizeof(nm), "%s", layerLibrary[chopReLayer].sampleLoadedData.nameLong);
+        char* d = strrchr(nm, '.');
+        if (d) *d = 0;
+        snprintf(text, sizeof(text), "EDIT CHOP  %-25s", nm);
+    }
+    else snprintf(text, sizeof(text), "%s  %-30s", kTitle[st], chopBase);
     lcd.drawText(text, 36, 30, 133);
     {
         static const char* const kTab[3] = {"1 TRIM", "2 CHOP", "3 PADS"};
