@@ -833,7 +833,8 @@ class Controller {
     void page_drawNew();
     uint8_t newSongSel = 0;
     char newSongMsg[48] = "";
-    void page_drawTips(const char* const* tips_, uint8_t n_, uint16_t y_ = 422);
+    static const uint16_t kTipsLastY = 418;   // custom: the lowest a row of tips goes (lower is cut off)
+    void page_drawTips(const char* const* tips_, uint8_t n_, uint16_t y_ = 418);
     uint16_t page_tipsLayout(const char* const* tips_, uint8_t n_, uint16_t* xs_, uint16_t* ys_, uint16_t y_);
     void chop_cutAt(uint32_t at_);
     bool chopHintShift = false;

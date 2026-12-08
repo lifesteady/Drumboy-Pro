@@ -6228,7 +6228,7 @@ void Controller::page_drawRoute() {
     const uint8_t nCol = lanes ? 4 : 7;
     const uint16_t gap = lanes ? 13 : 8;
     const uint16_t cw = (900 - gap * (nCol - 1)) / nCol;
-    const uint16_t top = 186, bot = 418, chip0 = 246, chipStep = 18, chipH = 16;
+    const uint16_t top = 186, bot = 410, chip0 = 246, chipStep = 18, chipH = 16;   // custom: bot 418 -> 410, room for the tips
     const uint8_t maxRows = 8;
     const uint8_t chars = (uint8_t)((cw - 14) / 9);
     char text[112];
@@ -8153,7 +8153,7 @@ void Controller::lcd_drawChopKnobs(bool full_) {
 
 void Controller::chop_drawColumn(uint16_t c_, uint32_t vs_, uint32_t vl_) {
     /// @brief One column of the Chop waveform, built in memory and sent in one go.
-    const uint16_t gx = 30, gw = 900, gTop = 190, gBot = 386, h = gBot - gTop + 1;
+    const uint16_t gx = 30, gw = 900, gTop = 190, gBot = 378, h = gBot - gTop + 1;   // custom: 386 -> 378, room for two rows of tips
     const int16_t mid = (gTop + gBot) / 2 - gTop;
     const float half = (gBot - gTop) / 2.0f - 3.0f;
     static RGB16Color col[200];
@@ -8252,7 +8252,7 @@ void Controller::chop_updateHead() {
 void Controller::page_drawChop() {
     /// @brief Custom sample editor in three steps - TRIM (start / end), CHOP (markers), PADS
     /// (which chop on which pad, its pitch, mute group and envelope). Knob 8 moves between them.
-    const uint16_t gx = 30, gw = 900, gTop = 190, gBot = 386;
+    const uint16_t gx = 30, gw = 900, gTop = 190, gBot = 378;
     char text[112];
     const uint8_t st = chopStep % 3;
     if (pageFullRedraw) {
@@ -8365,7 +8365,7 @@ void Controller::page_drawChop() {
         // message line (replace? / did not fit)
         lcd.setForeColor(kThemeAmber);
         snprintf(text, sizeof(text), "%-99s", chopMsg);   // custom: padded, drawn over the old (no flashing)
-        lcd.drawText(text, 99, 30, 396);
+        lcd.drawText(text, 99, 30, 386);
         // envelope over the chop's waveform (right side)
         const uint16_t ex = 490, ew = 440, ey = 262, eh = 120;
         lcd.setForeColor(kThemeHeader);
@@ -8477,7 +8477,7 @@ void Controller::page_drawChop() {
     {   // custom: padded, drawn over the old (no flashing)
         char line[104];
         snprintf(line, sizeof(line), "%-99s", text);
-        lcd.drawText(line, 99, 30, 396);
+        lcd.drawText(line, 99, 30, 386);
     }
     const uint16_t oy = 182, oh = 4;
     if (chopZoom) {
@@ -8950,7 +8950,7 @@ void Controller::page_drawGroove() {
     lcd.setAlignment(LEFT);
     lcd.setBackColor(BLACK);
     lcd.setForeColor(kThemeAmber);
-    lcd.drawText(row, kPageSummaryChars, 30, 400);
+    lcd.drawText(row, kPageSummaryChars, 30, 382);   // custom: up from 400 (the lane ends at 372), room for the tips
 }
 
 ////////////////////////////////////////////////////////////////////////////////
@@ -10920,6 +10920,12 @@ uint16_t Controller::page_tipsLayout(const char* const* tips_, uint8_t n_, uint1
         }
         if (rows <= 2) break;
     }
+    // custom: the bottom row sits no lower than kTipsLastY (lower is cut off by the screen's edge):
+    // a page asking for lower, or a second row, moves the tips up
+    if (n_ && (ys_[n_ - 1] > kTipsLastY)) {
+        const uint16_t up = (uint16_t)(ys_[n_ - 1] - kTipsLastY);
+        for (uint8_t k = 0; k < n_; k++) ys_[k] = (uint16_t)(ys_[k] - up);
+    }
     return rows;
 }
 
@@ -10928,8 +10934,9 @@ void Controller::page_drawTips(const char* const* tips_, uint8_t n_, uint16_t y_
     if (n_ > 12) n_ = 12;
     uint16_t xs[12], ys[12];
     page_tipsLayout(tips_, n_, xs, ys, y_);
+    const uint16_t top = n_ ? (uint16_t)(ys[0] - 4) : (uint16_t)(y_ - 4);   // custom: where they landed
     lcd.setBackColor(BLACK);
-    lcd.clearRect(30, (uint16_t)(y_ - 4), 905, (uint16_t)(kPageY + kPageHeight - (y_ - 4)));
+    lcd.clearRect(30, top, 905, (uint16_t)(kPageY + kPageHeight - top));
     lcd.setFont(FONT_07x09);
     lcd.setAlignment(LEFT);
     lcd.setForeColor(kThemeTip);
@@ -12460,7 +12467,7 @@ void Controller::page_drawLfo() {
         lcd.drawHLine(30, 177, 900);
         lcd.setFont(FONT_07x09);
         static const char* const tips[] = {"TOP K3: ROW", "TOP K4: LFO 1-10", "PAD: ADD/REMOVE", "LFO: BACK TO MAIN"};
-        page_drawTips(tips, 4, 436);   // custom: below the 8 rows (they end at 429)
+        page_drawTips(tips, 4, 418);   // custom: below the 8 rows (they end at 414)
         lcd.setAlignment(RIGHT);
         lcd.setForeColor(label);
         lcd.drawText("+", 1, gx - 8, gTop);
@@ -12552,7 +12559,7 @@ void Controller::page_drawLfo() {
     // ---- assignment grid: rows = drum settings, columns = drums 1-10
     // Filled orange block = this LFO.  Small dim number = another LFO is on that setting.
     const char* paramNames[8] = {"LEVEL", "PITCH", "DIRECTION", "RESOLUTION", "START", "END", "TIMING", "PROBABILITY"};
-    const uint16_t mLabelX = 30, mX = 170, mColW = 75, mHeadY = 296, mRowY = 309, mRowH = 15;
+    const uint16_t mLabelX = 30, mX = 170, mColW = 75, mHeadY = 290, mRowY = 302, mRowH = 14;   // custom: ends 414, room for the tips
     const uint8_t me = (uint8_t)(selectedLfoNum + 1);
     lcd.setFont(FONT_07x09);
     lcd.setBackColor(BLACK);
@@ -21453,7 +21460,7 @@ void Controller::page_drawKit() {
     static const char* const kCol[9] = {"#", "SOUND", "LEVEL", "PITCH", "VOICES", "DIRECTION", "REV SEND", "ECHO SEND", "DECAY"};
     static uint32_t prev[kLayerLibrarySize];   // a hash of each row's text: redraw only what changed
     static int8_t prevSel = -1;
-    const uint16_t top = 200, rowH = 21;
+    const uint16_t top = 200, rowH = 20;   // the rows end at 398: room for two rows of tips
     char row[9][24], text[96];
     lcd.setBackColor(BLACK);
     if (pageFullRedraw) {
@@ -21756,8 +21763,8 @@ void Controller::page_drawRename() {
         renKnobsDrawn = false;
         lit = -2;
     }
-    if (!renKnobsDrawn) { lcd.setProtect(false); rename_drawKnobs(true); lcd.setProtect(true, kPageX, kPageY, kPageWidth, kPageHeight); renKnobsDrawn = true; }
-    else { lcd.setProtect(false); rename_drawKnobs(false); lcd.setProtect(true, kPageX, kPageY, kPageWidth, kPageHeight); }
+    rename_drawKnobs(!renKnobsDrawn);   // (page_draw has lifted the protection; switching it back on here hid the page)
+    renKnobsDrawn = true;
     char sum[16];
     snprintf(sum, sizeof(sum), "DRUM %02u", renDrum + 1);
     page_drawSummary(sum, (uint8_t)strlen(sum), kThemeAmber);
@@ -21873,9 +21880,9 @@ bool Controller::mix_key(uint8_t key_) {
 void Controller::page_drawMix() {
     /// @brief Custom Mix / Sync page (Mixer key twice): five faders, a panel of switches, and the
     /// Sync and MIDI row. The selected item is framed in amber; its name and value are on the summary line.
-    static const uint16_t fx0 = 30, fw = 108, fgap = 10, top = 186, fbot = 362;     // fader strips
-    static const uint16_t px = 630, pw = 300, rowH = 35;                             // switch panel
-    static const uint16_t sy = 372, sh = 34, sw = 217, sgap = 11;                    // sync row
+    static const uint16_t fx0 = 30, fw = 108, fgap = 10, top = 186, fbot = 354;     // fader strips (custom: up 8 for the tips)
+    static const uint16_t px = 630, pw = 300, rowH = 34;                             // switch panel
+    static const uint16_t sy = 362, sh = 32, sw = 217, sgap = 11;                    // sync row: ends 394
     char lab[24], val[24], text[64];
     float lv;
     static char prevVal[14][24];
@@ -22186,7 +22193,7 @@ void Controller::page_drawPerform() {
         lcd.setFont(FONT_07x09);
         lcd.setForeColor(kThemeHeader);
         lcd.drawText("EFFECT", 6, 30, 405);
-        static const char* const tips[] = {"PAD: PLAY EFFECT", "KNOBS: LAST PAD", "ADD + PAD: LATCH ON/OFF", "TAP FILL: CLOSE", "ADD + FILL: GRID STYLE"};
+        static const char* const tips[] = {"PAD: PLAY EFFECT", "KNOBS: LAST PAD", "ADD + PAD: LATCH", "TAP FILL: CLOSE", "ADD + FILL: GRID"};   // custom: one row
         page_drawTips(tips, 5, 426);
         for (uint8_t p = 0; p < 10; p++) drawnSig[p] = 0xFFFF;
         perfKnobsDrawn = false;
@@ -22903,7 +22910,7 @@ void Controller::page_drawBrowse() {
     const uint8_t l = (uint8_t)selectedLayerNum;
     const Layer& L = layerLibrary[l];
     const uint8_t rows = 9;
-    const uint16_t rowH = 22, y0 = 214, fx = 30, fw = 330, sx = 380, sw = 550;
+    const uint16_t rowH = 21, y0 = 214, fx = 30, fw = 330, sx = 380, sw = 550;   // custom: 22 -> 21, ends 403
     char text[96];
     lcd.setBackColor(BLACK);
     const bool full = pageFullRedraw;
@@ -22915,7 +22922,7 @@ void Controller::page_drawBrowse() {
         lcd.setForeColor(kThemeAccent);
         snprintf(text, sizeof(text), "CHOOSE A SOUND  DRUM %02u", l + 1);
         lcd.drawText(text, strlen(text), 30, 133);
-        static const char* const tips[] = {"TURN OR ARROWS: YOU HEAR EACH SOUND", "CENTER OR ADD: PUT IT ON THE PAD", "CLEAR: BACK, NOTHING CHANGED"};
+        static const char* const tips[] = {"TURN / ARROWS: HEAR EACH", "CENTER / ADD: PUT ON PAD", "CLEAR: BACK, NO CHANGE"};   // custom: one row
         page_drawTips(tips, 3);
         browseInstTop = 0xFFFF; browseSmpTop = 0xFFFF; browseListInst = -2;
         memset(browseDrawn, 0xFF, sizeof(browseDrawn));
