@@ -6272,7 +6272,7 @@ void Controller::page_drawSends() {
     static const RGB16Color k808[5] = {0xE1A5, 0xF444, 0xF685, 0xEF39, 0xE1A5};
     static uint32_t prev[kLayerLibrarySize];
     static uint32_t prevFoot = 0;
-    const uint16_t top = 200, rowH = 19, barW = 110;
+    const uint16_t top = 200, rowH = 18, barW = 110;   // custom (V4.38): rows 18 high, so the foot line clears the tips
     lcd.setBackColor(BLACK);
     if (pageFullRedraw) {
         pageFullRedraw = false;
@@ -6339,9 +6339,9 @@ void Controller::page_drawSends() {
         for (const char* q = text; *q; q++) h = (h ^ (uint8_t)*q) * 16777619u;
         if (h != prevFoot) {
             prevFoot = h;
-            lcd.clearRect(30, 394, 900, 12);
+            lcd.clearRect(30, 382, 900, 12);   // rows end at 380, the tips start at 398
             lcd.setForeColor(kThemeHeader);
-            lcd.drawText(text, strlen(text), 30, 396);
+            lcd.drawText(text, strlen(text), 30, 384);
         }
     }
     snprintf(text, sizeof(text), "DRUM %02u", routeLayer + 1);
