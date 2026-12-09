@@ -32,6 +32,10 @@ struct MasterDsp {
 };
 __attribute__((section(".RAM_D2"), aligned(8))) static MasterDsp gMaster;
 
+// custom (V4.44): send LFOs - which LFO (0 none, 1-7) moves send k_ of a drum
+static inline uint8_t sendLfoOf(const Layer& L_, uint8_t k_) { return (uint8_t)((L_.sendLfo >> (3 * k_)) & 7); }
+static inline void sendLfoSet(Layer& L_, uint8_t k_, uint8_t n_) { L_.sendLfo = (uint16_t)((L_.sendLfo & ~(7u << (3 * k_))) | ((n_ & 7u) << (3 * k_))); }
+
 static void master_coef(uint8_t kind_, float hz_, float db_, float* c_) {
     /// @brief RBJ cookbook: kind 0 low shelf, 1 bell (Q 0.9), 2 high shelf.
     const float A = powf(10.0f, db_ / 40.0f), w = 6.2831853f * hz_ / AUDIO_SAMPLE_RATE;
@@ -6223,6 +6227,23 @@ MixerInMode Controller::route_laneCode(uint8_t layerNum_) {
     }
 }
 
+void Controller::route_sendLfoStep(uint8_t which_, int8_t step_) {
+    /// @brief Custom (V4.44): hold LFO and turn a send knob - that send's LFO for the selected drum
+    /// (ADD too: every drum): OFF, LFO 1 .. LFO 7. The LFO's own RATE, TYPE and DEPTH set the movement.
+    if (which_ > 4) return;
+    lfoKeyUsed = true;   // the LFO key's release won't toggle the LFO page
+    int16_t v = (int16_t)sendLfoOf(layerLibrary[routeLayer], which_) + step_;
+    if (v < 0) v = 0;
+    if (v > 7) v = 7;
+    for (uint8_t l = 0; l < kLayerLibrarySize; l++) {
+        if (!keyboard.shiftKeyPress && (l != routeLayer)) continue;
+        sendLfoSet(layerLibrary[l], which_, (uint8_t)v);
+    }
+    if (v && !lfoLibrary[v - 1].active) undo_showText("LFO? ");   // it's assigned but that LFO is off
+    routeSendsSet = true;
+    page_markDirty(PAGE_ROUTE);
+}
+
 void Controller::route_sendStep(uint8_t which_, int8_t step_) {
     /// @brief Custom SENDS: one of the selected drum's sends, 5 % a click (ADD held: every drum).
     if (which_ > 4) return;
@@ -6277,15 +6298,18 @@ void Controller::route_knob(uint8_t slot_, int8_t step_) {
             routeLayer = (uint8_t)d;
         } break;
         case 2:
+            if ((routeMode == ROUTE_SENDS) && keyboard.lfoKeyPress) { route_sendLfoStep(0, step_); break; }   // custom (V4.44)
             if (routeMode == ROUTE_SENDS) { route_sendStep(0, step_); break; }
             route_shift(step_ > 0);
             break;
         case 3:
+            if ((routeMode == ROUTE_SENDS) && keyboard.lfoKeyPress) { route_sendLfoStep(1, step_); break; }
             if (routeMode == ROUTE_SENDS) { route_sendStep(1, step_); break; }
             break;
-        case 4: if (routeMode == ROUTE_SENDS) route_sendStep(2, step_); break;   // custom: SENDS (knobs 5 / 6; ADD: Line In)
-        case 5: if (routeMode == ROUTE_SENDS) route_sendStep(3, step_); break;
+        case 4: if (routeMode == ROUTE_SENDS) { if (keyboard.lfoKeyPress) route_sendLfoStep(2, step_); else route_sendStep(2, step_); } break;   // custom: SENDS (knobs 5 / 6; ADD: Line In)
+        case 5: if (routeMode == ROUTE_SENDS) { if (keyboard.lfoKeyPress) route_sendLfoStep(3, step_); else route_sendStep(3, step_); } break;
         case 6: {   // custom: REVERB SEND of the selected drum
+            if ((routeMode == ROUTE_SENDS) && keyboard.lfoKeyPress) { route_sendLfoStep(4, step_); break; }
             if (routeMode == ROUTE_SENDS) { route_sendStep(4, step_); break; }
             int16_t v = (int16_t)layerLibrary[routeLayer].revSend + step_;
             if (v < 0) v = 0;
@@ -6313,7 +6337,15 @@ void Controller::lcd_drawRoute_Data(uint8_t slot_) {
     char t[16];
     if (lanes && (slot_ >= 2) && (slot_ <= 6)) {   // custom: SENDS - the selected drum's five sends
         const uint8_t v = layerLibrary[routeLayer].send[slot_ - 2];
-        if (v == 0) snprintf(t, sizeof(t), "%10s", "OFF");
+        const uint8_t ln = sendLfoOf(layerLibrary[routeLayer], (uint8_t)(slot_ - 2));   // custom (V4.44)
+        if (ln) {
+            char a[8];
+            if (v == 0) snprintf(a, sizeof(a), "OFF"); else if (v >= 20) snprintf(a, sizeof(a), "FULL"); else snprintf(a, sizeof(a), "%u%%", v * 5);
+            char b[16];
+            snprintf(b, sizeof(b), "%s LFO%u", a, ln);
+            snprintf(t, sizeof(t), "%10s", b);
+        }
+        else if (v == 0) snprintf(t, sizeof(t), "%10s", "OFF");
         else if (v >= 20) snprintf(t, sizeof(t), "%10s", "FULL");
         else snprintf(t, sizeof(t), "%2u PERCENT", v * 5);
         lcd_setMenuDataState(WHITE);
@@ -6427,8 +6459,8 @@ void Controller::page_drawSends() {
             lcd.drawText(cn, strlen(cn), cx[c] + 4, 184);
             if (c) lcd.fillRect(cx[c] + 4, 195, barW, 2);   // a colour strip under the name, like the 808's key row
         }
-        static const char* const tips[] = {"PADS / KNOB 2: PICK A DRUM", "KNOBS 3-7: ITS SENDS", "ADD + KNOB: EVERY DRUM", "ADD + KNOB 5 / 6: LINE IN", "MIXER: NEXT"};
-        page_drawTips(tips, 5, 418);
+        static const char* const tips[] = {"PADS / KNOB 2: PICK A DRUM", "KNOBS 3-7: ITS SENDS", "ADD + KNOB: EVERY DRUM", "ADD + KNOB 5 / 6: LINE IN", "LFO + KNOB: SEND LFO", "MIXER: NEXT"};
+        page_drawTips(tips, 6, 418);
     }
     lcd.setFont(FONT_07x09);
     lcd.setAlignment(LEFT);
@@ -6449,6 +6481,7 @@ void Controller::page_drawSends() {
         h = (h ^ (sel ? 1u : 0u)) * 16777619u;
         for (const char* q = pn; *q; q++) h = (h ^ (uint8_t)*q) * 16777619u;
         h = (h ^ (L.mute ? 7u : 3u)) * 16777619u;
+        h = (h ^ L.sendLfo) * 16777619u;   // custom (V4.44): the LFO tags
         if (h == 0) h = 1;
         const uint16_t y = (uint16_t)(top + l * rowH);
         if (prev[l] == h) {
@@ -6472,6 +6505,13 @@ void Controller::page_drawSends() {
         snprintf(text, sizeof(text), "%02u %.14s", l + 1, (*pn && (*pn != '-')) ? pn : "");
         lcd.setForeColor(L.mute ? kThemeMid : (sel ? WHITE : kThemeInk));
         lcd.drawText(text, strlen(text), cx[0] + 4, y + 5);
+        for (uint8_t k = 0; k < 5; k++) {   // custom (V4.44): an LFO on the send - its number just after the bar
+            const uint8_t ln = sendLfoOf(L, k);
+            if (!ln) continue;
+            char tg[3] = {(char)('0' + ln), 0, 0};
+            lcd.setForeColor(kThemeAmber);
+            lcd.drawText(tg, 1, cx[k + 1] + 4 + barW + 3, y + 5);
+        }
         for (uint8_t k = 0; k < 5; k++) {   // a bar and its percent
             const uint16_t bx = cx[k + 1] + 4, w = (uint16_t)((uint32_t)barW * L.send[k] / 20);
             lcd.setForeColor(page_mix(BLACK, L.mute ? kThemeLine : k808[k], 0.18f));   // the empty track, a dim shade of its column
@@ -14327,7 +14367,7 @@ void Controller::ext_encode(uint8_t* d_, bool project_) {
         d_[extAddr(kExtVoice + l)] = (uint8_t)((L.spFilter & 0x03) | (L.poly ? 0x04 : 0));
         d_[extAddr(kExtSweep + l)] = L.spSweep;
         d_[extAddr(kExtMuteBanks + l)] = (uint8_t)((L.muteBanks & 0x0F) | (L.chokeCuts ? 0x80 : 0));   // custom: bit 7 = CUTS (one-way choke)
-        for (uint8_t k = 0; k < 5; k++) d_[extAddr(kExtSends + l * 5 + k)] = L.send[k];   // custom: SENDS
+        for (uint8_t k = 0; k < 5; k++) d_[extAddr(kExtSends + l * 5 + k)] = (uint8_t)((L.send[k] & 0x1F) | (sendLfoOf(L, k) << 5));   // custom: SENDS (+ V4.44: its LFO in bits 5-7)
     }
     for (uint8_t i = 0; i < kEffectLibrarySize; i++) {
         const Vinyl& vv = effect[i].vinyl;
@@ -14385,7 +14425,8 @@ void Controller::ext_decode(const uint8_t* d_, bool project_) {
         L.spSweep = (sw <= 100) ? sw : kSpSweepDefault;
         extMuteBanks[l] = d_[extAddr(kExtMuteBanks + l)] & 0x0F;
         L.chokeCuts = (d_[extAddr(kExtMuteBanks + l)] & 0x80) != 0;   // custom: one-way choke
-        for (uint8_t k = 0; k < 5; k++) { const uint8_t sv = d_[extAddr(kExtSends + l * 5 + k)]; L.send[k] = (sv <= 20) ? sv : 0; }   // custom: SENDS   // custom: applied once the load is done (mute_afterLoad)
+        L.sendLfo = 0;
+        for (uint8_t k = 0; k < 5; k++) { const uint8_t sv = d_[extAddr(kExtSends + l * 5 + k)]; L.send[k] = ((sv & 0x1F) <= 20) ? (sv & 0x1F) : 0; sendLfoSet(L, k, (uint8_t)(sv >> 5)); }   // custom: SENDS   // custom: applied once the load is done (mute_afterLoad)
     }
     extMuteValid = true;
     const uint8_t mr = d_[extAddr(kExtMetro)];
@@ -34955,7 +34996,17 @@ void Controller::processAudioSends() {
         for (uint16_t k = 0; k < I2S_BLOCK_SIZE; k += 4) if ((x[k] != 0.0f) || (x[k + 1] != 0.0f) || (x[k + 2] != 0.0f) || (x[k + 3] != 0.0f)) { any = true; break; }
         if (!any) continue;
         const Layer& L = layerLibrary[l];
-        src[n++] = {x, L.send[0] * 0.05f, L.send[1] * 0.05f, L.send[2] * 0.05f, L.send[3] * 0.05f, L.send[4] * 0.05f};
+        float sv[5];
+        for (uint8_t k = 0; k < 5; k++) {
+            sv[k] = L.send[k] * 0.05f;
+            // custom (V4.44): a send LFO dips the send from where it's set (the knob = the most it opens)
+            const uint8_t ln = sendLfoOf(L, k);
+            if (ln && (sv[k] > 0.0f) && lfoLibrary[ln - 1].active) {
+                const Lfo& lf = lfoLibrary[ln - 1];
+                sv[k] *= 1.0f - kNumberDataLibrary[lf.depth].stdMultiplier * (1.0f - lf.value());
+            }
+        }
+        src[n++] = {x, sv[0], sv[1], sv[2], sv[3], sv[4]};
     }
     auto chainSrc = [&](uint8_t m_, const float* x_) {   // Line In / metronome: their CHAIN entry point as sends
         Src v = {x_, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f};

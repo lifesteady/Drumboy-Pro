@@ -968,6 +968,7 @@ class Controller {
     void processAudioSends();
     void page_drawSends();
     float effect_dryNow(uint8_t e_);
+    void route_sendLfoStep(uint8_t which_, int8_t step_);   // custom (V4.44): hold LFO + a send knob
     void route_sendStep(uint8_t which_, int8_t step_);
     void route_sendsFrom(bool lanes_);
     float laneEqRev[I2S_BLOCK_SIZE] = {0};                              // 2 LANES: EQ'd drums going to the reverb only

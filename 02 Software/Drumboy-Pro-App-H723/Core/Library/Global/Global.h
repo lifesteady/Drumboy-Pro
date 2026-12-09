@@ -2477,7 +2477,7 @@ const uint16_t kPageMfpWidth                        = 61;
 const uint16_t kPageMfpHeight                       = 11;
 
 // Shown on the boot screen so it's always clear which build is running.
-const char kFirmwareBootText[]                      = "[ CUSTOM FW V4.43 | ANALYZING SDCARD ]";
+const char kFirmwareBootText[]                      = "[ CUSTOM FW V4.44 | ANALYZING SDCARD ]";
 
 const uint8_t kMinSwing                             = 50;
 const uint8_t kMaxSwing                             = 75;
@@ -7954,6 +7954,7 @@ struct Layer {
     uint8_t spSweep                                 = kSpSweepDefault;  // custom: how far the CH 1-2 filter closes (0-100)
     uint8_t sliceCount                              = 0;                // custom: slicer drum - cue markers in its sample (0: none)
     uint8_t send[5]                                 = {0, 0, 0, 0, 0};  // custom: SENDS - FILTER 1, FILTER 2, EFFECT 1, EFFECT 2, REVERB (x 5 %)
+    uint16_t sendLfo                                = 0;                // custom (V4.44): an LFO on each send, 3 bits each (0 none, 1-7 = LFO 1-7)
     bool chokeCuts                                  = false;            // custom: CUTS - cuts its choke group, never cut itself (closed hat)
     uint32_t slicePos[16]                           = {0};              // custom: slice starts (samples)
     bool sliceOff                                   = false;            // custom: slices switched off on the Notes page
