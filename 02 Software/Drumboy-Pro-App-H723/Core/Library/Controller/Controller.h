@@ -803,7 +803,9 @@ class Controller {
     MasterSet master = kMasterDefault;
     bool masterKnobsDrawn = false;
     uint32_t masterMeterTick = 0;
-    volatile uint8_t limitRel = kLimitRelDefault;   // custom (V4.41): limiter RELEASE (kLimitRelName)
+    volatile uint8_t limitRel = kLimitRelDefault;
+    uint8_t wideW = 0, wideTime = kWideTimeDefault, wideBass = kWideBassDefault;   // custom (V4.45): master widener
+    void metro_addLayerRedraw();   // custom (V4.41): limiter RELEASE (kLimitRelName)
     void master_knob(uint8_t k_, int8_t step_);
     void master_drawKnobs(bool full_);
     void master_calc();

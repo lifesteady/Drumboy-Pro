@@ -2040,7 +2040,7 @@ const char kDataSong[kSongByteSize + 1]             = "lb                       
 const char kSystemPresetRef[]                       = "RW_DRUMBOYPRO_PRESET_SYS ";
 const char kSystemPresetFilename[]                  = "System/Preset/System.rwp";
 
-const uint8_t kSystemPresetDataSize                 = 27;   // custom: + metronome ACCENT, RATE, PITCH and a mark (21-24)
+const uint8_t kSystemPresetDataSize                 = 30;   // custom (V4.45): + master WIDTH, WIDE TIME, BASS MONO (27-29)   // custom: + metronome ACCENT, RATE, PITCH and a mark (21-24)
 const uint8_t kSystemPresetMetroMark                = 0xC3;
 const uint8_t kSystemPresetLimitMark                = 0xD7;   // custom (V4.41): byte 25 = limiter RELEASE, 26 = this mark
 
@@ -2477,7 +2477,7 @@ const uint16_t kPageMfpWidth                        = 61;
 const uint16_t kPageMfpHeight                       = 11;
 
 // Shown on the boot screen so it's always clear which build is running.
-const char kFirmwareBootText[]                      = "[ CUSTOM FW V4.44 | ANALYZING SDCARD ]";
+const char kFirmwareBootText[]                      = "[ CUSTOM FW V4.45 | ANALYZING SDCARD ]";
 
 const uint8_t kMinSwing                             = 50;
 const uint8_t kMaxSwing                             = 75;
@@ -6991,6 +6991,10 @@ const MasterSet kMasterDefault = {false, 0, 0, 0, 3, 5, 4};   // off, flat: 100 
 const uint8_t kLimitRelCount = 10, kLimitRelDefault = 2;
 const uint16_t kLimitRelMs[6] = {20, 40, 80, 150, 300, 600};
 const float kLimitRelBeats[4] = {0.125f, 0.25f, 0.5f, 1.0f};   // 1/32, 1/16, 1/8, 1/4
+// custom (V4.45): master widener - after the master EQ, before the limiter
+const uint8_t kWideTimeDefault = 8, kWideBassDefault = 30;   // 8 ms, ~80 Hz
+#define RAM_WIDE_ADDRESS                            (0xC0FB6200u)   // 1200 + 2 x 256 floats, after the drum names, before the images
+static_assert(RAM_WIDE_ADDRESS + (1200u + 512u) * 4u <= 0xC0FB9640u, "master widener overlaps the images");
 const char* const kLimitRelName[kLimitRelCount] = {"20MS", "40MS", "80MS", "150MS", "300MS", "600MS", "1/32", "1/16", "1/8", "1/4"};
 static_assert(kExtSong + 1 + kSongMaxSteps <= kExtVelocity, "song steps must fit");
 static_assert(kExtUsed <= 160, "the extension area is 160 bytes");

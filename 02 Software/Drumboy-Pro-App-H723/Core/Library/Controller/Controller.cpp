@@ -29,6 +29,13 @@ struct MasterDsp {
     float g, tPrev;                   // gain now, last block's target
     volatile float grMin;             // lowest gain since the page last read it
     volatile float pk[2];             // output peaks since the page last read them
+    // custom (V4.45): master widener - mid / side: the mid, bass cut, delayed and smeared, added to the side
+    rvp::Line wd, wdAp[2];            // lines in SDRAM (RAM_WIDE_ADDRESS)
+    volatile float wdW;               // width 0..1 (0 = off)
+    volatile uint32_t wdN;            // delay, samples
+    volatile float wdHpA;             // bass mono high-pass
+    volatile bool wdClear;            // clear the lines (switched on)
+    float wdHpX, wdHpY;
 };
 __attribute__((section(".RAM_D2"), aligned(8))) static MasterDsp gMaster;
 
@@ -66,6 +73,12 @@ void Controller::master_calc() {
     master_coef(2, kMasterHighHz[(master.highF < kMasterHighCount) ? master.highF : 4], master.high, gMaster.c[nb][2]);
     __DMB();
     gMaster.bank = nb;
+    // custom (V4.45): the master widener's numbers
+    const float w = ((wideW <= 100) ? wideW : 100) / 100.0f;
+    if ((w > 0.0f) && !(gMaster.wdW > 0.0f)) gMaster.wdClear = true;
+    gMaster.wdN = (uint32_t)(((wideTime >= 1) && (wideTime <= 25) ? wideTime : kWideTimeDefault) * AUDIO_SAMPLE_RATE / 1000.0f);
+    gMaster.wdHpA = expf(-6.2831853f * 40.0f * powf(10.0f, ((wideBass <= 100) ? wideBass : 100) / 100.0f) / AUDIO_SAMPLE_RATE);
+    gMaster.wdW = w;
     if (master.on && !gMaster.eqOn) gMaster.reset = true;
     gMaster.eqOn = master.on;
 }
@@ -92,6 +105,31 @@ void Controller::master_process() {
                 gMaster.z[k][b][1] = s2;
             }
         }
+    }
+    // custom (V4.45): master widener - the centre stays put; a delayed, smeared copy of it (bass cut)
+    // goes into the side, so the mix gets wider and still sums to mono cleanly
+    const float wdW = gMaster.wdW;
+    if (wdW > 0.0f) {
+        if (gMaster.wdClear) { gMaster.wd.clear(); gMaster.wdAp[0].clear(); gMaster.wdAp[1].clear(); gMaster.wdHpX = gMaster.wdHpY = 0.0f; gMaster.wdClear = false; }
+        const uint32_t n = (gMaster.wdN >= 1) ? ((gMaster.wdN < gMaster.wd.size - 2) ? gMaster.wdN : gMaster.wd.size - 2) : 1;
+        const float a = gMaster.wdHpA;
+        float hx = gMaster.wdHpX, hy = gMaster.wdHpY;
+        for (uint16_t i = 0; i < I2S_BLOCK_SIZE; i++) {
+            const float m = 0.5f * (audioSend_L[i] + audioSend_R[i]);
+            float sd = 0.5f * (audioSend_L[i] - audioSend_R[i]);
+            hy = a * (hy + m - hx);
+            hx = m;
+            gMaster.wd.write(hy);
+            float x = gMaster.wd.tap(n);
+            x = rvp::allpass(gMaster.wdAp[0], 211, 0.5f, x);
+            x = rvp::allpass(gMaster.wdAp[1], 143, 0.5f, x);
+            sd += wdW * x;
+            audioSend_L[i] = m + sd;
+            audioSend_R[i] = m - sd;
+        }
+        if (!(fabsf(hy) < 64.0f)) hx = hy = 0.0f;
+        gMaster.wdHpX = hx;
+        gMaster.wdHpY = hy;
     }
     // limiter: this block's peak sets the target; the block before it is what goes out now
     const float thr = kMixerLimiterDataLibrary[(mixer.limiter <= kMaxMixerLimiter) ? mixer.limiter : kMaxMixerLimiter].data;
@@ -395,8 +433,12 @@ void Controller::initialize() {
     // Initialize timing base and DSP modules with startup defaults.
     dwt_initialize();  // High-resolution microsecond timing for profiling
     memset(gPolyTailRaw, 0, sizeof(gPolyTailRaw));   // custom: POLY voices start silent
-    memset(&gMaster, 0, sizeof(gMaster));             // custom (V4.40): MASTER (D2 isn't cleared at start-up)
+    memset((void*)&gMaster, 0, sizeof(gMaster));      // custom (V4.40): MASTER (D2 isn't cleared at start-up)
     gMaster.g = gMaster.tPrev = gMaster.grMin = 1.0f;
+    gMaster.wd.init((float*)RAM_WIDE_ADDRESS, 1200);                   // custom (V4.45): master widener lines (SDRAM)
+    gMaster.wdAp[0].init((float*)RAM_WIDE_ADDRESS + 1200, 256);
+    gMaster.wdAp[1].init((float*)RAM_WIDE_ADDRESS + 1456, 256);
+    gMaster.wdClear = true;
     master_calc();
     synth_init();   // custom: SYNTH pads (SDRAM)
     memset(gFileSlotState, FILE_NONE, sizeof(gFileSlotState));   // custom: slot map
@@ -1095,6 +1137,14 @@ void Controller::loadSystemPreset() {
                         mixer_setPan(dataSystemPreset[5]);
                         mixer_setLimiter(dataSystemPreset[6]);
                         limitRel = (((uint8_t)dataSystemPreset[26] == kSystemPresetLimitMark) && ((uint8_t)dataSystemPreset[25] < kLimitRelCount)) ? (uint8_t)dataSystemPreset[25] : kLimitRelDefault;   // custom (V4.41)
+                        {   // custom (V4.45): master widener (older files: off)
+                            const uint8_t w = (uint8_t)dataSystemPreset[27], t = (uint8_t)dataSystemPreset[28], b = (uint8_t)dataSystemPreset[29];
+                            const bool ok = ((uint8_t)dataSystemPreset[26] == kSystemPresetLimitMark);
+                            wideW = (ok && (w <= 100)) ? w : 0;
+                            wideTime = (ok && (t >= 1) && (t <= 25)) ? t : kWideTimeDefault;
+                            wideBass = (ok && (b <= 100) && (t >= 1)) ? b : kWideBassDefault;
+                            master_calc();
+                        }
                         mixer_setNormalize((bool)dataSystemPreset[7]);
                         mixer_setMasterMute((bool)dataSystemPreset[8]);
                         mixer_setHpMute((bool)dataSystemPreset[9]);
@@ -1162,6 +1212,9 @@ void Controller::saveSystemPreset() {
             dataSystemPreset[6] = mixer.limiter;
             dataSystemPreset[25] = (char)limitRel;                // custom (V4.41): limiter RELEASE
             dataSystemPreset[26] = (char)kSystemPresetLimitMark;
+            dataSystemPreset[27] = (char)wideW;                    // custom (V4.45): master widener
+            dataSystemPreset[28] = (char)wideTime;
+            dataSystemPreset[29] = (char)wideBass;
             dataSystemPreset[7] = (uint8_t)mixer.normalize;
             dataSystemPreset[8] = (uint8_t)mixer.masterMute;
             dataSystemPreset[9] = (uint8_t)mixer.hpMute;
@@ -2568,7 +2621,7 @@ void Controller::keyboard_action() {
                                     }
                                 } else {
                                     keyboard.shiftKeyPress = true;
-                                    if (menu == METRO_MENU) lcd_drawMetroMenu();   // custom: RATE / PITCH / ACCENT layer
+                                    if (menu == METRO_MENU) metro_addLayerRedraw();   // custom: RATE / PITCH / ACCENT layer
                                     switch (menu) {
                                         case FILE_MENU:
                                             switch (menuTab) {
@@ -2912,7 +2965,7 @@ void Controller::keyboard_action() {
                                 songAddTap = false;
                                 stopLongKeyTimer();
                                 keyboard.shiftKeyPress = false;
-                                if (menu == METRO_MENU) lcd_drawMetroMenu();   // custom: back to MODE / SAMPLE / VOLUME
+                                if (menu == METRO_MENU) metro_addLayerRedraw();   // custom: back to MODE / SAMPLE / VOLUME
                                 addReleaseTick = HAL_GetTick();
                                 if (menu == LAYER_SONG_MENU) layerSong_drawKnob4Header();   // custom: back to FIT TO TEMPO
                                 masterUnmuteKeyFlag = false;
@@ -18763,6 +18816,19 @@ void Controller::lcd_drawRhythm_SwingGridData() {
 
 /* Lcd Metronome Menu Functions ----------------------------------------------*/
 
+void Controller::metro_addLayerRedraw() {
+    /// @brief Custom (V4.45): ADD pressed / let go in the metronome menu. The KIT, RENAME and MASTER
+    /// pages have the knob boxes then: their own (MASTER: its ADD layer), not the metronome's.
+    if ((page == PAGE_KIT) || (page == PAGE_RENAME)) return;
+    if (page == PAGE_MASTER) {
+        lcd.setProtect(false);
+        master_drawKnobs(true);
+        lcd.setProtect(true, kPageX, kPageY, kPageWidth, kPageHeight);
+        return;
+    }
+    lcd_drawMetroMenu();
+}
+
 void Controller::lcd_drawMetroMenu() {
     /// @brief Draws metronome menu layout and control values.
 
@@ -21987,6 +22053,18 @@ static void master_db(int8_t db_, char* o_, size_t n_) {
 void Controller::master_knob(uint8_t k_, int8_t step_) {
     /// @brief Knob 1 EQ on / off, 2-7 LOW, LOW FREQ, MID, MID FREQ, HIGH, HIGH FREQ, 8 LIMITER.
     auto clamp = [](int16_t v, int16_t lo, int16_t hi) -> int16_t { return (v < lo) ? lo : ((v > hi) ? hi : v); };
+    if (keyboard.shiftKeyPress && (k_ <= 2)) {   // custom (V4.45): ADD + knobs 1-3 = the master widener
+        if (k_ == 0) wideW = (uint8_t)clamp((int16_t)wideW + step_ * 2, 0, 100);
+        else if (k_ == 1) wideTime = (uint8_t)clamp((int16_t)wideTime + step_, 1, 25);
+        else wideBass = (uint8_t)clamp((int16_t)wideBass + step_ * 2, 0, 100);
+        if (systemPresetSaveActive) { stopSystemPresetTimer(); startSystemPresetTimer(); }
+        master_calc();
+        lcd.setProtect(false);
+        master_drawKnobs(false);
+        lcd.setProtect(true, kPageX, kPageY, kPageWidth, kPageHeight);
+        page_markDirty(PAGE_MASTER);
+        return;
+    }
     switch (k_) {
         case 0: master.on = (step_ > 0); break;
         case 1: master.low = (int8_t)clamp(master.low + step_, -kMasterGainMax, kMasterGainMax); break;
@@ -22018,14 +22096,23 @@ void Controller::master_drawKnobs(bool full_) {
         lcd.setBackColor(BLACK);
         for (uint8_t k = 0; k < 8; k++) lcd.clearRect(kMenuLineX[k] + 2, kMenuHeaderY[k], 170, (kMenuDataY[k] + 16) - kMenuHeaderY[k]);
     }
+    const bool add = keyboard.shiftKeyPress;   // custom (V4.45): ADD shows the widener on knobs 1-3
+    static const char* const kWideHdr[3] = {"WIDTH       ", "WIDE TIME   ", "BASS MONO   "};
     lcd_setMenuHeaderState(CYAN);
-    for (uint8_t k = 0; k < 8; k++) lcd.drawText(kMasterHdr[k], 12, kMenuHeaderX[k], kMenuHeaderY[k]);
+    for (uint8_t k = 0; k < 8; k++) lcd.drawText((add && (k < 3)) ? kWideHdr[k] : kMasterHdr[k], 12, kMenuHeaderX[k], kMenuHeaderY[k]);
     lcd_setMenuDataState(WHITE);
     char t[24], v[24];
     auto put = [&](uint8_t k, const char* s_) { snprintf(t, sizeof(t), "%13s", s_); lcd.drawText(t, 13, kMenuDataX[k], kMenuDataY[k]); };
+    if (add) {
+        if (wideW) snprintf(v, sizeof(v), "%u", wideW); else snprintf(v, sizeof(v), "OFF");
+        put(0, v);
+        snprintf(v, sizeof(v), "%u MS", wideTime); put(1, v);
+        snprintf(v, sizeof(v), "%u HZ", (unsigned)(40.0f * powf(10.0f, wideBass / 100.0f) + 0.5f)); put(2, v);
+    } else {
     put(0, master.on ? "ON" : "OFF");
     master_db(master.low, v, sizeof(v)); put(1, v);
     master_hz(kMasterLowHz[master.lowF], t, sizeof(t)); snprintf(v, sizeof(v), "%s HZ", t); put(2, v);
+    }
     master_db(master.mid, v, sizeof(v)); put(3, v);
     master_hz(kMasterMidHz[master.midF], t, sizeof(t)); snprintf(v, sizeof(v), "%s HZ", t); put(4, v);
     master_db(master.high, v, sizeof(v)); put(5, v);
@@ -22063,8 +22150,8 @@ void Controller::page_drawMaster() {
         static const char* const ml[3] = {"LIMIT", "L", "R"};
         for (uint8_t i = 0; i < 3; i++) lcd.drawText(ml[i], strlen(ml[i]), mx + i * (mw + mgap) + mw / 2, gTop + gH + 4);
         lcd.setAlignment(LEFT);
-        static const char* const tips[] = {"KNOB 1: EQ ON / OFF", "KNOBS 2-7: LOW, MID, HIGH", "KNOB 8: LIMITER, ADD + KNOB 8: RELEASE", "MIXER: BACK TO ROUTE"};
-        page_drawTips(tips, 4, 418);
+        static const char* const tips[] = {"KNOB 1: EQ ON / OFF", "KNOBS 2-7: LOW, MID, HIGH", "KNOB 8: LIMITER, ADD + 8: RELEASE", "ADD + KNOBS 1-3: WIDENER", "MIXER: BACK TO ROUTE"};
+        page_drawTips(tips, 5, 418);
         masterKnobsDrawn = false;
     }
     if (!masterKnobsDrawn) { master_drawKnobs(true); masterKnobsDrawn = true; }
@@ -22072,12 +22159,13 @@ void Controller::page_drawMaster() {
     // ---- 1. the signal path: drums -> filters -> effects -> reverb -> master EQ -> limiter -> out
     const bool sends = (routeMode == ROUTE_SENDS);
     const bool wide = reverb.active && (reverb.type == rvp::T_WIDEN);
-    const bool lit[7] = {true, filter[0].active || filter[1].active, effect[0].active || effect[1].active, reverb.active, master.on, true, !mixer.masterMute};
-    const char* const nm[7] = {"DRUMS", "FILTERS", "EFFECTS", wide ? "WIDENER" : "REVERB", "MASTER EQ", "LIMITER", "OUT"};
+    const bool lit[7] = {true, filter[0].active || filter[1].active, effect[0].active || effect[1].active, reverb.active, master.on || (wideW > 0), true, !mixer.masterMute};
+    const char* const nm[7] = {"DRUMS", "FILTERS", "EFFECTS", wide ? "WIDENER" : "REVERB", (wideW > 0) ? (master.on ? "EQ + WIDE" : "WIDE") : "MASTER EQ", "LIMITER", "OUT"};
     uint32_t h = 2166136261u;
     for (uint8_t i = 0; i < 7; i++) h = (h ^ (lit[i] ? 2u : 1u)) * 16777619u;
     h = (h ^ (sends ? 5u : 3u)) * 16777619u;
     h = (h ^ (wide ? 7u : 9u)) * 16777619u;
+    h = (h ^ ((wideW > 0) ? 11u : 13u)) * 16777619u;
     if (h != prevPath) {
         prevPath = h;
         const uint16_t bw = 108, gap = 20, by = 188, bh = 30;
