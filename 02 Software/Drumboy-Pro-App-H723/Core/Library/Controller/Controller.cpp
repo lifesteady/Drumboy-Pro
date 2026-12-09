@@ -6268,6 +6268,8 @@ void Controller::page_drawSends() {
     /// knobs change), and under them where Line In goes and the effects' returns.
     static const uint16_t cx[6] = {30, 250, 380, 510, 640, 770};
     static const char* const kCol[6] = {"DRUM", "FILTER 1", "FILTER 2", "EFFECT 1", "EFFECT 2", "REVERB"};
+    // custom (V4.37): each column in the TR-808 step-key colours - red, orange, yellow, cream, then red again
+    static const RGB16Color k808[5] = {0xE1A5, 0xF444, 0xF685, 0xEF39, 0xE1A5};
     static uint32_t prev[kLayerLibrarySize];
     static uint32_t prevFoot = 0;
     const uint16_t top = 200, rowH = 19, barW = 110;
@@ -6284,8 +6286,11 @@ void Controller::page_drawSends() {
         lcd.setForeColor(kThemeLine);
         lcd.drawHLine(30, 177, 900);
         lcd.setFont(FONT_07x09);
-        lcd.setForeColor(kThemeHeader);
-        for (uint8_t c = 0; c < 6; c++) lcd.drawText(kCol[c], strlen(kCol[c]), cx[c] + 4, 184);
+        for (uint8_t c = 0; c < 6; c++) {
+            lcd.setForeColor(c ? k808[c - 1] : kThemeHeader);
+            lcd.drawText(kCol[c], strlen(kCol[c]), cx[c] + 4, 184);
+            if (c) lcd.fillRect(cx[c] + 4, 195, barW, 2);   // a colour strip under the name, like the 808's key row
+        }
         static const char* const tips[] = {"PADS / KNOB 2: PICK A DRUM", "KNOBS 3-7: ITS SENDS", "ADD + KNOB: EVERY DRUM", "ADD + KNOB 5 / 6: LINE IN", "MIXER: NEXT"};
         page_drawTips(tips, 5, 418);
     }
@@ -6320,9 +6325,9 @@ void Controller::page_drawSends() {
         lcd.drawText(text, strlen(text), cx[0] + 4, y + 5);
         for (uint8_t k = 0; k < 5; k++) {   // a bar and its percent
             const uint16_t bx = cx[k + 1] + 4, w = (uint16_t)((uint32_t)barW * L.send[k] / 20);
-            lcd.setForeColor(page_mix(BLACK, kThemeLine, 0.5f));
+            lcd.setForeColor(page_mix(BLACK, L.mute ? kThemeLine : k808[k], 0.18f));   // the empty track, a dim shade of its column
             lcd.fillRect(bx, y + 4, barW, 9);
-            if (w) { lcd.setForeColor(L.mute ? kThemeMid : ((k == 4) ? kThemeAmber : kThemeAccent)); lcd.fillRect(bx, y + 4, w, 9); }
+            if (w) { lcd.setForeColor(L.mute ? kThemeMid : k808[k]); lcd.fillRect(bx, y + 4, w, 9); }
         }
         lcd.setBackColor(BLACK);
     }
