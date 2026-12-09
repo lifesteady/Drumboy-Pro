@@ -799,6 +799,15 @@ class Controller {
     void kit_knob(uint8_t k_, int8_t step_);
     void kit_drawKnobs(bool full_);
     void page_drawKit();
+    // custom (V4.40): MASTER page - the signal path, master EQ and limiter
+    MasterSet master = kMasterDefault;
+    bool masterKnobsDrawn = false;
+    uint32_t masterMeterTick = 0;
+    void master_knob(uint8_t k_, int8_t step_);
+    void master_drawKnobs(bool full_);
+    void master_calc();
+    void master_process();
+    void page_drawMaster();
     void voices_stepLayer(uint8_t l_, int8_t dir_);
     // custom: RENAME
     char renBuf[11] = {0};

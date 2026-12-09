@@ -2407,7 +2407,8 @@ typedef enum {
     PAGE_SP                                         = 0x14,  // custom: RESOLUTION turned to SP-1200: its output filter
     PAGE_SYNTH                                      = 0x15,  // custom: ADD + INST / INST on a SYNTH pad: the pad bank's synth
     PAGE_KIT                                        = 0x16,  // custom: Mixer key three times: all ten drums in a table
-    PAGE_RENAME                                     = 0x17   // custom: KIT table, ADD + CENTER: a name of your own for a drum
+    PAGE_RENAME                                     = 0x17,  // custom: KIT table, ADD + CENTER: a name of your own for a drum
+    PAGE_MASTER                                     = 0x18   // custom (V4.40): Mixer key four times: the signal path, master EQ and limiter
 } PageView;
 
 // Custom Pitch mode: scales (semitone steps from the root). Pads 1-10 climb the scale from the root.
@@ -2475,7 +2476,7 @@ const uint16_t kPageMfpWidth                        = 61;
 const uint16_t kPageMfpHeight                       = 11;
 
 // Shown on the boot screen so it's always clear which build is running.
-const char kFirmwareBootText[]                      = "[ CUSTOM FW V4.39 | ANALYZING SDCARD ]";
+const char kFirmwareBootText[]                      = "[ CUSTOM FW V4.40 | ANALYZING SDCARD ]";
 
 const uint8_t kMinSwing                             = 50;
 const uint8_t kMaxSwing                             = 75;
@@ -6973,7 +6974,18 @@ const uint8_t kExtChord = 90;     // 1: Notes CHORD (project)
 const uint8_t kExtStrum = 91;     // 2: Notes STRUM, STRUM ORDER (project)
 const uint8_t kExtMuteBanks = 93; // 10: muted pad banks per drum
 const uint8_t kExtSends = 103;    // 50: SENDS, 5 per drum (F1, F2, E1, E2, REVERB; x 5 %)
-const uint8_t kExtUsed = 153;
+const uint8_t kExtMaster = 153;   // 7: MASTER EQ (mark | on, low, mid, high gain + 12, low, mid, high freq)
+const uint8_t kExtUsed = 160;     // full
+const uint8_t kExtMasterMark = 0xA0;
+
+// custom (V4.40): MASTER EQ - shelves and a bell on the whole mix, before the limiter
+const uint8_t kMasterLowCount = 7, kMasterMidCount = 11, kMasterHighCount = 7;
+const uint16_t kMasterLowHz[kMasterLowCount] = {40, 60, 80, 100, 150, 200, 300};
+const uint16_t kMasterMidHz[kMasterMidCount] = {200, 300, 400, 600, 800, 1000, 1500, 2000, 3000, 4000, 6000};
+const uint16_t kMasterHighHz[kMasterHighCount] = {2000, 3000, 4000, 6000, 8000, 10000, 12000};
+const int8_t kMasterGainMax = 12;                   // dB, either way
+struct MasterSet { bool on; int8_t low, mid, high; uint8_t lowF, midF, highF; };
+const MasterSet kMasterDefault = {false, 0, 0, 0, 3, 5, 4};   // off, flat: 100 Hz, 1 kHz, 6 kHz
 static_assert(kExtSong + 1 + kSongMaxSteps <= kExtVelocity, "song steps must fit");
 static_assert(kExtUsed <= 160, "the extension area is 160 bytes");
 

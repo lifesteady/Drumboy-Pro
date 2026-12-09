@@ -13,6 +13,120 @@ __attribute__((section(".RAM_D2"))) static uint8_t gFileSlotState[kFileLibrarySi
 __attribute__((section(".RAM_D2"))) static uint8_t gKitSlotState[kDrumkitLibrarySize];
 __attribute__((section(".RAM_D2"))) static uint8_t gSlotMapDrawn[kSlotMapSize];
 
+// ---------------------------------------------------------------------------------------------
+// Custom (V4.40): MASTER - EQ on the whole mix (low shelf, mid bell, high shelf), then a peak
+// limiter that looks one audio block (32 samples, 0.7 ms) ahead, so it turns down before a hit
+// gets there instead of clipping it. The limiter's threshold is the LIMITER setting (-10 .. 0
+// dB), which the stock firmware showed but never used. Everything here lives in the D2 RAM.
+// ---------------------------------------------------------------------------------------------
+struct MasterDsp {
+    float c[2][3][5];                 // two coefficient sets (the main loop fills the idle one) x band x b0 b1 b2 a1 a2
+    volatile uint8_t bank;            // the set the audio uses
+    volatile bool eqOn;
+    volatile bool reset;              // clear the EQ's memory (switched on, or a project loaded)
+    float z[2][3][2];                 // channel x band x state (transposed direct form II)
+    float dl[2][I2S_BLOCK_SIZE];      // the limiter's look-ahead: last block
+    float g, tPrev;                   // gain now, last block's target
+    volatile float grMin;             // lowest gain since the page last read it
+    volatile float pk[2];             // output peaks since the page last read them
+};
+__attribute__((section(".RAM_D2"), aligned(8))) static MasterDsp gMaster;
+static const float kMasterRelease = 1.0f - expf(-1.0f / (0.080f * AUDIO_SAMPLE_RATE));   // 80 ms
+
+static void master_coef(uint8_t kind_, float hz_, float db_, float* c_) {
+    /// @brief RBJ cookbook: kind 0 low shelf, 1 bell (Q 0.9), 2 high shelf.
+    const float A = powf(10.0f, db_ / 40.0f), w = 6.2831853f * hz_ / AUDIO_SAMPLE_RATE;
+    const float cs = cosf(w), sn = sinf(w);
+    float b0, b1, b2, a0, a1, a2;
+    if (kind_ == 1) {
+        const float al = sn / (2.0f * 0.9f);
+        b0 = 1.0f + al * A; b1 = -2.0f * cs; b2 = 1.0f - al * A;
+        a0 = 1.0f + al / A; a1 = -2.0f * cs; a2 = 1.0f - al / A;
+    } else {
+        const float al = sn * 0.70710678f, sa = 2.0f * sqrtf(A) * al, ap = A + 1.0f, am = A - 1.0f;
+        if (kind_ == 0) {
+            b0 = A * (ap - am * cs + sa); b1 = 2.0f * A * (am - ap * cs); b2 = A * (ap - am * cs - sa);
+            a0 = ap + am * cs + sa; a1 = -2.0f * (am + ap * cs); a2 = ap + am * cs - sa;
+        } else {
+            b0 = A * (ap + am * cs + sa); b1 = -2.0f * A * (am + ap * cs); b2 = A * (ap + am * cs - sa);
+            a0 = ap - am * cs + sa; a1 = 2.0f * (am - ap * cs); a2 = ap - am * cs - sa;
+        }
+    }
+    c_[0] = b0 / a0; c_[1] = b1 / a0; c_[2] = b2 / a0; c_[3] = a1 / a0; c_[4] = a2 / a0;
+}
+
+void Controller::master_calc() {
+    /// @brief Main loop: the EQ's coefficients from the settings, into the set the audio isn't using.
+    const uint8_t nb = (uint8_t)(gMaster.bank ^ 1);
+    master_coef(0, kMasterLowHz[(master.lowF < kMasterLowCount) ? master.lowF : 3], master.low, gMaster.c[nb][0]);
+    master_coef(1, kMasterMidHz[(master.midF < kMasterMidCount) ? master.midF : 5], master.mid, gMaster.c[nb][1]);
+    master_coef(2, kMasterHighHz[(master.highF < kMasterHighCount) ? master.highF : 4], master.high, gMaster.c[nb][2]);
+    __DMB();
+    gMaster.bank = nb;
+    if (master.on && !gMaster.eqOn) gMaster.reset = true;
+    gMaster.eqOn = master.on;
+}
+
+void Controller::master_process() {
+    /// @brief Audio: master EQ then the limiter, on audioSend_L / R in place.
+    if (gMaster.reset) { memset(gMaster.z, 0, sizeof(gMaster.z)); gMaster.reset = false; }
+    float* const ch[2] = {audioSend_L, audioSend_R};
+    if (gMaster.eqOn) {
+        const float (*c)[5] = gMaster.c[gMaster.bank];
+        for (uint8_t k = 0; k < 2; k++) {
+            float* x = ch[k];
+            for (uint8_t b = 0; b < 3; b++) {
+                const float b0 = c[b][0], b1 = c[b][1], b2 = c[b][2], a1 = c[b][3], a2 = c[b][4];
+                float s1 = gMaster.z[k][b][0], s2 = gMaster.z[k][b][1];
+                for (uint16_t i = 0; i < I2S_BLOCK_SIZE; i++) {
+                    const float in = x[i], y = b0 * in + s1;
+                    s1 = b1 * in - a1 * y + s2;
+                    s2 = b2 * in - a2 * y;
+                    x[i] = y;
+                }
+                if (!(fabsf(s1) < 64.0f) || !(fabsf(s2) < 64.0f)) s1 = s2 = 0.0f;   // never let it run away
+                gMaster.z[k][b][0] = s1 + 1e-18f;   // anti-denormal
+                gMaster.z[k][b][1] = s2;
+            }
+        }
+    }
+    // limiter: this block's peak sets the target; the block before it is what goes out now
+    const float thr = kMixerLimiterDataLibrary[(mixer.limiter <= kMaxMixerLimiter) ? mixer.limiter : kMaxMixerLimiter].data;
+    float pk = 0.0f;
+    for (uint16_t i = 0; i < I2S_BLOCK_SIZE; i++) {
+        const float a = fabsf(audioSend_L[i]), b = fabsf(audioSend_R[i]);
+        if (a > pk) pk = a;
+        if (b > pk) pk = b;
+    }
+    if (!(pk < 1000.0f)) pk = 1000.0f;
+    const float t = (pk > thr) ? (thr / pk) : 1.0f;
+    const float target = (t < gMaster.tPrev) ? t : gMaster.tPrev;
+    float g = gMaster.g;
+    if (!(g > 0.0f) || (g > 1.0f)) g = 1.0f;
+    const bool attack = (target < g);
+    const float step = attack ? ((target - g) / I2S_BLOCK_SIZE) : 0.0f;
+    float gLow = g, oL = 0.0f, oR = 0.0f;
+    for (uint16_t i = 0; i < I2S_BLOCK_SIZE; i++) {
+        if (attack) g += step; else g += (target - g) * kMasterRelease;
+        if (g < gLow) gLow = g;
+        const float l = audioSend_L[i], r = audioSend_R[i];
+        audioSend_L[i] = gMaster.dl[0][i] * g;
+        audioSend_R[i] = gMaster.dl[1][i] * g;
+        gMaster.dl[0][i] = l;
+        gMaster.dl[1][i] = r;
+        const float al = fabsf(audioSend_L[i]), ar = fabsf(audioSend_R[i]);
+        if (al > oL) oL = al;
+        if (ar > oR) oR = ar;
+    }
+    if (attack) g = target;
+    gMaster.g = g;
+    gMaster.tPrev = t;
+    if (gLow < gMaster.grMin) gMaster.grMin = gLow;
+    if (oL > gMaster.pk[0]) gMaster.pk[0] = oL;
+    if (oR > gMaster.pk[1]) gMaster.pk[1] = oR;
+}
+
+
 // Custom: crash / stuck screen. The fault handler (Core/Src/fault.c) and SysTick call in here.
 extern Controller controller;
 extern "C" {
@@ -274,6 +388,9 @@ void Controller::initialize() {
     // Initialize timing base and DSP modules with startup defaults.
     dwt_initialize();  // High-resolution microsecond timing for profiling
     memset(gPolyTailRaw, 0, sizeof(gPolyTailRaw));   // custom: POLY voices start silent
+    memset(&gMaster, 0, sizeof(gMaster));             // custom (V4.40): MASTER (D2 isn't cleared at start-up)
+    gMaster.g = gMaster.tPrev = gMaster.grMin = 1.0f;
+    master_calc();
     synth_init();   // custom: SYNTH pads (SDRAM)
     memset(gFileSlotState, FILE_NONE, sizeof(gFileSlotState));   // custom: slot map
     memset(gKitSlotState, FILE_NONE, sizeof(gKitSlotState));
@@ -497,6 +614,9 @@ void Controller::update() {
 
         // Custom: sampling from Line In (meter, saving the take).
         sampling_update();
+
+        // Custom (V4.40): MASTER page meters, 20 times a second.
+        if ((page == PAGE_MASTER) && ((HAL_GetTick() - masterMeterTick) >= 50)) { masterMeterTick = HAL_GetTick(); pageDirty = true; }
 
         // Custom: live CPU readout on the Routing and Reverb pages.
         if (((page == PAGE_ROUTE) || (page == PAGE_REVERB)) && ((HAL_GetTick() - routeCpuTick) >= 500)) {
@@ -3029,6 +3149,7 @@ void Controller::keyboard_action() {
                                     if (page == PAGE_RENAME) rename_close(false);   // custom: RENAME - cancel, back to the KIT table
                                     else if (menu == MIXER_MENU) { pageSwap = kMainView; metro_select(); pageSwap = false; if (kMainView) { mixSel = 0; page_open(PAGE_MIX); } }
                                     else if ((page == PAGE_MIX) && kMainView) { kitKnobsDrawn = false; page_open(PAGE_KIT); }   // custom: third press - the KIT table
+                                    else if ((page == PAGE_KIT) && kMainView) { masterKnobsDrawn = false; page_open(PAGE_MASTER); }   // custom (V4.40): fourth - MASTER
                                     else { pageSwap = kMainView; mixer_select(); pageSwap = false; }   // custom: straight to the Routing page
                                 }
                                 break;
@@ -3933,6 +4054,7 @@ void Controller::encoder_incValue(uint8_t encoderNum_) {
     if ((page == PAGE_SP) && ((encoderNum_ == 2) || (encoderNum_ == 3))) { sp_knob(encoderNum_, 1); return; }   // custom: SP FILTER / SWEEP
     if (page == PAGE_SYNTH) { synth_knob(encoderNum_, 1); return; }   // custom: SYNTH knobs
     if (page == PAGE_KIT) { kit_knob(encoderNum_, 1); return; }       // custom: KIT table knobs
+    if (page == PAGE_MASTER) { master_knob(encoderNum_, 1); return; } // custom: MASTER knobs
     if (page == PAGE_RENAME) { rename_knob(encoderNum_, 1); return; } // custom: RENAME
     if (page == PAGE_PERFORM) { perform_knob(encoderNum_, 1); return; }   // custom: PERFORM knobs
     if (page == PAGE_ECHO) { echo_knob(encoderNum_, 1); return; }         // custom: ECHO knobs
@@ -4618,6 +4740,7 @@ void Controller::encoder_decValue(uint8_t encoderNum_) {
     if ((page == PAGE_SP) && ((encoderNum_ == 2) || (encoderNum_ == 3))) { sp_knob(encoderNum_, -1); return; }   // custom: SP FILTER / SWEEP
     if (page == PAGE_SYNTH) { synth_knob(encoderNum_, -1); return; }   // custom: SYNTH knobs
     if (page == PAGE_KIT) { kit_knob(encoderNum_, -1); return; }       // custom: KIT table knobs
+    if (page == PAGE_MASTER) { master_knob(encoderNum_, -1); return; } // custom: MASTER knobs
     if (page == PAGE_RENAME) { rename_knob(encoderNum_, -1); return; } // custom: RENAME
     if (page == PAGE_PERFORM) { perform_knob(encoderNum_, -1); return; }   // custom: PERFORM knobs
     if (page == PAGE_ECHO) { echo_knob(encoderNum_, -1); return; }         // custom: ECHO knobs
@@ -5950,7 +6073,7 @@ void Controller::page_close(bool toStock_) {
     const bool wasMain = (page == PAGE_MAIN);
     const bool wasChop = (page == PAGE_CHOP);
     const bool wasSp = (page == PAGE_SP) || (page == PAGE_SYNTH);   // custom: the SYNTH page took the knob boxes too
-    const bool wasKit = (page == PAGE_KIT) || (page == PAGE_RENAME);   // custom: KIT table / RENAME took the knob boxes
+    const bool wasKit = (page == PAGE_KIT) || (page == PAGE_RENAME) || (page == PAGE_MASTER);   // custom: KIT table / RENAME / MASTER took the knob boxes
     if (wasChop) { chopActive = false; chopPlay = false; chopRe = false; }   // custom: leaving Chop frees the undo region
     page = PAGE_NONE;
     if (wasKit && (menu == METRO_MENU)) {   // custom: the metronome's own boxes back
@@ -11856,6 +11979,9 @@ void Controller::page_draw() {
         case PAGE_KIT:     // custom
             page_drawKit();
             break;
+        case PAGE_MASTER:  // custom (V4.40)
+            page_drawMaster();
+            break;
         case PAGE_RENAME:  // custom
             page_drawRename();
             break;
@@ -14185,6 +14311,13 @@ void Controller::ext_encode(uint8_t* d_, bool project_) {
         d_[extAddr(kExtChord)] = pitchChord;
         d_[extAddr(kExtStrum + 0)] = pitchStrum;
         d_[extAddr(kExtStrum + 1)] = pitchStrumOrder;
+        d_[extAddr(kExtMaster + 0)] = (uint8_t)(kExtMasterMark | (master.on ? 1 : 0));   // custom (V4.40): MASTER EQ
+        d_[extAddr(kExtMaster + 1)] = (uint8_t)(master.low + kMasterGainMax);
+        d_[extAddr(kExtMaster + 2)] = (uint8_t)(master.mid + kMasterGainMax);
+        d_[extAddr(kExtMaster + 3)] = (uint8_t)(master.high + kMasterGainMax);
+        d_[extAddr(kExtMaster + 4)] = master.lowF;
+        d_[extAddr(kExtMaster + 5)] = master.midF;
+        d_[extAddr(kExtMaster + 6)] = master.highF;
     }
 }
 
@@ -14199,7 +14332,7 @@ void Controller::ext_decode(const uint8_t* d_, bool project_) {
     /// settings and keep what the older places gave for the rest.
     if (d_[extAddr(0)] != kExtFileMark) {
         for (uint8_t l = 0; l < kLayerLibrarySize; l++) { layerLibrary[l].spFilter = kSpFilterDefault; layerLibrary[l].spSweep = kSpSweepDefault; layerLibrary[l].poly = false; }
-        if (project_) { pitchChord = 0; pitchStrum = 0; pitchStrumOrder = STRUM_UP; }
+        if (project_) { pitchChord = 0; pitchStrum = 0; pitchStrumOrder = STRUM_UP; master = kMasterDefault; master_calc(); }
         extMuteValid = false;
         return;
     }
@@ -14242,6 +14375,20 @@ void Controller::ext_decode(const uint8_t* d_, bool project_) {
         const uint8_t sm = d_[extAddr(kExtStrum + 0)], so = d_[extAddr(kExtStrum + 1)];
         pitchStrum = (sm < kStrumCount) ? sm : 0;
         pitchStrumOrder = (so < kStrumOrderCount) ? so : STRUM_UP;
+        // custom (V4.40): MASTER EQ - projects from before it come back flat and off
+        const uint8_t m0 = d_[extAddr(kExtMaster + 0)];
+        master = kMasterDefault;
+        if ((m0 & 0xF0) == kExtMasterMark) {
+            auto gain = [&](uint8_t i_) -> int8_t { const uint8_t v = d_[extAddr(kExtMaster + i_)]; return (v <= 2 * kMasterGainMax) ? (int8_t)(v - kMasterGainMax) : 0; };
+            master.on = (m0 & 1) != 0;
+            master.low = gain(1); master.mid = gain(2); master.high = gain(3);
+            const uint8_t lf = d_[extAddr(kExtMaster + 4)], mf = d_[extAddr(kExtMaster + 5)], hf = d_[extAddr(kExtMaster + 6)];
+            if (lf < kMasterLowCount) master.lowF = lf;
+            if (mf < kMasterMidCount) master.midF = mf;
+            if (hf < kMasterHighCount) master.highF = hf;
+        }
+        master_calc();
+        page_markDirty(PAGE_MASTER);
     }
 }
 
@@ -21746,6 +21893,239 @@ static void kit_decay(const Layer& L, char* o_, size_t n_) {
     else snprintf(o_, n_, "%u MS", (unsigned)(sample_envMs(L.envDecay, kEnvDecayMaxMs) + 0.5f));
 }
 
+#pragma GCC push_options
+#pragma GCC optimize ("Os")   // custom: flash is tight - UI code built for size
+// ---------------------------------------------------------------------------------------------
+// Custom (V4.40): MASTER page (Mixer key four times) - the whole signal path at a glance, the
+// master EQ's curve and the limiter / output meters. The knobs are the EQ and the limiter.
+// ---------------------------------------------------------------------------------------------
+static const char* const kMasterHdr[8] = {"EQ          ", "LOW         ", "LOW FREQ    ", "MID         ", "MID FREQ    ", "HIGH        ", "HIGH FREQ   ", "LIMITER     "};
+
+static void master_hz(uint16_t hz_, char* o_, size_t n_) {
+    if (hz_ >= 1000) { if (hz_ % 1000) snprintf(o_, n_, "%u.%uK", hz_ / 1000, (hz_ % 1000) / 100); else snprintf(o_, n_, "%uK", hz_ / 1000); }
+    else snprintf(o_, n_, "%u", hz_);
+}
+
+static void master_db(int8_t db_, char* o_, size_t n_) {
+    if (db_ == 0) snprintf(o_, n_, "0 DB"); else snprintf(o_, n_, "%+d DB", db_);
+}
+
+void Controller::master_knob(uint8_t k_, int8_t step_) {
+    /// @brief Knob 1 EQ on / off, 2-7 LOW, LOW FREQ, MID, MID FREQ, HIGH, HIGH FREQ, 8 LIMITER.
+    auto clamp = [](int16_t v, int16_t lo, int16_t hi) -> int16_t { return (v < lo) ? lo : ((v > hi) ? hi : v); };
+    switch (k_) {
+        case 0: master.on = (step_ > 0); break;
+        case 1: master.low = (int8_t)clamp(master.low + step_, -kMasterGainMax, kMasterGainMax); break;
+        case 2: master.lowF = (uint8_t)clamp((int16_t)master.lowF + step_, 0, kMasterLowCount - 1); break;
+        case 3: master.mid = (int8_t)clamp(master.mid + step_, -kMasterGainMax, kMasterGainMax); break;
+        case 4: master.midF = (uint8_t)clamp((int16_t)master.midF + step_, 0, kMasterMidCount - 1); break;
+        case 5: master.high = (int8_t)clamp(master.high + step_, -kMasterGainMax, kMasterGainMax); break;
+        case 6: master.highF = (uint8_t)clamp((int16_t)master.highF + step_, 0, kMasterHighCount - 1); break;
+        case 7: mixer_setLimiter((uint8_t)clamp((int16_t)mixer.limiter + step_, kMinMixerLimiter, kMaxMixerLimiter)); break;
+        default: break;
+    }
+    if ((k_ >= 1) && (k_ <= 6) && !master.on) master.on = true;   // turning a band switches the EQ on
+    master_calc();
+    lcd.setProtect(false);
+    master_drawKnobs(false);
+    lcd.setProtect(true, kPageX, kPageY, kPageWidth, kPageHeight);
+    page_markDirty(PAGE_MASTER);
+}
+
+void Controller::master_drawKnobs(bool full_) {
+    /// @brief The 8 knob boxes while the MASTER page is up.
+    if (page != PAGE_MASTER) return;
+    if (full_) {
+        lcd.setBackColor(BLACK);
+        for (uint8_t k = 0; k < 8; k++) lcd.clearRect(kMenuLineX[k] + 2, kMenuHeaderY[k], 170, (kMenuDataY[k] + 16) - kMenuHeaderY[k]);
+    }
+    lcd_setMenuHeaderState(CYAN);
+    for (uint8_t k = 0; k < 8; k++) lcd.drawText(kMasterHdr[k], 12, kMenuHeaderX[k], kMenuHeaderY[k]);
+    lcd_setMenuDataState(WHITE);
+    char t[24], v[24];
+    auto put = [&](uint8_t k, const char* s_) { snprintf(t, sizeof(t), "%13s", s_); lcd.drawText(t, 13, kMenuDataX[k], kMenuDataY[k]); };
+    put(0, master.on ? "ON" : "OFF");
+    master_db(master.low, v, sizeof(v)); put(1, v);
+    master_hz(kMasterLowHz[master.lowF], t, sizeof(t)); snprintf(v, sizeof(v), "%s HZ", t); put(2, v);
+    master_db(master.mid, v, sizeof(v)); put(3, v);
+    master_hz(kMasterMidHz[master.midF], t, sizeof(t)); snprintf(v, sizeof(v), "%s HZ", t); put(4, v);
+    master_db(master.high, v, sizeof(v)); put(5, v);
+    master_hz(kMasterHighHz[master.highF], t, sizeof(t)); snprintf(v, sizeof(v), "%s HZ", t); put(6, v);
+    { const char* p = kMixerLimiterDataLibrary[mixer.limiter].nameLongR; while (*p == ' ') p++; snprintf(v, sizeof(v), "%s DB", p); put(7, v); }
+}
+
+void Controller::page_drawMaster() {
+    /// @brief The signal path as a row of boxes (lit = doing something), the master EQ's real
+    /// curve (from the same coefficients the audio uses), and meters: limiter gain reduction and
+    /// the output peaks. The meters redraw on their own; the rest only when something changed.
+    static uint32_t prevPath = 0, prevCurve = 0;
+    static int16_t prevMeter[3] = {-1, -1, -1};
+    const uint16_t gx = 30, gw = 720, gTop = 246, gH = 124, gMid = gTop + gH / 2;   // EQ graph: +-12 dB
+    const uint16_t mx = 790, mw = 34, mgap = 14;                                      // meters
+    char text[96];
+    lcd.setBackColor(BLACK);
+    if (pageFullRedraw) {
+        pageFullRedraw = false;
+        prevPath = prevCurve = 0;
+        prevMeter[0] = prevMeter[1] = prevMeter[2] = -1;
+        lcd.clearRect(kPageX, kPageY, kPageWidth, kPageHeight);
+        lcd.setFont(FONT_14x18);
+        lcd.setAlignment(LEFT);
+        lcd.setForeColor(kThemeAccent);
+        lcd.drawText("MASTER", 6, 30, 133);
+        lcd.setForeColor(kThemeLine);
+        lcd.drawHLine(30, 177, 900);
+        lcd.setFont(FONT_07x09);
+        lcd.setAlignment(CENTER);
+        lcd.setForeColor(kThemeHeader);
+        static const uint16_t fq[5] = {50, 100, 1000, 5000, 10000};
+        static const char* const fl[5] = {"50", "100", "1K", "5K", "10K"};
+        for (uint8_t i = 0; i < 5; i++) lcd.drawText(fl[i], strlen(fl[i]), gx + (uint16_t)(gw * log10f(fq[i] / 20.0f) / 3.0f), gTop + gH + 4);
+        static const char* const ml[3] = {"LIMIT", "L", "R"};
+        for (uint8_t i = 0; i < 3; i++) lcd.drawText(ml[i], strlen(ml[i]), mx + i * (mw + mgap) + mw / 2, gTop + gH + 4);
+        lcd.setAlignment(LEFT);
+        static const char* const tips[] = {"KNOB 1: EQ ON / OFF", "KNOBS 2-7: LOW, MID, HIGH", "KNOB 8: LIMITER", "MIXER: BACK TO ROUTE"};
+        page_drawTips(tips, 4, 418);
+        masterKnobsDrawn = false;
+    }
+    if (!masterKnobsDrawn) { master_drawKnobs(true); masterKnobsDrawn = true; }
+
+    // ---- 1. the signal path: drums -> filters -> effects -> reverb -> master EQ -> limiter -> out
+    const bool sends = (routeMode == ROUTE_SENDS);
+    const bool wide = reverb.active && (reverb.type == rvp::T_WIDEN);
+    const bool lit[7] = {true, filter[0].active || filter[1].active, effect[0].active || effect[1].active, reverb.active, master.on, true, !mixer.masterMute};
+    const char* const nm[7] = {"DRUMS", "FILTERS", "EFFECTS", wide ? "WIDENER" : "REVERB", "MASTER EQ", "LIMITER", "OUT"};
+    uint32_t h = 2166136261u;
+    for (uint8_t i = 0; i < 7; i++) h = (h ^ (lit[i] ? 2u : 1u)) * 16777619u;
+    h = (h ^ (sends ? 5u : 3u)) * 16777619u;
+    h = (h ^ (wide ? 7u : 9u)) * 16777619u;
+    if (h != prevPath) {
+        prevPath = h;
+        const uint16_t bw = 108, gap = 20, by = 188, bh = 30;
+        lcd.setFont(FONT_07x09);
+        lcd.setAlignment(CENTER);
+        lcd.clearRect(30, by, 900, bh + 26);
+        for (uint8_t i = 0; i < 7; i++) {
+            const uint16_t x = (uint16_t)(30 + i * (bw + gap));
+            const RGB16Color fr = lit[i] ? ((i >= 4) ? kThemeAmber : kThemeAccent) : kThemeLine;
+            const RGB16Color fill = lit[i] ? page_mix(BLACK, fr, 0.14f) : BLACK;
+            lcd.setForeColor(fill);
+            lcd.fillRect(x + 1, by + 1, bw - 2, bh - 2);
+            lcd.setForeColor(fr);
+            lcd.drawRect(x, by, bw, bh);
+            lcd.setBackColor(fill);
+            lcd.setForeColor(lit[i] ? kThemeInk : kThemeMid);
+            lcd.drawText(nm[i], strlen(nm[i]), x + bw / 2, by + 11);
+            lcd.setBackColor(BLACK);
+            if (i < 6) {   // the arrow to the next box
+                lcd.setForeColor(kThemeLine);
+                const uint16_t ax = x + bw + 3, ay = by + bh / 2;
+                lcd.drawHLine(ax, ay, gap - 6);
+                lcd.drawVLine(ax + gap - 8, ay - 2, 5);
+                lcd.drawVLine(ax + gap - 9, ay - 3, 7);
+            }
+        }
+        // under the middle three: how they're wired
+        lcd.setForeColor(kThemeHeader);
+        const char* how = sends ? "SENDS: SIDE BY SIDE, EACH DRUM SENDS TO EACH ONE" : "CHAIN: ONE AFTER ANOTHER, EACH DRUM ENTERS WHERE ROUTE SAYS";
+        lcd.drawText(how, strlen(how), 30 + 2 * (bw + gap) + bw / 2, by + bh + 8);
+        lcd.setAlignment(LEFT);
+    }
+
+    // ---- 2. summary line
+    {
+        char lo[8], mi[8], hi[8];
+        master_hz(kMasterLowHz[master.lowF], lo, sizeof(lo));
+        master_hz(kMasterMidHz[master.midF], mi, sizeof(mi));
+        master_hz(kMasterHighHz[master.highF], hi, sizeof(hi));
+        const char* p = kMixerLimiterDataLibrary[mixer.limiter].nameLongR; while (*p == ' ') p++;
+        snprintf(text, sizeof(text), "EQ %-3s  LOW %+d %s  MID %+d %s  HIGH %+d %s  LIMIT %s DB", master.on ? "ON" : "OFF",
+                 master.low, lo, master.mid, mi, master.high, hi, p);
+        static uint32_t prevSum = 0;   // the meters redraw the page 20 times a second: the text only when it changed
+        uint32_t hs = 2166136261u;
+        for (const char* q = text; *q; q++) hs = (hs ^ (uint8_t)*q) * 16777619u;
+        if ((hs != prevSum) || (prevCurve == 0)) { prevSum = hs; page_drawSummary(text, 6, master.on ? kThemeAmber : kThemeMid); }
+    }
+
+    // ---- 3. the EQ curve (only when a setting changed)
+    h = 2166136261u;
+    const uint8_t vals[7] = {(uint8_t)master.on, (uint8_t)master.low, (uint8_t)master.mid, (uint8_t)master.high, master.lowF, master.midF, master.highF};
+    for (uint8_t i = 0; i < 7; i++) h = (h ^ vals[i]) * 16777619u;
+    if (h != prevCurve) {
+        prevCurve = h;
+        float c[3][5];
+        master_coef(0, kMasterLowHz[master.lowF], master.low, c[0]);
+        master_coef(1, kMasterMidHz[master.midF], master.mid, c[1]);
+        master_coef(2, kMasterHighHz[master.highF], master.high, c[2]);
+        const RGB16Color edge = master.on ? kThemeAccent : kThemeLine;
+        const RGB16Color fill = page_mix(BLACK, edge, 0.25f);
+        const float pxPerDb = (gH / 2) / 12.0f;
+        for (uint16_t i = 0; i < gw; i++) {
+            const uint16_t x = gx + i;
+            const float hz = 20.0f * powf(10.0f, 3.0f * i / gw);
+            const float w = 6.2831853f * hz / AUDIO_SAMPLE_RATE, c1 = cosf(w), c2 = cosf(2.0f * w);
+            float db = 0.0f;
+            for (uint8_t b = 0; b < 3; b++) {
+                const float* k = c[b];
+                const float num = k[0] * k[0] + k[1] * k[1] + k[2] * k[2] + 2.0f * (k[0] * k[1] + k[1] * k[2]) * c1 + 2.0f * k[0] * k[2] * c2;
+                const float den = 1.0f + k[3] * k[3] + k[4] * k[4] + 2.0f * (k[3] + k[3] * k[4]) * c1 + 2.0f * k[4] * c2;
+                if ((num > 0.0f) && (den > 0.0f)) db += 10.0f * log10f(num / den);
+            }
+            if (db > 12.0f) db = 12.0f;
+            if (db < -12.0f) db = -12.0f;
+            const int16_t yv = (int16_t)(gMid - db * pxPerDb + 0.5f);
+            lcd.setForeColor(BLACK);
+            lcd.drawVLine(x, gTop, gH);
+            if ((i % 60) == 0) { lcd.setForeColor(kThemeLine); for (uint16_t y = gTop; y < gTop + gH; y += 4) lcd.drawPixel(x, y); }
+            if (yv < gMid) { lcd.setForeColor(fill); lcd.drawVLine(x, yv, gMid - yv); }
+            else if (yv > gMid) { lcd.setForeColor(fill); lcd.drawVLine(x, gMid + 1, yv - gMid); }
+            lcd.setForeColor(kThemeLine);
+            if ((i & 3) == 0) { lcd.drawPixel(x, gTop + (uint16_t)(6 * pxPerDb)); lcd.drawPixel(x, gTop + gH - (uint16_t)(6 * pxPerDb)); }
+            lcd.drawPixel(x, gMid);
+            lcd.setForeColor(edge);
+            lcd.drawPixel(x, yv);
+            lcd.drawPixel(x, yv + 1);
+        }
+        lcd.setFont(FONT_07x09);
+        lcd.setForeColor(kThemeHeader);
+        lcd.drawText("+12", 3, gx + gw + 4, gTop);
+        lcd.drawText("  0", 3, gx + gw + 4, gMid - 4);
+        lcd.drawText("-12", 3, gx + gw + 4, gTop + gH - 9);
+    }
+
+    // ---- 4. meters: limiter gain reduction (0 .. -12 dB, down from the top) and L / R peaks (-48 .. 0 dB)
+    {
+        const float gr = gMaster.grMin, pl = gMaster.pk[0], pr = gMaster.pk[1];
+        gMaster.grMin = 1.0f;
+        gMaster.pk[0] = gMaster.pk[1] = 0.0f;
+        const float grDb = (gr < 1.0f) ? (-20.0f * log10f((gr > 0.001f) ? gr : 0.001f)) : 0.0f;
+        int16_t v[3];
+        v[0] = (int16_t)(gH * ((grDb > 12.0f) ? 1.0f : grDb / 12.0f));
+        for (uint8_t k = 0; k < 2; k++) {
+            const float p = (k ? pr : pl) * mixer.volumeLeftFloat;
+            const float db = (p > 0.004f) ? 20.0f * log10f(p) : -48.0f;
+            const float f = (db + 48.0f) / 48.0f;
+            v[k + 1] = (int16_t)(gH * ((f < 0.0f) ? 0.0f : ((f > 1.0f) ? 1.0f : f)));
+        }
+        for (uint8_t k = 0; k < 3; k++) {
+            // fall slowly, jump up at once
+            int16_t s = v[k];
+            if ((prevMeter[k] >= 0) && (s < prevMeter[k] - 4)) s = prevMeter[k] - 4;
+            if (s == prevMeter[k]) continue;
+            prevMeter[k] = s;
+            const uint16_t x = mx + k * (mw + mgap);
+            lcd.setForeColor(page_mix(BLACK, kThemeLine, 0.5f));
+            lcd.fillRect(x, gTop, mw, gH);
+            if (s > 0) {
+                if (k == 0) { lcd.setForeColor(kThemeAmber); lcd.fillRect(x, gTop, mw, (uint16_t)s); }
+                else { lcd.setForeColor((s > gH - 6) ? kThemeAccent : kThemeGood); lcd.fillRect(x, (uint16_t)(gTop + gH - s), mw, (uint16_t)s); }
+            }
+        }
+    }
+    lcd.setAlignment(LEFT);
+}
+#pragma GCC pop_options
+
 void Controller::kit_knob(uint8_t k_, int8_t step_) {
     /// @brief Knob 1 picks the drum; 2-8 change it (holding ADD: every drum by the same step).
     if (k_ == 0) {
@@ -21829,7 +22209,7 @@ void Controller::page_drawKit() {
         lcd.setFont(FONT_07x09);
         lcd.setForeColor(kThemeHeader);
         for (uint8_t c = 0; c < 9; c++) lcd.drawText(kCol[c], strlen(kCol[c]), cx[c] + 4, 184);
-        static const char* const tips[] = {"PADS / KNOB 1: PICK A DRUM", "KNOBS: CHANGE IT", "HOLD ADD + KNOB: ALL DRUMS", "ADD + CENTER: RENAME", "MIXER: BACK TO ROUTE"};
+        static const char* const tips[] = {"PADS / KNOB 1: PICK A DRUM", "KNOBS: CHANGE IT", "HOLD ADD + KNOB: ALL DRUMS", "ADD + CENTER: RENAME", "MIXER: MASTER"};
         page_drawTips(tips, 5, 428);
         kitKnobsDrawn = false;
     }
@@ -34942,6 +35322,7 @@ void Controller::processAudioSend(uint32_t* outputBuffer) {
     }
 
     processAudioPerform();   // custom: PERFORM effects on the whole mix
+    master_process();        // custom (V4.40): MASTER EQ, then the limiter
 
     // 2. MASTER MUTE CHECK
     // Output silence and return when master mute is enabled.
