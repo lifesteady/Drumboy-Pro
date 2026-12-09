@@ -13,6 +13,12 @@
 //   ROOM     inspired by the AMS RMX16 Ambience: strong early reflections + a short tail.
 //   NONLIN   inspired by the AMS RMX16 NonLin 2: a dense burst that stops dead (gated).
 //            SIZE = gate length, DECAY = shape (0 reverse, 50 flat, 100 falling).
+//   WIDENER  not a reverb (V4.39): a mid/side stereo widener. What's sent in comes back as a
+//            SIDE signal only (+S left, -S right), so the centre stays where it was and the mix
+//            still sums to mono cleanly. S = the input, bass cut, delayed and smeared.
+//            SIZE = time (1-25 ms), DECAY = diffusion (smears the delay so it doesn't comb),
+//            DAMPING = bass mono (40-400 Hz: below it nothing is widened), WET = width.
+//            Uses the NONLIN line (nothing else runs at the same time).
 
 #ifndef REVERB_PLUS_H
 #define REVERB_PLUS_H
@@ -23,8 +29,8 @@
 
 namespace rvp {
 
-enum : uint8_t { T_STANDARD = 0, T_VINTAGE = 1, T_PLATE = 2, T_ROOM = 3, T_NONLIN = 4 };
-static const uint8_t kTypeCount = 5;
+enum : uint8_t { T_STANDARD = 0, T_VINTAGE = 1, T_PLATE = 2, T_ROOM = 3, T_NONLIN = 4, T_WIDEN = 5 };
+static const uint8_t kTypeCount = 6;
 
 // Delay line with a fixed (maximum) buffer; the delay actually used is just a read offset,
 // so changing SIZE never moves memory around.
@@ -126,6 +132,12 @@ struct Engine {
     float nlGL[kNlTaps], nlGR[kNlTaps];
     float nlLpCoef = 1.0f, nlLpL = 0.0f, nlLpR = 0.0f;
 
+    // WIDENER
+    uint32_t wdN = 441;          // delay (samples)
+    float wdDiff = 0.4f;         // allpass gain
+    float wdHpA = 0.98f;         // one-pole high-pass: bass stays mono
+    float wdHpX = 0.0f, wdHpY = 0.0f;
+
     // state
     float bwState = 0.0f, lpL = 0.0f, lpR = 0.0f;
     float lfo = 0.0f, lfo2 = 0.0f;
@@ -155,6 +167,7 @@ struct Engine {
         bwState = lpL = lpR = 0.0f;
         lastL = lastR = prevL = prevR = inHold = 0.0f;
         outLpL = outLpR = erLp = nlLpL = nlLpR = 0.0f;
+        wdHpX = wdHpY = 0.0f;
         phase = 0;
     }
 
@@ -240,6 +253,13 @@ struct Engine {
                 nlLpCoef = 0.92f - 0.75f * dm;
                 return;
             }
+            case T_WIDEN: {
+                wdN = clampLen((1.0f + 24.0f * s) * rate / 1000.0f, nl);              // 1 .. 25 ms
+                wdDiff = 0.10f + 0.60f * d;                                          // smear
+                const float fc = 40.0f * powf(10.0f, dm);                            // 40 .. 400 Hz
+                wdHpA = expf(-6.2831853f * fc / rate);
+                return;
+            }
             case T_PLATE:
             default:
                 sizeMul = 0.45f + 0.49f * s;
@@ -312,6 +332,17 @@ struct Engine {
     // One sample in, stereo wet out.
     inline void process(float in_, float& oL_, float& oR_) {
         switch (type) {
+            case T_WIDEN: {
+                wdHpY = wdHpA * (wdHpY + in_ - wdHpX);   // bass out of the side
+                wdHpX = in_;
+                nl.write(wdHpY);
+                float sd = nl.tap(wdN);
+                sd = allpass(nlApL[0], kNlApL[0], wdDiff, sd);
+                sd = allpass(nlApR[0], kNlApR[0], wdDiff, sd);
+                oL_ = sd;
+                oR_ = -sd;                               // side only: sums to nothing in mono
+                return;
+            }
             case T_NONLIN: {
                 nl.write(in_);
                 float l = 0.0f, r = 0.0f;
@@ -376,7 +407,7 @@ struct Engine {
 
     // Rough 60 dB decay time in seconds (for the page drawing), and the high-frequency one.
     float tailSeconds(bool highs_) const {
-        if (type == T_NONLIN) return 0.0f;
+        if ((type == T_NONLIN) || (type == T_WIDEN)) return 0.0f;
         const float rate = halfRate ? 22050.0f : 44100.0f;
         // one trip round the figure-of-eight = both halves; two decay multipliers per trip
         const float loop = (float)(nApL1 + nDL1 + nApL2 + nDL2 + nApR1 + nDR1 + nApR2 + nDR2) / rate;

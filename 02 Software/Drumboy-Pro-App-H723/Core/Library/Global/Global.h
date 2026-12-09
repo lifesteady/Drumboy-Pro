@@ -2475,7 +2475,7 @@ const uint16_t kPageMfpWidth                        = 61;
 const uint16_t kPageMfpHeight                       = 11;
 
 // Shown on the boot screen so it's always clear which build is running.
-const char kFirmwareBootText[]                      = "[ CUSTOM FW V4.38 | ANALYZING SDCARD ]";
+const char kFirmwareBootText[]                      = "[ CUSTOM FW V4.39 | ANALYZING SDCARD ]";
 
 const uint8_t kMinSwing                             = 50;
 const uint8_t kMaxSwing                             = 75;
@@ -6287,8 +6287,8 @@ const uint8_t kMinReverbWet                         = 0;
 const uint8_t kMaxReverbWet                         = 100;
 
 // Custom: reverb TYPE knob (first knob, was ACTIVE): OFF, then the five reverbs.
-const char kReverbTypeKnobName[rvp::kTypeCount + 1][11] = {"       OFF", "  STANDARD", "   VINTAGE", "     PLATE", "      ROOM", "    NONLIN"};
-const char kReverbTypeName[rvp::kTypeCount][9] = {"STANDARD", "VINTAGE", "PLATE", "ROOM", "NONLIN"};
+const char kReverbTypeKnobName[rvp::kTypeCount + 1][11] = {"       OFF", "  STANDARD", "   VINTAGE", "     PLATE", "      ROOM", "    NONLIN", "   WIDENER"};
+const char kReverbTypeName[rvp::kTypeCount][9] = {"STANDARD", "VINTAGE", "PLATE", "ROOM", "NONLIN", "WIDENER"};
 const uint8_t kReverbTypeFileMark = 0xB0;              // song byte 178 = 0xB0 | type
 const bool kInitialReverbActive                     = false;  // custom: new songs start dry (stock: true)
 const uint8_t kInitialReverbSize                    = 25;

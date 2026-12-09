@@ -6288,7 +6288,8 @@ void Controller::page_drawSends() {
         lcd.setFont(FONT_07x09);
         for (uint8_t c = 0; c < 6; c++) {
             lcd.setForeColor(c ? k808[c - 1] : kThemeHeader);
-            lcd.drawText(kCol[c], strlen(kCol[c]), cx[c] + 4, 184);
+            const char* cn = ((c == 5) && reverb.active && (reverb.type == rvp::T_WIDEN)) ? "WIDENER" : kCol[c];   // custom (V4.39)
+            lcd.drawText(cn, strlen(cn), cx[c] + 4, 184);
             if (c) lcd.fillRect(cx[c] + 4, 195, barW, 2);   // a colour strip under the name, like the 808's key row
         }
         static const char* const tips[] = {"PADS / KNOB 2: PICK A DRUM", "KNOBS 3-7: ITS SENDS", "ADD + KNOB: EVERY DRUM", "ADD + KNOB 5 / 6: LINE IN", "MIXER: NEXT"};
@@ -11888,9 +11889,14 @@ void Controller::page_drawReverb() {
     // custom: the extra engines report their own decay (checked against real impulse responses)
     const uint8_t vt = reverb.type;
     const bool nonlin = (vt == rvp::T_NONLIN);
+    const bool wide = (vt == rvp::T_WIDEN);   // custom (V4.39): WIDENER - a flat band, its height = WIDTH
+    const float wdMs = 1.0f + 24.0f * reverb.size / 100.0f;
+    const float wdHz = 40.0f * powf(10.0f, reverb.damping / 100.0f);
     const float nlGate = 0.060f + 0.490f * reverb.size / 100.0f;              // NONLIN gate length
     const float nlShape = (reverb.decay / 100.0f - 0.5f) * 2.0f;             // -1 reverse .. +1 falling
-    if ((vt != rvp::T_STANDARD) && !nonlin) {
+    if (wide) {
+        tail = tailHf = 4.0f;
+    } else if ((vt != rvp::T_STANDARD) && !nonlin) {
         tail = verbPlus.tailSeconds(false);
         tailHf = verbPlus.tailSeconds(true);
         if (tailHf > tail) tailHf = tail;
@@ -11936,14 +11942,17 @@ void Controller::page_drawReverb() {
     lcd.setAlignment(LEFT);
     lcd.setBackColor(BLACK);
     lcd.setForeColor(on ? kThemeAccent : kThemeMid);
-    lcd.drawText(on ? "REVERB    " : "REVERB OFF", 10, 30, 133);
+    lcd.drawText(on ? (wide ? "WIDENER   " : "REVERB    ") : "REVERB OFF", 10, 30, 133);
 
     char info[96];
     const uint16_t tailT = (uint16_t)(tail * 10.0f + 0.5f);
     const uint16_t hfT = (uint16_t)(tailHf * 10.0f + 0.5f);
     // custom: type first (yellow), then fixed-width numbers
     const char* tn = kReverbTypeName[(vt < rvp::kTypeCount) ? vt : 0];
-    if (nonlin)
+    if (wide)
+        snprintf(info, sizeof(info), "%-8s  TIME %2u MS  DIFFUSE %3u  BASS MONO %3u HZ  WIDTH %3u", tn, (unsigned)(wdMs + 0.5f), reverb.decay,
+                 (unsigned)(wdHz + 0.5f), reverb.wet);
+    else if (nonlin)
         snprintf(info, sizeof(info), "%-8s  GATE %3u MS  %-7s  PRE-DELAY %3u MS  WET %3u", tn, (unsigned)(nlGate * 1000.0f + 0.5f),
                  (reverb.decay < 40) ? "REVERSE" : ((reverb.decay > 60) ? "FALLING" : "FLAT"), (unsigned)(preSec * 1000.0f + 0.5f), reverb.wet);
     else
@@ -11990,6 +11999,10 @@ void Controller::page_drawReverb() {
             hLHf = (int16_t)(hL * hfK);
             hR = nlH(tr);
             hRHf = (int16_t)(hR * hfK);
+        }
+        if (wide) {   // the side signal: a flat band (WET = how wide), the inner part = what's above BASS MONO
+            hL = hR = (int16_t)(level0 + 0.5f);
+            hLHf = hRHf = (int16_t)(level0 * (1.0f - 0.6f * reverb.damping / 100.0f) + 0.5f);
         }
 
         // Upper half (L): black space, outer tail, inner high-frequency tail, edge
@@ -12049,7 +12062,7 @@ void Controller::page_drawReverb() {
     }
     lcd.setFont(FONT_07x09);
     lcd.setAlignment(RIGHT);
-    lcd.setForeColor((tail + preSec > axis) ? accent : BLACK);
+    lcd.setForeColor((!wide && (tail + preSec > axis)) ? accent : BLACK);
     lcd.drawText(">>", 2, gx + gw, base - hh - 2);
 }
 
@@ -19569,9 +19582,10 @@ void Controller::lcd_drawReverbMenu() {
     // Draw active and reverb parameter headers.
     lcd_setMenuHeaderState(CYAN);
     lcd.drawText(kHeaderActive, kMenuHeaderTextSize, kMenuHeaderX[0], kMenuHeaderY[0]);
-    lcd.drawText(kHeaderSize, kMenuHeaderTextSize, kMenuHeaderX[1], kMenuHeaderY[1]);
-    lcd.drawText(kHeaderDecay, kMenuHeaderTextSize, kMenuHeaderX[2], kMenuHeaderY[2]);
-    lcd.drawText(kHeaderDamping, kMenuHeaderTextSize, kMenuHeaderX[3], kMenuHeaderY[3]);
+    const bool wide = (reverb.type == rvp::T_WIDEN);   // custom (V4.39): the WIDENER's own names
+    lcd.drawText(wide ? "TIME      " : kHeaderSize, kMenuHeaderTextSize, kMenuHeaderX[1], kMenuHeaderY[1]);
+    lcd.drawText(wide ? "DIFFUSE   " : kHeaderDecay, kMenuHeaderTextSize, kMenuHeaderX[2], kMenuHeaderY[2]);
+    lcd.drawText(wide ? "BASS MONO " : kHeaderDamping, kMenuHeaderTextSize, kMenuHeaderX[3], kMenuHeaderY[3]);
     lcd.drawText(kHeaderPredelay, kMenuHeaderTextSize, kMenuHeaderX[4], kMenuHeaderY[4]);
     lcd.drawText(kHeaderSurround, kMenuHeaderTextSize, kMenuHeaderX[5], kMenuHeaderY[5]);
     lcd.drawText(kHeaderDry, kMenuHeaderTextSize, kMenuHeaderX[6], kMenuHeaderY[6]);
@@ -28633,14 +28647,14 @@ void Controller::reverb_setType(uint8_t type_) {
         reverb_configurePlus();
     }
     verbHold = false;
-    if (menu == REVERB_MENU) lcd_drawReverb_ActiveData();
+    if (menu == REVERB_MENU) lcd_drawReverbMenu();   // custom: the WIDENER renames knobs 2-4
     page_markDirty(PAGE_REVERB);
     page_markDirty(PAGE_ROUTE);
     lcd_updateGlobalMenuData(ENC_REVERB_ACTIVE);
 }
 
 void Controller::reverb_stepTypeKnob(bool up_) {
-    /// @brief Custom: TYPE knob = OFF, STANDARD, VINTAGE, PLATE, ROOM, NONLIN (no wrap).
+    /// @brief Custom: TYPE knob = OFF, STANDARD, VINTAGE, PLATE, ROOM, NONLIN, WIDENER (no wrap).
     const int8_t now = reverb.active ? (reverb.type + 1) : 0;
     const int8_t next = now + (up_ ? 1 : -1);
     if ((next < 0) || (next > rvp::kTypeCount)) return;
