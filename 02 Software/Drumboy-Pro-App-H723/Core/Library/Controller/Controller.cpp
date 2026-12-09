@@ -6300,7 +6300,9 @@ void Controller::route_knob(uint8_t slot_, int8_t step_) {
         } break;
         default: break;
     }
-    if (menu == MIXER_MENU) for (uint8_t k = 0; k < 8; k++) if ((routeMode == ROUTE_SENDS) || ((k != 4) && (k != 5))) lcd_drawRoute_Data(k);
+    // custom (V4.42): in SENDS a send knob redraws only its own box (all 8 per click flickered)
+    const bool justOne = (routeMode == ROUTE_SENDS) && (slot_ >= 2);
+    if (menu == MIXER_MENU) for (uint8_t k = 0; k < 8; k++) if ((justOne ? (k == slot_) : true) && ((routeMode == ROUTE_SENDS) || ((k != 4) && (k != 5)))) lcd_drawRoute_Data(k);
     page_markDirty(PAGE_ROUTE);
 }
 
@@ -6401,6 +6403,8 @@ void Controller::page_drawSends() {
     // custom (V4.37): each column in the TR-808 step-key colours - red, orange, yellow, cream, then red again
     static const RGB16Color k808[5] = {0xE1A5, 0xF444, 0xF685, 0xEF39, 0xE1A5};
     static uint32_t prev[kLayerLibrarySize];
+    static uint8_t prevSend[kLayerLibrarySize][5];   // custom (V4.42): a knob only redraws the part of the bar that moved
+    static int16_t prevSumDrum = -1;                 // custom (V4.42): the full-width summary row only when the drum changes
     static uint32_t prevFoot = 0;
     const uint16_t top = 200, rowH = 18, barW = 110;   // custom (V4.38): rows 18 high, so the foot line clears the tips
     lcd.setBackColor(BLACK);
@@ -6408,6 +6412,7 @@ void Controller::page_drawSends() {
         pageFullRedraw = false;
         memset(prev, 0, sizeof(prev));
         prevFoot = 0;
+        prevSumDrum = -1;
         lcd.clearRect(kPageX, kPageY, kPageWidth, kPageHeight);
         lcd.setFont(FONT_14x18);
         lcd.setAlignment(LEFT);
@@ -6437,15 +6442,28 @@ void Controller::page_drawSends() {
             for (int8_t k = 11; (k >= 0) && (nm[k] == ' '); k--) nm[k] = 0;
         }
         const char* pn = nm; while (*pn == ' ') pn++;
+        // custom (V4.42): the row's look (selection, name, mute) - only that clears and redraws the whole
+        // row. Turning a send just extends or trims its bar: a 900 px fill per click showed on the panel
+        // as a dark line sweeping down the screen.
         uint32_t h = 2166136261u;
         h = (h ^ (sel ? 1u : 0u)) * 16777619u;
-        for (uint8_t k = 0; k < 5; k++) h = (h ^ L.send[k]) * 16777619u;
         for (const char* q = pn; *q; q++) h = (h ^ (uint8_t)*q) * 16777619u;
         h = (h ^ (L.mute ? 7u : 3u)) * 16777619u;
         if (h == 0) h = 1;
-        if (prev[l] == h) continue;
-        prev[l] = h;
         const uint16_t y = (uint16_t)(top + l * rowH);
+        if (prev[l] == h) {
+            for (uint8_t k = 0; k < 5; k++) {
+                if (prevSend[l][k] == L.send[k]) continue;
+                const uint16_t bx = cx[k + 1] + 4;
+                const uint16_t w0 = (uint16_t)((uint32_t)barW * ((prevSend[l][k] <= 20) ? prevSend[l][k] : 20) / 20), w1 = (uint16_t)((uint32_t)barW * L.send[k] / 20);
+                prevSend[l][k] = L.send[k];
+                if (w1 > w0) { lcd.setForeColor(L.mute ? kThemeMid : k808[k]); lcd.fillRect(bx + w0, y + 4, w1 - w0, 9); }
+                else if (w0 > w1) { lcd.setForeColor(page_mix(BLACK, L.mute ? kThemeLine : k808[k], 0.18f)); lcd.fillRect(bx + w1, y + 4, w0 - w1, 9); }
+            }
+            continue;
+        }
+        prev[l] = h;
+        for (uint8_t k = 0; k < 5; k++) prevSend[l][k] = L.send[k];
         const RGB16Color fill = sel ? page_mix(BLACK, kThemeAmber, 0.14f) : BLACK;
         lcd.setForeColor(fill);
         lcd.fillRect(30, y, 900, rowH - 2);
@@ -6475,8 +6493,11 @@ void Controller::page_drawSends() {
             lcd.drawText(text, strlen(text), 30, 384);
         }
     }
-    snprintf(text, sizeof(text), "DRUM %02u", routeLayer + 1);
-    page_drawSummary(text, 7, kThemeAmber);
+    if (prevSumDrum != (int16_t)routeLayer) {
+        prevSumDrum = (int16_t)routeLayer;
+        snprintf(text, sizeof(text), "DRUM %02u", routeLayer + 1);
+        page_drawSummary(text, 7, kThemeAmber);
+    }
 }
 #pragma GCC pop_options
 
