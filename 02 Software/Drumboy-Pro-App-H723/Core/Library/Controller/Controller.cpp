@@ -31,7 +31,6 @@ struct MasterDsp {
     volatile float pk[2];             // output peaks since the page last read them
 };
 __attribute__((section(".RAM_D2"), aligned(8))) static MasterDsp gMaster;
-static const float kMasterRelease = 1.0f - expf(-1.0f / (0.080f * AUDIO_SAMPLE_RATE));   // 80 ms
 
 static void master_coef(uint8_t kind_, float hz_, float db_, float* c_) {
     /// @brief RBJ cookbook: kind 0 low shelf, 1 bell (Q 0.9), 2 high shelf.
@@ -104,6 +103,10 @@ void Controller::master_process() {
     float g = gMaster.g;
     if (!(g > 0.0f) || (g > 1.0f)) g = 1.0f;
     const bool attack = (target < g);
+    // custom (V4.41): RELEASE - a time, or a note's length at the tempo (so the pump sits in the groove)
+    const uint8_t ri = (limitRel < kLimitRelCount) ? limitRel : kLimitRelDefault;
+    const float relMs = (ri < 6) ? (float)kLimitRelMs[ri] : (60000.0f / (float)((rhythm.tempo > 20) ? rhythm.tempo : 20)) * kLimitRelBeats[ri - 6];
+    const float kMasterRelease = 1.0f - expf(-1000.0f / (relMs * AUDIO_SAMPLE_RATE));
     const float step = attack ? ((target - g) / I2S_BLOCK_SIZE) : 0.0f;
     float gLow = g, oL = 0.0f, oR = 0.0f;
     for (uint16_t i = 0; i < I2S_BLOCK_SIZE; i++) {
@@ -1076,6 +1079,7 @@ void Controller::loadSystemPreset() {
                 if (f_lseek(&sd.file, 25) == FR_OK) {
                     // 3. DATA RETRIEVAL
                     // Load persisted system preset payload into RAM buffer.
+                    memset(dataSystemPreset, 0, sizeof(dataSystemPreset));   // custom: older, shorter files leave the new bytes 0
                     if (f_read(&sd.file, dataSystemPreset, kSystemPresetDataSize, &sd.byteswritten) == FR_OK) {
                         // 4. MIXER/AMPLIFIER PARAMETER APPLY
                         // Apply persisted mixer and amplifier values through setter APIs.
@@ -1086,6 +1090,7 @@ void Controller::loadSystemPreset() {
                         mixer_setLiIn(dataSystemPreset[4]);
                         mixer_setPan(dataSystemPreset[5]);
                         mixer_setLimiter(dataSystemPreset[6]);
+                        limitRel = (((uint8_t)dataSystemPreset[26] == kSystemPresetLimitMark) && ((uint8_t)dataSystemPreset[25] < kLimitRelCount)) ? (uint8_t)dataSystemPreset[25] : kLimitRelDefault;   // custom (V4.41)
                         mixer_setNormalize((bool)dataSystemPreset[7]);
                         mixer_setMasterMute((bool)dataSystemPreset[8]);
                         mixer_setHpMute((bool)dataSystemPreset[9]);
@@ -1151,6 +1156,8 @@ void Controller::saveSystemPreset() {
             dataSystemPreset[4] = mixer.liMixerIn;
             dataSystemPreset[5] = mixer.pan;
             dataSystemPreset[6] = mixer.limiter;
+            dataSystemPreset[25] = (char)limitRel;                // custom (V4.41): limiter RELEASE
+            dataSystemPreset[26] = (char)kSystemPresetLimitMark;
             dataSystemPreset[7] = (uint8_t)mixer.normalize;
             dataSystemPreset[8] = (uint8_t)mixer.masterMute;
             dataSystemPreset[9] = (uint8_t)mixer.hpMute;
@@ -21899,7 +21906,7 @@ static void kit_decay(const Layer& L, char* o_, size_t n_) {
 // Custom (V4.40): MASTER page (Mixer key four times) - the whole signal path at a glance, the
 // master EQ's curve and the limiter / output meters. The knobs are the EQ and the limiter.
 // ---------------------------------------------------------------------------------------------
-static const char* const kMasterHdr[8] = {"EQ          ", "LOW         ", "LOW FREQ    ", "MID         ", "MID FREQ    ", "HIGH        ", "HIGH FREQ   ", "LIMITER     "};
+static const char* const kMasterHdr[8] = {"EQ          ", "LOW         ", "LOW FREQ    ", "MID         ", "MID FREQ    ", "HIGH        ", "HIGH FREQ   ", "LIMIT / REL "};
 
 static void master_hz(uint16_t hz_, char* o_, size_t n_) {
     if (hz_ >= 1000) { if (hz_ % 1000) snprintf(o_, n_, "%u.%uK", hz_ / 1000, (hz_ % 1000) / 100); else snprintf(o_, n_, "%uK", hz_ / 1000); }
@@ -21921,7 +21928,12 @@ void Controller::master_knob(uint8_t k_, int8_t step_) {
         case 4: master.midF = (uint8_t)clamp((int16_t)master.midF + step_, 0, kMasterMidCount - 1); break;
         case 5: master.high = (int8_t)clamp(master.high + step_, -kMasterGainMax, kMasterGainMax); break;
         case 6: master.highF = (uint8_t)clamp((int16_t)master.highF + step_, 0, kMasterHighCount - 1); break;
-        case 7: mixer_setLimiter((uint8_t)clamp((int16_t)mixer.limiter + step_, kMinMixerLimiter, kMaxMixerLimiter)); break;
+        case 7:
+            if (keyboard.shiftKeyPress) {   // custom (V4.41): ADD + knob 8 = RELEASE (saved like the LIMITER setting)
+                limitRel = (uint8_t)clamp((int16_t)limitRel + step_, 0, kLimitRelCount - 1);
+                if (systemPresetSaveActive) { stopSystemPresetTimer(); startSystemPresetTimer(); }
+            } else mixer_setLimiter((uint8_t)clamp((int16_t)mixer.limiter + step_, kMinMixerLimiter, kMaxMixerLimiter));
+            break;
         default: break;
     }
     if ((k_ >= 1) && (k_ <= 6) && !master.on) master.on = true;   // turning a band switches the EQ on
@@ -21951,7 +21963,7 @@ void Controller::master_drawKnobs(bool full_) {
     master_hz(kMasterMidHz[master.midF], t, sizeof(t)); snprintf(v, sizeof(v), "%s HZ", t); put(4, v);
     master_db(master.high, v, sizeof(v)); put(5, v);
     master_hz(kMasterHighHz[master.highF], t, sizeof(t)); snprintf(v, sizeof(v), "%s HZ", t); put(6, v);
-    { const char* p = kMixerLimiterDataLibrary[mixer.limiter].nameLongR; while (*p == ' ') p++; snprintf(v, sizeof(v), "%s DB", p); put(7, v); }
+    { const char* p = kMixerLimiterDataLibrary[mixer.limiter].nameLongR; while (*p == ' ') p++; snprintf(v, sizeof(v), "%s %s", p, kLimitRelName[(limitRel < kLimitRelCount) ? limitRel : kLimitRelDefault]); put(7, v); }
 }
 
 void Controller::page_drawMaster() {
@@ -21984,7 +21996,7 @@ void Controller::page_drawMaster() {
         static const char* const ml[3] = {"LIMIT", "L", "R"};
         for (uint8_t i = 0; i < 3; i++) lcd.drawText(ml[i], strlen(ml[i]), mx + i * (mw + mgap) + mw / 2, gTop + gH + 4);
         lcd.setAlignment(LEFT);
-        static const char* const tips[] = {"KNOB 1: EQ ON / OFF", "KNOBS 2-7: LOW, MID, HIGH", "KNOB 8: LIMITER", "MIXER: BACK TO ROUTE"};
+        static const char* const tips[] = {"KNOB 1: EQ ON / OFF", "KNOBS 2-7: LOW, MID, HIGH", "KNOB 8: LIMITER, ADD + KNOB 8: RELEASE", "MIXER: BACK TO ROUTE"};
         page_drawTips(tips, 4, 418);
         masterKnobsDrawn = false;
     }
@@ -22039,8 +22051,8 @@ void Controller::page_drawMaster() {
         master_hz(kMasterMidHz[master.midF], mi, sizeof(mi));
         master_hz(kMasterHighHz[master.highF], hi, sizeof(hi));
         const char* p = kMixerLimiterDataLibrary[mixer.limiter].nameLongR; while (*p == ' ') p++;
-        snprintf(text, sizeof(text), "EQ %-3s  LOW %+d %s  MID %+d %s  HIGH %+d %s  LIMIT %s DB", master.on ? "ON" : "OFF",
-                 master.low, lo, master.mid, mi, master.high, hi, p);
+        snprintf(text, sizeof(text), "EQ %-3s  LOW %+d %s  MID %+d %s  HIGH %+d %s  LIMIT %s %s", master.on ? "ON" : "OFF",
+                 master.low, lo, master.mid, mi, master.high, hi, p, kLimitRelName[(limitRel < kLimitRelCount) ? limitRel : kLimitRelDefault]);
         static uint32_t prevSum = 0;   // the meters redraw the page 20 times a second: the text only when it changed
         uint32_t hs = 2166136261u;
         for (const char* q = text; *q; q++) hs = (hs ^ (uint8_t)*q) * 16777619u;
@@ -22063,13 +22075,16 @@ void Controller::page_drawMaster() {
         for (uint16_t i = 0; i < gw; i++) {
             const uint16_t x = gx + i;
             const float hz = 20.0f * powf(10.0f, 3.0f * i / gw);
-            const float w = 6.2831853f * hz / AUDIO_SAMPLE_RATE, c1 = cosf(w), c2 = cosf(2.0f * w);
+            // custom (V4.41): the cancellation-free form (in sin^2 of half the angle, in double): the plain
+            // cos form loses everything to rounding at low frequencies and drew noise under ~200 Hz
+            const double sh = sin(3.14159265358979 * (double)hz / AUDIO_SAMPLE_RATE), ph = sh * sh;
             float db = 0.0f;
             for (uint8_t b = 0; b < 3; b++) {
-                const float* k = c[b];
-                const float num = k[0] * k[0] + k[1] * k[1] + k[2] * k[2] + 2.0f * (k[0] * k[1] + k[1] * k[2]) * c1 + 2.0f * k[0] * k[2] * c2;
-                const float den = 1.0f + k[3] * k[3] + k[4] * k[4] + 2.0f * (k[3] + k[3] * k[4]) * c1 + 2.0f * k[4] * c2;
-                if ((num > 0.0f) && (den > 0.0f)) db += 10.0f * log10f(num / den);
+                const double b0 = c[b][0], b1 = c[b][1], b2 = c[b][2], a1 = c[b][3], a2 = c[b][4];
+                const double sb = b0 + b1 + b2, sa = 1.0 + a1 + a2;
+                const double num = sb * sb - 4.0 * ph * (b0 * b1 + 4.0 * b0 * b2 + b1 * b2) + 16.0 * ph * ph * b0 * b2;
+                const double den = sa * sa - 4.0 * ph * (a1 + 4.0 * a2 + a1 * a2) + 16.0 * ph * ph * a2;
+                if ((num > 0.0) && (den > 0.0)) db += (float)(10.0 * log10(num / den));
             }
             if (db > 12.0f) db = 12.0f;
             if (db < -12.0f) db = -12.0f;

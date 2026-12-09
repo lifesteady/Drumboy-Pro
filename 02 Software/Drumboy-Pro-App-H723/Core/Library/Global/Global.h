@@ -2040,8 +2040,9 @@ const char kDataSong[kSongByteSize + 1]             = "lb                       
 const char kSystemPresetRef[]                       = "RW_DRUMBOYPRO_PRESET_SYS ";
 const char kSystemPresetFilename[]                  = "System/Preset/System.rwp";
 
-const uint8_t kSystemPresetDataSize                 = 25;   // custom: + metronome ACCENT, RATE, PITCH and a mark (21-24)
+const uint8_t kSystemPresetDataSize                 = 27;   // custom: + metronome ACCENT, RATE, PITCH and a mark (21-24)
 const uint8_t kSystemPresetMetroMark                = 0xC3;
+const uint8_t kSystemPresetLimitMark                = 0xD7;   // custom (V4.41): byte 25 = limiter RELEASE, 26 = this mark
 
 const char kEncoderPresetRef[]                      = "RW_DRUMBOYPRO_PRESET_ENC ";
 const char kEncoderPresetFilename[]                 = "System/Preset/Encoder.rwp";
@@ -2476,7 +2477,7 @@ const uint16_t kPageMfpWidth                        = 61;
 const uint16_t kPageMfpHeight                       = 11;
 
 // Shown on the boot screen so it's always clear which build is running.
-const char kFirmwareBootText[]                      = "[ CUSTOM FW V4.40 | ANALYZING SDCARD ]";
+const char kFirmwareBootText[]                      = "[ CUSTOM FW V4.41 | ANALYZING SDCARD ]";
 
 const uint8_t kMinSwing                             = 50;
 const uint8_t kMaxSwing                             = 75;
@@ -6986,6 +6987,11 @@ const uint16_t kMasterHighHz[kMasterHighCount] = {2000, 3000, 4000, 6000, 8000, 
 const int8_t kMasterGainMax = 12;                   // dB, either way
 struct MasterSet { bool on; int8_t low, mid, high; uint8_t lowF, midF, highF; };
 const MasterSet kMasterDefault = {false, 0, 0, 0, 3, 5, 4};   // off, flat: 100 Hz, 1 kHz, 6 kHz
+// custom (V4.41): limiter RELEASE - six times, then four that follow the tempo (a note's length)
+const uint8_t kLimitRelCount = 10, kLimitRelDefault = 2;
+const uint16_t kLimitRelMs[6] = {20, 40, 80, 150, 300, 600};
+const float kLimitRelBeats[4] = {0.125f, 0.25f, 0.5f, 1.0f};   // 1/32, 1/16, 1/8, 1/4
+const char* const kLimitRelName[kLimitRelCount] = {"20MS", "40MS", "80MS", "150MS", "300MS", "600MS", "1/32", "1/16", "1/8", "1/4"};
 static_assert(kExtSong + 1 + kSongMaxSteps <= kExtVelocity, "song steps must fit");
 static_assert(kExtUsed <= 160, "the extension area is 160 bytes");
 

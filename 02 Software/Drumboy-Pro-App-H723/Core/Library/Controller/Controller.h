@@ -803,6 +803,7 @@ class Controller {
     MasterSet master = kMasterDefault;
     bool masterKnobsDrawn = false;
     uint32_t masterMeterTick = 0;
+    volatile uint8_t limitRel = kLimitRelDefault;   // custom (V4.41): limiter RELEASE (kLimitRelName)
     void master_knob(uint8_t k_, int8_t step_);
     void master_drawKnobs(bool full_);
     void master_calc();
