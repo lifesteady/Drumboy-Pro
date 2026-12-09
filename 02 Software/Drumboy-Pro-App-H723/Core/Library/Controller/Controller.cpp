@@ -6537,7 +6537,12 @@ void Controller::page_drawRoute() {
                 while (*p == ' ') p++;
                 snprintf(label, sizeof(label), "%02u %s", l + 1, (*p && (*p != '-')) ? p : "------");
             } else {
-                snprintf(label, sizeof(label), "LINE IN");
+                // custom (V4.36): not a bare "LINE IN" literal. GCC copied it with one LDM (needs a
+                // 4-aligned address), but the linker merged it into the tail of a longer string at
+                // an address that wasn't - UsageFault UNALIGNED (the V4.35 crash). A named array
+                // keeps its own alignment.
+                alignas(4) static const char kLineInLabel[] = "LINE IN";
+                strcpy(label, kLineInLabel);
             }
             const bool eqTag = lanes && !more && (isDrum ? hasEq((uint8_t)layerLibrary[l].mixerInMode) : hasEq((uint8_t)mixer.liMixerInMode));
             const bool rvTag = isDrum && !more && (layerLibrary[l].revSend > 0);   // custom: reverb send marker
