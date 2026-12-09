@@ -9589,6 +9589,11 @@ void Controller::page_restoreInstMenu() {
     else if (menu == LAYER_INST_2_MENU) lcd_drawLayerInst2Menu(selectedLayerNum);
 }
 
+// custom (V4.43): a named array, not a bare literal - the V4.36 crash again: GCC copied "FULL" with one
+// LDM (needs 4-byte alignment) but the linker had merged it at an odd address (0x080B6D8B). The build now
+// also uses -fno-merge-constants, so string literals keep their alignment everywhere.
+alignas(4) static const char kSampleFullText[] = "FULL";
+
 void Controller::page_drawSample() {
     /// @brief Sample page: the loaded sample's waveform, the START / END window that plays,
     /// and the attack / hold / decay envelope drawn over it (time at normal pitch).
@@ -9663,7 +9668,7 @@ void Controller::page_drawSample() {
     const float sSec = secs * (float)layer.start / 100.0f;
     const float eSec = secs * (float)layer.end / 100.0f;
     char hold[16], decay[16];
-    if (layer.envHold >= kEnvFull) { snprintf(hold, sizeof(hold), "FULL"); snprintf(decay, sizeof(decay), "-"); }
+    if (layer.envHold >= kEnvFull) { strcpy(hold, kSampleFullText); snprintf(decay, sizeof(decay), "-"); }   // custom (V4.43): see kSampleFullText
     else {
         snprintf(hold, sizeof(hold), "%u MS", (unsigned)(sample_envMs(layer.envHold, kEnvHoldMaxMs) + 0.5f));
         snprintf(decay, sizeof(decay), "%u MS", (unsigned)(sample_envMs(layer.envDecay, kEnvDecayMaxMs) + 0.5f));
