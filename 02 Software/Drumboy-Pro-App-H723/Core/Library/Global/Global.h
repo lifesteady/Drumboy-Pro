@@ -7965,6 +7965,9 @@ struct Layer {
     uint8_t soloBanks                               = 0;                // custom: SOLO pad banks (STYLE + pad; not saved)
     uint8_t spFilter                                = kSpFilterDefault; // custom: SP-1200 output filter (SP_CH12 / SP_CH36 / SP_CH78)
     uint8_t spSweep                                 = kSpSweepDefault;  // custom: how far the CH 1-2 filter closes (0-100)
+#ifdef DB1200_BUILD
+    bool rpm45                                      = false;            // DB1200 build: the 45 RPM trick (sampled fast, tuned down)
+#endif
     uint8_t sliceCount                              = 0;                // custom: slicer drum - cue markers in its sample (0: none)
     uint8_t send[5]                                 = {0, 0, 0, 0, 0};  // custom: SENDS - FILTER 1, FILTER 2, EFFECT 1, EFFECT 2, REVERB (x 5 %)
     uint16_t sendLfo                                = 0;                // custom (V4.44): an LFO on each send, 3 bits each (0 none, 1-7 = LFO 1-7)

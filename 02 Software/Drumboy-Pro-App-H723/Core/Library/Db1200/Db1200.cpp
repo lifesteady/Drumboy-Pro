@@ -49,7 +49,8 @@ void Controller::processVoiceDb(uint8_t i, LayerPlayData& lD, float* out_) {
     uint32_t start = b.counterStart, end = b.counterEnd;
     if (end > b.counterMax) end = b.counterMax;
     if (end <= start) { finish(); return; }
-    const uint32_t pass = db::ticksIn(end - start);                  // SP ticks, one way through the slice
+    const uint32_t perTick = v.rpm45 ? db::kSrcPerTick45Q16 : db::kSrcPerTickQ16;   // 45 RPM: bigger steps through the sound...
+    const uint32_t pass = db::ticksIn(end - start, perTick);                  // SP ticks, one way through the slice
     const uint8_t dir = (b.directionMode <= 3) ? b.directionMode : 0;
     const uint32_t cycle = (dir >= 2) ? pass * 2 : pass;             // PING / PONG: there and back
 
@@ -64,7 +65,7 @@ void Controller::processVoiceDb(uint8_t i, LayerPlayData& lD, float* out_) {
     }
     if (!(pitch >= db::kPitchMin)) pitch = db::kPitchMin;
     if (pitch > db::kPitchMax) pitch = db::kPitchMax;
-    const float step = db::kTicksPerOut * pitch;                     // the voice's clock: 26.04 kHz x pitch
+    const float step = db::kTicksPerOut * pitch * (v.rpm45 ? (1.0f / db::kRpm45) : 1.0f);   // ...at a slower clock: same pitch                     // the voice's clock: 26.04 kHz x pitch
 
     if (!v.started) {
         v.started = true;
@@ -104,7 +105,7 @@ void Controller::processVoiceDb(uint8_t i, LayerPlayData& lD, float* out_) {
             else if (dir == 1) { fwd = false; m = t; }
             else if (t < pass) { fwd = (dir == 2); m = t; }
             else { fwd = (dir == 3); m = t - pass; }
-            uint32_t off = db::srcOffset(m);
+            uint32_t off = db::srcOffset(m, perTick);
             if (off >= end - start) off = end - start - 1;
             const uint32_t pos = fwd ? (start + off) : (end - 1 - off);
             b.counter = (float)pos;                                    // where the voice is (for the screen)

@@ -14441,7 +14441,11 @@ void Controller::ext_encode(uint8_t* d_, bool project_) {
         const Layer& L = layerLibrary[l];
         d_[extAddr(kExtRevSend + l)] = (uint8_t)((L.revSend & 0x0F) | ((L.muteGroup & 0x07) << 4) | (L.sliceOff ? 0x80 : 0));
         d_[extAddr(kExtSlice + l)] = (uint8_t)((L.sliceBeats & 0x3F) | (L.sliceSync ? 0x80 : 0));
+#ifndef DB1200_BUILD
         d_[extAddr(kExtVoice + l)] = (uint8_t)((L.spFilter & 0x03) | (L.poly ? 0x04 : 0));
+#else
+        d_[extAddr(kExtVoice + l)] = (uint8_t)((L.spFilter & 0x03) | (L.poly ? 0x04 : 0) | (L.rpm45 ? 0x08 : 0));   // DB1200 build: 45 RPM in bit 3
+#endif
         d_[extAddr(kExtSweep + l)] = L.spSweep;
         d_[extAddr(kExtMuteBanks + l)] = (uint8_t)((L.muteBanks & 0x0F) | (L.chokeCuts ? 0x80 : 0));   // custom: bit 7 = CUTS (one-way choke)
         for (uint8_t k = 0; k < 5; k++) d_[extAddr(kExtSends + l * 5 + k)] = (uint8_t)((L.send[k] & 0x1F) | (sendLfoOf(L, k) << 5));   // custom: SENDS (+ V4.44: its LFO in bits 5-7)
@@ -14482,6 +14486,9 @@ void Controller::ext_decode(const uint8_t* d_, bool project_) {
     /// settings and keep what the older places gave for the rest.
     if (d_[extAddr(0)] != kExtFileMark) {
         for (uint8_t l = 0; l < kLayerLibrarySize; l++) { layerLibrary[l].spFilter = kSpFilterDefault; layerLibrary[l].spSweep = kSpSweepDefault; layerLibrary[l].poly = false; }
+#ifdef DB1200_BUILD
+        for (uint8_t l = 0; l < kLayerLibrarySize; l++) layerLibrary[l].rpm45 = false;
+#endif
         if (project_) { pitchChord = 0; pitchStrum = 0; pitchStrumOrder = STRUM_UP; master = kMasterDefault; master_calc(); }
         extMuteValid = false;
         return;
@@ -14498,6 +14505,9 @@ void Controller::ext_decode(const uint8_t* d_, bool project_) {
         const uint8_t x = d_[extAddr(kExtVoice + l)];
         L.spFilter = ((x & 0x03) < kSpFilterCount) ? (x & 0x03) : kSpFilterDefault;
         L.poly = (x & 0x04) != 0;
+#ifdef DB1200_BUILD
+        L.rpm45 = (x & 0x08) != 0;
+#endif
         const uint8_t sw = d_[extAddr(kExtSweep + l)];
         L.spSweep = (sw <= 100) ? sw : kSpSweepDefault;
         extMuteBanks[l] = d_[extAddr(kExtMuteBanks + l)] & 0x0F;
@@ -23484,10 +23494,18 @@ void Controller::sp_watch() {
     static Menu lastMenu = INIT_MENU;
     const int8_t s = selectedLayerNum;
     const bool inst0 = (menu == LAYER_INST_0_MENU) && (s >= 0) && (s < kLayerLibrarySize);
+#ifdef DB1200_BUILD
+    if ((page == PAGE_SP) && !inst0) page_close();
+#else
     if ((page == PAGE_SP) && (!inst0 || (layerLibrary[s].resolution != kLayerResolutionSp1200))) page_close();
+#endif
     if (inst0) {
         const uint8_t r = layerLibrary[s].resolution;
+#ifdef DB1200_BUILD
+        const bool isSp = true;   // DB1200 build: every drum is SP - its page is the drum's page
+#else
         const bool isSp = (r == kLayerResolutionSp1200);
+#endif
         const bool turnedTo = (s == lastSel) && (lastMenu == LAYER_INST_0_MENU) && (r != lastRes);
         const bool entered = (s != lastSel) || (lastMenu != LAYER_INST_0_MENU);
         if (isSp && (turnedTo || entered) && ((page == PAGE_NONE) || (page == PAGE_MAIN)) && (sampState == 0) && !alertFlag) {
@@ -23500,7 +23518,10 @@ void Controller::sp_watch() {
     if ((page == PAGE_SP) && (s >= 0) && (s < kLayerLibrarySize)) {   // TUNE / start / filter / sound changed: redraw
         static uint32_t sig = 0;
         const Layer& L = layerLibrary[s];
-        const uint32_t g = (uint32_t)L.pitch | ((uint32_t)L.start << 8) | ((uint32_t)L.spFilter << 16) | ((uint32_t)L.spSweep << 18) | ((uint32_t)(uint8_t)L.playSampleSector << 25);
+        uint32_t g = (uint32_t)L.pitch | ((uint32_t)L.start << 8) | ((uint32_t)L.spFilter << 16) | ((uint32_t)L.spSweep << 18) | ((uint32_t)(uint8_t)L.playSampleSector << 25);
+#ifdef DB1200_BUILD
+        if (L.rpm45) g ^= 0x80000000u;
+#endif
         if (g != sig) { sig = g; page_markDirty(PAGE_SP); }
     }
     lastSel = s;
@@ -23517,6 +23538,12 @@ void Controller::sp_knob(uint8_t enc_, int8_t dir_) {
         if (v >= kSpFilterCount) v = kSpFilterCount - 1;
         if ((uint8_t)v == L.spFilter) return;
         L.spFilter = (uint8_t)v;
+#ifdef DB1200_BUILD
+    } else if (!keyboard.shiftKeyPress) {   // DB1200 build: knob 4 = 45 RPM (ADD + knob 4 = SWEEP)
+        const bool on = (dir_ > 0);
+        if (on == L.rpm45) return;
+        L.rpm45 = on;
+#endif
     } else {
         const int16_t step = keyboard.shiftKeyPress ? 1 : 5;   // ADD + turn: finest steps
         int16_t v = (int16_t)L.spSweep + dir_ * step;
@@ -23541,11 +23568,19 @@ void Controller::sp_drawKnobs() {
     lcd.drawVLine(kMenuLineX[3], kMenuLineY[3], kMenuLineHeight);
     lcd_setMenuHeaderState(CYAN);
     lcd.drawText("SP FILTER   ", 12, kMenuHeaderX[2], kMenuHeaderY[2]);
+#ifdef DB1200_BUILD
+    lcd.drawText("45 RPM      ", 12, kMenuHeaderX[3], kMenuHeaderY[3]);
+#else
     lcd.drawText("FILTER SWEEP", 12, kMenuHeaderX[3], kMenuHeaderY[3]);
+#endif
     lcd_setMenuDataState(WHITE);
     snprintf(t, sizeof(t), "%13s", kSpFilterName[(L.spFilter < kSpFilterCount) ? L.spFilter : kSpFilterDefault]);
     lcd.drawText(t, 13, kMenuDataX[2], kMenuDataY[2]);
+#ifdef DB1200_BUILD
+    snprintf(t, sizeof(t), "%13s", L.rpm45 ? "ON 19.3 KHZ" : "OFF");
+#else
     if (L.spFilter == SP_CH12) snprintf(t, sizeof(t), "%12u%%", L.spSweep); else snprintf(t, sizeof(t), "%13s", "-");
+#endif
     lcd.drawText(t, 13, kMenuDataX[3], kMenuDataY[3]);
 }
 
@@ -30523,6 +30558,7 @@ void Controller::layer_playBeat(uint8_t layerNum_, float fillVolMultiplier_) {
 #ifdef DB1200_BUILD
                 // DB1200 build: PITCH follows the knob while the sound plays (relative to its value now)
                 tBD.db.live = true;
+                tBD.db.rpm45 = layer.rpm45;
                 tBD.db.pitchAtHit = (layer.pitch <= kMaxLayerPitch) ? layer.pitch : kInitialLayerPitch;
 #endif
 
@@ -30762,6 +30798,9 @@ void Controller::layerInst_reset(uint8_t layerNum_) {
     layerLibrary[layerNum_].muteBanks &= (uint8_t)~(1u << (liveBank & 3));   // custom: other banks keep their mutes
     layerLibrary[layerNum_].spFilter = kSpFilterDefault;
     layerLibrary[layerNum_].spSweep = kSpSweepDefault;
+#ifdef DB1200_BUILD
+    layerLibrary[layerNum_].rpm45 = false;
+#endif
     layerLibrary[layerNum_].sliceCount = 0;
     layerLibrary[layerNum_].sliceOff = false;
     layerLibrary[layerNum_].sliceSync = false;

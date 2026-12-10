@@ -33,6 +33,10 @@ constexpr float kClockHz = 26040.0f;                         // SP-1200 sample c
 constexpr float kOutHz = 44100.0f;                           // codec rate (AUDIO_SAMPLE_RATE, checked in Db1200.cpp)
 constexpr float kTicksPerOut = kClockHz / kOutHz;            // SP ticks per output sample at unity pitch (0.5905)
 constexpr uint32_t kSrcPerTickQ16 = (uint32_t)(kOutHz / kClockHz * 65536.0f + 0.5f);   // 44.1 kHz source samples per SP tick (1.6935), Q16
+// The 45 RPM trick: a 33 1/3 record sampled at 45 (more sampling time), then tuned back down.
+// Same pitch and length, but the SP clock runs 1.35x slower: 19.29 kHz instead of 26.04.
+constexpr float kRpm45 = 45.0f / (100.0f / 3.0f);
+constexpr uint32_t kSrcPerTick45Q16 = (uint32_t)(kOutHz / kClockHz * kRpm45 * 65536.0f + 0.5f);
 constexpr float kPitchMin = 0.0625f;                         // -4 octaves
 constexpr float kPitchMax = 8.0f;                            // +3 octaves
 constexpr uint8_t kBits = 12;
@@ -51,6 +55,7 @@ struct Voice {
     bool loop;          // step 2: loop the slice until the voice is let go
     bool live;          // a pad hit: PITCH follows the drum's knob while it plays
     uint8_t pitchAtHit; // the drum's PITCH (index) when it was hit
+    bool rpm45;         // the 45 RPM trick: read as if sampled at 45 and played at 33 1/3
 };
 
 static inline float quantize(float x_) {
@@ -61,16 +66,16 @@ static inline float quantize(float x_) {
     return (float)q * (1.0f / kSteps);
 }
 
-static inline uint32_t ticksIn(uint32_t srcLen_) {
+static inline uint32_t ticksIn(uint32_t srcLen_, uint32_t perTickQ16_ = kSrcPerTickQ16) {
     /// @brief SP ticks in a stretch of srcLen_ 44.1 kHz samples (at least 1).
-    const uint32_t t = (uint32_t)(((uint64_t)srcLen_ << 16) / kSrcPerTickQ16);
+    const uint32_t t = (uint32_t)(((uint64_t)srcLen_ << 16) / perTickQ16_);
     return t ? t : 1;
 }
 
-static inline uint32_t srcOffset(uint32_t tick_) {
+static inline uint32_t srcOffset(uint32_t tick_, uint32_t perTickQ16_ = kSrcPerTickQ16) {
     /// @brief Source sample (from the slice start) that SP tick tick_ reads. Fixed point, so a long
     /// sound stays exactly on the 26.04 kHz grid (a float counter drifts past ~250k samples).
-    return (uint32_t)(((uint64_t)tick_ * kSrcPerTickQ16) >> 16);
+    return (uint32_t)(((uint64_t)tick_ * perTickQ16_) >> 16);
 }
 
 }  // namespace db
