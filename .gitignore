@@ -13,6 +13,7 @@ _autosave-*
 # STM32CubeIDE / Eclipse build output
 Debug/
 Release/
+SP1200/
 
 # Rhino
 *.3dmbak

@@ -675,6 +675,7 @@ class Controller {
     // custom: SP page (RESOLUTION = SP-1200) and the file extension area
     bool spKnobsDrawn = false;
     // Custom: SYNTH pads (after Randomwaves V1.10) - Global/Synth.h, settings and voices in SDRAM
+#ifndef SP1200_BUILD
     bool synth_on(uint8_t l_, uint8_t b_);
     uint32_t synth_laneSig(uint8_t l_);                                 // custom: lane key part (engine, preset, pitch)
     bool synth_laneName(uint8_t l_, char* out_, uint8_t n_, char* detail_, uint8_t dn_);   // custom: lane label of a SYNTH pad
@@ -696,6 +697,29 @@ class Controller {
     void synth_presetApply(int16_t i_);
     bool synth_key(uint8_t key_);
     void synth_drawPresetLine();
+#else
+    // SP-1200 build: no SYNTH pads (flash). Empty stand-ins, so the callers' synth branches fold away.
+    bool synth_on(uint8_t, uint8_t) { return false; }
+    uint32_t synth_laneSig(uint8_t) { return 0; }
+    bool synth_laneName(uint8_t, char*, uint8_t, char*, uint8_t) { return false; }
+    void synth_init() {}
+    void synth_resetAll() {}
+    void synth_trigger(uint8_t, float, uint8_t) {}
+    void synth_release(uint8_t) {}
+    bool synth_render(uint8_t, float*) { return false; }
+    bool padPlayable(uint8_t l_) { return layerLibrary[l_].samplePlay; }
+    void synth_knob(uint8_t, int8_t) {}
+    void synth_drawKnobs() {}
+    void page_drawSynth() {}
+    void synth_save(bool, uint8_t) {}
+    void synth_load(bool, uint8_t) {}
+    bool synthKnobsDrawn = false;
+    void synth_presetsLoad() {}
+    void synth_presetsSave() {}
+    void synth_presetApply(int16_t) {}
+    bool synth_key(uint8_t) { return false; }
+    void synth_drawPresetLine() {}
+#endif
     int8_t spShownDrum = -1;
     void sp_watch();
     void sp_knob(uint8_t enc_, int8_t dir_);
@@ -806,11 +830,21 @@ class Controller {
     volatile uint8_t limitRel = kLimitRelDefault;
     uint8_t wideW = 0, wideTime = kWideTimeDefault, wideBass = kWideBassDefault;   // custom (V4.45): master widener
     void metro_addLayerRedraw();   // custom (V4.41): limiter RELEASE (kLimitRelName)
+#ifndef SP1200_BUILD
     void master_knob(uint8_t k_, int8_t step_);
     void master_drawKnobs(bool full_);
+#else
+    // SP-1200 build: no MASTER page (flash). The limiter (master_process) stays.
+    void master_knob(uint8_t, int8_t) {}
+    void master_drawKnobs(bool) {}
+#endif
     void master_calc();
     void master_process();
+#ifndef SP1200_BUILD
     void page_drawMaster();
+#else
+    void page_drawMaster() {}
+#endif
     void voices_stepLayer(uint8_t l_, int8_t dir_);
     // custom: RENAME
     char renBuf[11] = {0};
@@ -963,11 +997,19 @@ class Controller {
     volatile float cpuLoad = 0.0f;                                      // audio CPU use, 0..1 (smoothed)
     volatile float cpuPeak = 0.0f;                                      // audio CPU peak, slowly falling
     uint8_t routeLayer = 0;                                             // Routing page: selected drum
+#ifndef SP1200_BUILD
     volatile uint8_t routeMode = ROUTE_CHAIN;                           // CHAIN (stock) or 2 LANES
+#else
+    static constexpr uint8_t routeMode = ROUTE_CHAIN;                   // SP-1200 build: no SENDS (flash) - every SENDS branch folds away
+#endif
     volatile uint8_t routeLaneRev = 0;                                  // 2 LANES reverb: 0 A+B, 1 A only, 2 B only, 3 none
     bool routeSendsBlock = false;                                       // audio: this block uses SENDS
     bool routeSendsSet = false;                                         // custom: the project's sends are set (else made from its routing)
     void processAudioSends();
+#ifdef SP1200_BUILD
+    void processVoiceSp(uint8_t i, LayerPlayData& lD, float* out_);   // SP-1200 build: Sp1200/Sp1200.cpp
+    SdResult sp_enterSdFolder();
+#endif
     void page_drawSends();
     float effect_dryNow(uint8_t e_);
     void route_sendLfoStep(uint8_t which_, int8_t step_);   // custom (V4.44): hold LFO + a send knob
@@ -1368,7 +1410,11 @@ class Controller {
     bool pageSwap = false;   // custom: a menu change about to open another page - closing the old one skips the lanes redraw   // custom: when ADD was let go (FIT TO TEMPO ignores knob 4 just after ADD + knob 4)
     void layerSong_drawKnob4Header();
     bool layerSong_synthHit();
+#ifndef SP1200_BUILD
     int8_t synth_engineOf(uint8_t l_, uint8_t b_);
+#else
+    int8_t synth_engineOf(uint8_t, uint8_t) { return -1; }
+#endif
     bool songAddTap = false;
     uint32_t songAddTick = 0;
     float song_grid() const;

@@ -1,0 +1,76 @@
+#pragma once
+// =============================================================================================
+// SP-1200 build (SP1200_BUILD) - shared definitions.
+//
+// This folder holds everything that is only in the SP-1200 firmware. In the main firmware the
+// define is absent, so these files compile to nothing and the main .bin is unchanged.
+//
+// Engine model (step 1): every voice runs its own 12-bit "DAC" clocked at 26.04 kHz x pitch.
+//   - The sound in RAM is 44.1 kHz. The SP clock picks one source sample per tick, with no filter
+//     and no interpolation (drop-sample), which puts the sound on the SP's 26.04 kHz grid.
+//   - Pitch changes the clock, not the step through the sound: pitched down, the voice really
+//     plays at a lower sample rate (fewer, longer steps); pitched up, a higher one.
+//   - Each value is truncated to 12 bits and held (zero-order hold) until the next tick, then
+//     written to the 44.1 kHz output as it is. No smoothing anywhere.
+//   - Level (volume, envelope) comes after the DAC, like the SP's analog VCAs, so a quiet pad
+//     keeps the full 12-bit grain of its own sound.
+//
+// Hooks left for the next steps:
+//   - Voice::loop   step 2, chop by ear: the slice (counterStart..counterEnd) loops while the
+//                   knobs move start / end; the engine re-reads both every block.
+//   - sp::Decay     step 3, per-pad decay: replaces the envelope in processVoiceSp.
+//   - output stage  step 3, SP output filters: processAudioLayer, after the voices (Controller.cpp,
+//                   see "SP-1200 build: output filters").
+// =============================================================================================
+#ifdef SP1200_BUILD
+
+#include <stdint.h>
+#include <math.h>
+
+namespace sp {
+
+constexpr float kClockHz = 26040.0f;                         // SP-1200 sample clock
+constexpr float kOutHz = 44100.0f;                           // codec rate (AUDIO_SAMPLE_RATE, checked in Sp1200.cpp)
+constexpr float kTicksPerOut = kClockHz / kOutHz;            // SP ticks per output sample at unity pitch (0.5905)
+constexpr uint32_t kSrcPerTickQ16 = (uint32_t)(kOutHz / kClockHz * 65536.0f + 0.5f);   // 44.1 kHz source samples per SP tick (1.6935), Q16
+constexpr float kPitchMin = 0.0625f;                         // -4 octaves
+constexpr float kPitchMax = 8.0f;                            // +3 octaves
+constexpr uint8_t kBits = 12;
+constexpr float kSteps = (float)(1 << (kBits - 1));          // 2048 steps per polarity
+
+// The SP-1200 firmware keeps its own SD folder: projects, kits, presets and samples never mix
+// with the main firmware's. On the card: /SP1200/System/... and /SP1200/Sample/...
+constexpr char kSdFolder[] = "/SP1200";
+
+// Per-voice state, inside BeatPlayData (zeroed with it when a hit is set up).
+struct Voice {
+    float phase;        // SP clock since the last tick (a tick is due at 1.0)
+    float held;         // the value on the 12-bit DAC now
+    uint32_t tick;      // SP ticks played since the hit (or since the loop wrapped)
+    bool started;
+    bool loop;          // step 2: loop the slice until the voice is let go
+};
+
+static inline float quantize(float x_) {
+    /// @brief 12-bit two's complement, truncated like a plain DAC load: -2048 .. 2047 steps, no dither.
+    int32_t q = (int32_t)floorf(x_ * kSteps);
+    if (q > (int32_t)kSteps - 1) q = (int32_t)kSteps - 1;
+    else if (q < -(int32_t)kSteps) q = -(int32_t)kSteps;
+    return (float)q * (1.0f / kSteps);
+}
+
+static inline uint32_t ticksIn(uint32_t srcLen_) {
+    /// @brief SP ticks in a stretch of srcLen_ 44.1 kHz samples (at least 1).
+    const uint32_t t = (uint32_t)(((uint64_t)srcLen_ << 16) / kSrcPerTickQ16);
+    return t ? t : 1;
+}
+
+static inline uint32_t srcOffset(uint32_t tick_) {
+    /// @brief Source sample (from the slice start) that SP tick tick_ reads. Fixed point, so a long
+    /// sound stays exactly on the 26.04 kHz grid (a float counter drifts past ~250k samples).
+    return (uint32_t)(((uint64_t)tick_ * kSrcPerTickQ16) >> 16);
+}
+
+}  // namespace sp
+
+#endif  // SP1200_BUILD

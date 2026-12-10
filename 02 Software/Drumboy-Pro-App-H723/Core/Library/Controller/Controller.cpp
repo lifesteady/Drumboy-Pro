@@ -3213,7 +3213,9 @@ void Controller::keyboard_action() {
                                     if (page == PAGE_RENAME) rename_close(false);   // custom: RENAME - cancel, back to the KIT table
                                     else if (menu == MIXER_MENU) { pageSwap = kMainView; metro_select(); pageSwap = false; if (kMainView) { mixSel = 0; page_open(PAGE_MIX); } }
                                     else if ((page == PAGE_MIX) && kMainView) { kitKnobsDrawn = false; page_open(PAGE_KIT); }   // custom: third press - the KIT table
+#ifndef SP1200_BUILD
                                     else if ((page == PAGE_KIT) && kMainView) { masterKnobsDrawn = false; page_open(PAGE_MASTER); }   // custom (V4.40): fourth - MASTER
+#endif
                                     else { pageSwap = kMainView; mixer_select(); pageSwap = false; }   // custom: straight to the Routing page
                                 }
                                 break;
@@ -5900,6 +5902,9 @@ SdResult Controller::sd_mount() {
     /// Returns SD_OK only when f_mount completes successfully.
 
     if (f_mount(&sd.fs, SDPath, 0) == FR_OK) {
+#ifdef SP1200_BUILD
+        return sp_enterSdFolder();   // SP-1200 build: everything lives in /SP1200
+#endif
         return SD_OK;
     }
     return SD_ERROR;
@@ -6453,8 +6458,12 @@ void Controller::route_setMode(uint8_t mode_) {
     /// The first time a project goes to SENDS, every drum's sends copy where it was in the CHAIN.
     mode_ = (mode_ == ROUTE_SENDS) ? ROUTE_SENDS : ROUTE_CHAIN;
     if (mode_ == routeMode) return;
+#ifndef SP1200_BUILD
     if ((mode_ == ROUTE_SENDS) && !routeSendsSet) route_sendsFrom(false);
     routeMode = mode_;
+#else
+    return;   // SP-1200 build: CHAIN only
+#endif
     if (menu == MIXER_MENU) lcd_drawMixerMenu();
     for (uint8_t l = 0; l < kLayerLibrarySize; l++) layerInst_calculateMixMode(l);
     if (page == PAGE_ROUTE) { pageFullRedraw = true; page_markDirty(PAGE_ROUTE); }
@@ -13430,7 +13439,11 @@ void Controller::sd_getInstLibrary() {
 
     // 2. ROOT DIRECTORY SCAN PIPELINE
     // Open Sample root and collect valid instrument folders into SDRAM.
+#ifdef SP1200_BUILD
+    if (f_opendir(&sd.dir, "Sample") == FR_OK) {   // SP-1200 build: relative to /SP1200
+#else
     if (f_opendir(&sd.dir, "/Sample") == FR_OK) {
+#endif
         while (instLibrarySize < kInstLibraryMaxSize) {
             // 2.1 ENTRY READING
             // Fetch the next directory item; exit if end of folder or error.
@@ -13848,7 +13861,9 @@ SdResult Controller::sd_loadFile(uint8_t fileNum_) {
                     for (uint8_t i = 0; i < kEffectLibrarySize; i++) { effect[i].mixTransition.active = false; effect_updateMixFloats(i); }   // custom: mix of the type in use
 
                     // custom: routing layout (older files: CHAIN). Drums are recalculated as they load.
+#ifndef SP1200_BUILD
                     routeMode = ((data[179] & 0xF0) == kRouteModeFileMark) ? ((data[179] & 0x01) ? ROUTE_SENDS : ROUTE_CHAIN) : ROUTE_CHAIN;
+#endif
                     routeSendsSet = ((data[179] & 0xF0) == kRouteModeFileMark) && ((data[179] & 0x02) != 0);   // custom: SENDS saved (else an old 2 LANES layout: converted after loading)
                     routeLaneRev = ((data[179] & 0xF0) == kRouteModeFileMark) ? ((data[179] >> 2) & 0x03) : 0;
                     {   // custom: reverb sends (older files: none)
@@ -14928,7 +14943,9 @@ SdResult Controller::sd_loadDrumkit(uint8_t kitNum_) {
                     for (uint8_t i = 0; i < kEffectLibrarySize; i++) { effect[i].mixTransition.active = false; effect_updateMixFloats(i); }   // custom: mix of the type in use
 
                     // custom: routing layout (older files: CHAIN). Drums are recalculated as they load.
+#ifndef SP1200_BUILD
                     routeMode = ((data[179] & 0xF0) == kRouteModeFileMark) ? ((data[179] & 0x01) ? ROUTE_SENDS : ROUTE_CHAIN) : ROUTE_CHAIN;
+#endif
                     routeSendsSet = ((data[179] & 0xF0) == kRouteModeFileMark) && ((data[179] & 0x02) != 0);   // custom: SENDS saved (else an old 2 LANES layout: converted after loading)
                     routeLaneRev = ((data[179] & 0xF0) == kRouteModeFileMark) ? ((data[179] >> 2) & 0x03) : 0;
                     {   // custom: reverb sends (older files: none)
@@ -22035,6 +22052,7 @@ static void kit_decay(const Layer& L, char* o_, size_t n_) {
 
 #pragma GCC push_options
 #pragma GCC optimize ("Os")   // custom: flash is tight - UI code built for size
+#ifndef SP1200_BUILD   // SP-1200 build: no MASTER page (stand-ins in Controller.h)
 // ---------------------------------------------------------------------------------------------
 // Custom (V4.40): MASTER page (Mixer key four times) - the whole signal path at a glance, the
 // master EQ's curve and the limiter / output meters. The knobs are the EQ and the limiter.
@@ -22294,6 +22312,7 @@ void Controller::page_drawMaster() {
     }
     lcd.setAlignment(LEFT);
 }
+#endif   // SP1200_BUILD
 #pragma GCC pop_options
 
 void Controller::kit_knob(uint8_t k_, int8_t step_) {
@@ -34514,6 +34533,10 @@ void Controller::processVoice(uint8_t i, LayerPlayData& lD, float* targetBuffer)
 
     // (targetBuffer is the voice's own buffer)
 
+#ifdef SP1200_BUILD
+    // SP-1200 build: every voice is the 12-bit / 26.04 kHz engine (Sp1200/Sp1200.cpp)
+    processVoiceSp(i, lD, targetBuffer);
+#else
     // 3. PROCESSING PATH RESOLUTION
     // Use fast path for unity pitch + forward direction; else use interpolated slow path.
     bool isFastPath = (aBD.increment == 1.0f) && (aBD.directionMode == 0);   // (SP-1200 at unity pitch reads every sample anyway)
@@ -34707,6 +34730,8 @@ void Controller::processVoice(uint8_t i, LayerPlayData& lD, float* targetBuffer)
         }
     }
 
+#endif  // SP1200_BUILD
+
     // custom: smooth note-off. Curved fade over ~16 ms, then the voice ends.
     if (lD.relActive) {
         const float kRelStep = 1.0f / 768.0f;
@@ -34785,6 +34810,7 @@ void Controller::processAudioLayer() {
         for (uint16_t k = 0; k < I2S_BLOCK_SIZE; k++) dst[k] += buf[k];
     }
 
+#ifndef SP1200_BUILD   // SP-1200 build: the voices already run at 26.04 kHz; its output filters come in step 3 (here)
     // custom: SP-1200 character - 26.04 kHz sample-and-hold with no anti-alias filter (the grit),
     // then the drum's SP output filter. 12-bit is done as the sample is read.
     //   CH 3-6: gentle fixed low-pass, about 9 kHz (what SP-1200 always sounded like here)
@@ -34849,6 +34875,7 @@ void Controller::processAudioLayer() {
         }
         spPh[i] = ph; spHeld[i] = held; spLp[i] = lp;
     }
+#endif  // SP1200_BUILD
 }
 
 void Controller::processAudioEq() {
@@ -37996,6 +38023,7 @@ void Controller::interruptLimitAlert() {
     limitAlertClearFlag = true;
 }
 
+#ifndef SP1200_BUILD   // SP-1200 build: no SYNTH pads (stand-ins in Controller.h)
 ////////////////////////////////////////////////////////////////////////////////
 /* Custom: SYNTH pads (after Randomwaves V1.10, MIT) -------------------------*/
 ////////////////////////////////////////////////////////////////////////////////
@@ -39108,3 +39136,4 @@ int8_t Controller::synth_engineOf(uint8_t l_, uint8_t b_) {
     if (!synth_on(l_, b_)) return -1;
     return (int8_t)(synthSetOf(l_, b_).engine - 1);
 }
+#endif   // SP1200_BUILD
