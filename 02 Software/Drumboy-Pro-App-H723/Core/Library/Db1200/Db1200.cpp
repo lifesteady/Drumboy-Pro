@@ -45,10 +45,14 @@ void Controller::processVoiceDb(uint8_t i, LayerPlayData& lD, float* out_) {
         io.midi.txTriggerNoteOff[i] = true;
     };
 
-    // The slice, read every block (step 2 moves start / end while it loops).
+    // Step 2: the chop loops while its page has LOOP on for this drum (only the drum's main voice:
+    // a hit handed on to a ring-out voice, or LOOP turned off, plays to its end and stops).
+    const bool loop = v.loop && (i < kLayerLibrarySize) && (earLoop == (int8_t)i);
+
+    // The slice, read every block (chop by ear moves start / end while it loops).
     uint32_t start = b.counterStart, end = b.counterEnd;
     if (end > b.counterMax) end = b.counterMax;
-    if (end <= start) { finish(); return; }
+    if (end <= start) { if (!loop) finish(); return; }   // looping: a knob is half way through a move
     const uint32_t perTick = v.rpm45 ? db::kSrcPerTick45Q16 : db::kSrcPerTickQ16;   // 45 RPM: bigger steps through the sound...
     const uint32_t pass = db::ticksIn(end - start, perTick);                  // SP ticks, one way through the slice
     const uint8_t dir = (b.directionMode <= 3) ? b.directionMode : 0;
@@ -74,7 +78,7 @@ void Controller::processVoiceDb(uint8_t i, LayerPlayData& lD, float* out_) {
         v.held = 0.0f;
         io.midi.txTriggerNoteOn[i] = true;
     }
-    if (v.loop && (v.tick >= cycle)) v.tick %= cycle;                // the slice got shorter under the loop
+    if (loop && (v.tick >= cycle)) v.tick %= cycle;                  // the slice got shorter under the loop
 
     const uint32_t stride = b.pcm16 ? 2 : 4;
     float phase = v.phase, held = v.held;
@@ -94,7 +98,7 @@ void Controller::processVoiceDb(uint8_t i, LayerPlayData& lD, float* out_) {
             uint32_t t = tick + n - 1;                                 // the tick that lands on the DAC
             tick += n;
             if (t >= cycle) {
-                if (!v.loop) { finish(); break; }
+                if (!loop) { finish(); break; }
                 t %= cycle;
                 tick %= cycle;
             }
@@ -120,7 +124,7 @@ void Controller::processVoiceDb(uint8_t i, LayerPlayData& lD, float* out_) {
         // 2. AFTER THE DAC: fades, envelope, level (the SP's VCAs)
         float s = held;
         if (b.newBeatFlag && !b.fadeAction) b.fadeAction = true;      // a new hit is waiting: fade this one out
-        if (!b.fadeAction && b.fadeFlag && !v.loop && ((float)(cycle - ((tick < cycle) ? tick : cycle)) <= fadeTicks)) b.fadeAction = true;
+        if (!b.fadeAction && b.fadeFlag && !loop && ((float)(cycle - ((tick < cycle) ? tick : cycle)) <= fadeTicks)) b.fadeAction = true;
         if (b.fadeAction) {
             s *= kFadeVolumeMultiplier[b.counterFade];
             if (b.counterFade < 49) b.counterFade++;

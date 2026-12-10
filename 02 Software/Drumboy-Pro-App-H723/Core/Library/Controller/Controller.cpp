@@ -3310,6 +3310,10 @@ void Controller::keyboard_action() {
                                     page_open(PAGE_SYNTH);
                                 }
                                 else if ((!instKeyUsed) && (!alertFlag) && (page == PAGE_CHOP)) page_close();   // custom: editor -> closed
+#ifdef DB1200_BUILD
+                                else if ((!instKeyUsed) && (!alertFlag) && (page == PAGE_SP) && (menu == LAYER_INST_0_MENU)) { earKnobsDrawn = false; earDrum = selectedLayerNum; page_open(PAGE_EAR); }   // DB1200 build: SP page -> chop by ear
+                                else if ((!instKeyUsed) && (!alertFlag) && (page == PAGE_EAR)) page_close();   // DB1200 build: chop by ear -> closed
+#endif
                                 else if ((!instKeyUsed) && (!alertFlag) && (page == PAGE_SP)) page_close();   // custom: SP page -> closed
                                 else if ((!instKeyUsed) && (!alertFlag) && (page == PAGE_SAMPLE) && (sampState == 0) && (selectedLayerNum >= 0)) {   // custom: Sample page -> editor
                                     if (chop_loadLayer((uint8_t)selectedLayerNum)) page_open(PAGE_CHOP);
@@ -4117,6 +4121,9 @@ void Controller::encoder_setGlobalFunction(uint8_t bankNum_, uint8_t encoderNum_
 }
 
 void Controller::encoder_incValue(uint8_t encoderNum_) {
+#ifdef DB1200_BUILD
+    if ((page == PAGE_EAR) && (encoderNum_ < 4)) { ear_knob(encoderNum_, 1); return; }   // DB1200 build: chop by ear
+#endif
     if ((page == PAGE_SP) && ((encoderNum_ == 2) || (encoderNum_ == 3))) { sp_knob(encoderNum_, 1); return; }   // custom: SP FILTER / SWEEP
     if (page == PAGE_SYNTH) { synth_knob(encoderNum_, 1); return; }   // custom: SYNTH knobs
     if (page == PAGE_KIT) { kit_knob(encoderNum_, 1); return; }       // custom: KIT table knobs
@@ -4803,6 +4810,9 @@ void Controller::encoder_incValue(uint8_t encoderNum_) {
 }
 
 void Controller::encoder_decValue(uint8_t encoderNum_) {
+#ifdef DB1200_BUILD
+    if ((page == PAGE_EAR) && (encoderNum_ < 4)) { ear_knob(encoderNum_, -1); return; }   // DB1200 build: chop by ear
+#endif
     if ((page == PAGE_SP) && ((encoderNum_ == 2) || (encoderNum_ == 3))) { sp_knob(encoderNum_, -1); return; }   // custom: SP FILTER / SWEEP
     if (page == PAGE_SYNTH) { synth_knob(encoderNum_, -1); return; }   // custom: SYNTH knobs
     if (page == PAGE_KIT) { kit_knob(encoderNum_, -1); return; }       // custom: KIT table knobs
@@ -6151,6 +6161,10 @@ void Controller::page_close(bool toStock_) {
     const bool wasMain = (page == PAGE_MAIN);
     const bool wasChop = (page == PAGE_CHOP);
     const bool wasSp = (page == PAGE_SP) || (page == PAGE_SYNTH);   // custom: the SYNTH page took the knob boxes too
+#ifdef DB1200_BUILD
+    const bool wasEar = (page == PAGE_EAR);   // DB1200 build: chop by ear took the top four knob boxes
+    if (wasEar && (earLoop >= 0)) ear_loop(false);
+#endif
     const bool wasKit = (page == PAGE_KIT) || (page == PAGE_RENAME) || (page == PAGE_MASTER);   // custom: KIT table / RENAME / MASTER took the knob boxes
     if (wasChop) { chopActive = false; chopPlay = false; chopRe = false; }   // custom: leaving Chop frees the undo region
     page = PAGE_NONE;
@@ -6161,6 +6175,9 @@ void Controller::page_close(bool toStock_) {
         lcd_drawMetroMenu();
     }
     if (wasSp && ((menu == LAYER_INST_0_MENU) || (menu == LAYER_INST_1_MENU) || (menu == LAYER_INST_2_MENU))) page_restoreInstMenu();   // custom: the small waveform comes back
+#ifdef DB1200_BUILD
+    if (wasEar && ((menu == LAYER_INST_0_MENU) || (menu == LAYER_INST_1_MENU) || (menu == LAYER_INST_2_MENU))) ear_restoreKnobs();
+#endif
     if (wasChop) {
         encoder_update();
         if ((menu == LAYER_INST_0_MENU) || (menu == LAYER_INST_1_MENU) || (menu == LAYER_INST_2_MENU)) page_restoreInstMenu();
@@ -7541,6 +7558,9 @@ bool Controller::sampling_save() {
         layerInst_setSampleLoaded(sampLayer);
         layerInst_setEnd(sampLayer, kInitialLayerEnd);
         layerInst_setStart(sampLayer, kInitialLayerStart);
+#ifdef DB1200_BUILD
+        db_chopReset(sampLayer);
+#endif
     }
     chopLen = total;
     chopGain = 1.0f;
@@ -8540,6 +8560,9 @@ void Controller::chop_pasteLoop() {
     layerInst_setSampleLoaded(pad);   // reads the cue markers: it's a slicer drum now
     layerInst_setEnd(pad, kInitialLayerEnd);
     layerInst_setStart(pad, kInitialLayerStart);
+#ifdef DB1200_BUILD
+    db_chopReset(pad);
+#endif
     layerLibrary[pad].sliceOff = false;
     layerLibrary[pad].muteGroup = 0;
     layerLibrary[pad].sliceBeats = chop_beats(n);
@@ -8607,6 +8630,9 @@ bool Controller::chop_putSlice(uint8_t i_, uint8_t pad_) {
     layerInst_setSampleLoaded(pad_);
     layerInst_setEnd(pad_, kInitialLayerEnd);
     layerInst_setStart(pad_, kInitialLayerStart);
+#ifdef DB1200_BUILD
+    db_chopReset(pad_);
+#endif
     layerLibrary[pad_].muteGroup = chopGroup;
     layerLibrary[pad_].chokeCuts = false;
     for (uint8_t k = 0; k < chopN; k++) if (chopPadOf[k] == (int8_t)pad_) chopPadOf[k] = -1;   // a pad holds one slice
@@ -12117,6 +12143,11 @@ void Controller::page_draw() {
         case PAGE_SP:
             page_drawSp();
             break;
+#ifdef DB1200_BUILD
+        case PAGE_EAR:     // DB1200 build: chop by ear
+            page_drawEar();
+            break;
+#endif
         case PAGE_SYNTH:   // custom
             page_drawSynth();
             break;
@@ -14448,7 +14479,11 @@ void Controller::ext_encode(uint8_t* d_, bool project_) {
 #endif
         d_[extAddr(kExtSweep + l)] = L.spSweep;
         d_[extAddr(kExtMuteBanks + l)] = (uint8_t)((L.muteBanks & 0x0F) | (L.chokeCuts ? 0x80 : 0));   // custom: bit 7 = CUTS (one-way choke)
+#ifndef DB1200_BUILD
         for (uint8_t k = 0; k < 5; k++) d_[extAddr(kExtSends + l * 5 + k)] = (uint8_t)((L.send[k] & 0x1F) | (sendLfoOf(L, k) << 5));   // custom: SENDS (+ V4.44: its LFO in bits 5-7)
+#else
+        { uint8_t c[5]; db::chopPack(c, L.dbChopA, L.dbChopB); for (uint8_t k = 0; k < 5; k++) d_[extAddr(kExtSends + l * 5 + k)] = c[k]; }   // DB1200 build: no SENDS - the chop here
+#endif
     }
     for (uint8_t i = 0; i < kEffectLibrarySize; i++) {
         const Vinyl& vv = effect[i].vinyl;
@@ -14473,6 +14508,9 @@ void Controller::ext_encode(uint8_t* d_, bool project_) {
         d_[extAddr(kExtMaster + 5)] = master.midF;
         d_[extAddr(kExtMaster + 6)] = master.highF;
     }
+#ifdef DB1200_BUILD
+    d_[extAddr(kExtMaster)] = db::kChopFileMark;   // DB1200 build: no MASTER page - this byte says the chops are in the SENDS bytes
+#endif
 }
 
 void Controller::ext_decodeVinyl(const uint8_t* d_) {
@@ -14487,7 +14525,7 @@ void Controller::ext_decode(const uint8_t* d_, bool project_) {
     if (d_[extAddr(0)] != kExtFileMark) {
         for (uint8_t l = 0; l < kLayerLibrarySize; l++) { layerLibrary[l].spFilter = kSpFilterDefault; layerLibrary[l].spSweep = kSpSweepDefault; layerLibrary[l].poly = false; }
 #ifdef DB1200_BUILD
-        for (uint8_t l = 0; l < kLayerLibrarySize; l++) layerLibrary[l].rpm45 = false;
+        for (uint8_t l = 0; l < kLayerLibrarySize; l++) { layerLibrary[l].rpm45 = false; layerLibrary[l].dbChopA = 0; layerLibrary[l].dbChopB = db::kChopFull; }
 #endif
         if (project_) { pitchChord = 0; pitchStrum = 0; pitchStrumOrder = STRUM_UP; master = kMasterDefault; master_calc(); }
         extMuteValid = false;
@@ -14513,7 +14551,15 @@ void Controller::ext_decode(const uint8_t* d_, bool project_) {
         extMuteBanks[l] = d_[extAddr(kExtMuteBanks + l)] & 0x0F;
         L.chokeCuts = (d_[extAddr(kExtMuteBanks + l)] & 0x80) != 0;   // custom: one-way choke
         L.sendLfo = 0;
+#ifndef DB1200_BUILD
         for (uint8_t k = 0; k < 5; k++) { const uint8_t sv = d_[extAddr(kExtSends + l * 5 + k)]; L.send[k] = ((sv & 0x1F) <= 20) ? (sv & 0x1F) : 0; sendLfoSet(L, k, (uint8_t)(sv >> 5)); }   // custom: SENDS   // custom: applied once the load is done (mute_afterLoad)
+#else
+        if (d_[extAddr(kExtMaster)] == db::kChopFileMark) {   // DB1200 build: the chop (files from the main firmware: the whole sound)
+            uint8_t c[5];
+            for (uint8_t k = 0; k < 5; k++) c[k] = d_[extAddr(kExtSends + l * 5 + k)];
+            db::chopUnpack(c, L.dbChopA, L.dbChopB);
+        } else { L.dbChopA = 0; L.dbChopB = db::kChopFull; }
+#endif
     }
     extMuteValid = true;
     const uint8_t mr = d_[extAddr(kExtMetro)];
@@ -20342,6 +20388,9 @@ void Controller::lcd_drawLayerInst_SampleData(uint8_t layerNum_) {
 
 void Controller::lcd_drawLayerInst_GraphData(uint8_t layerNum_) {
     if ((page == PAGE_SAMPLE) || (page == PAGE_CHOP) || (page == PAGE_SP) || (page == PAGE_SYNTH)) return;   // custom: those pages use this corner for their knobs
+#ifdef DB1200_BUILD
+    if (page == PAGE_EAR) return;
+#endif
     /// @brief Draws sample waveform graph plus bit-depth and duration metadata.
 
     // 1. CONTEXT LOAD
@@ -23526,6 +23575,9 @@ void Controller::sp_watch() {
     }
     lastSel = s;
     lastMenu = menu;
+#ifdef DB1200_BUILD
+    ear_watch();   // DB1200 build: chop by ear
+#endif
 }
 
 void Controller::sp_knob(uint8_t enc_, int8_t dir_) {
@@ -29975,6 +30027,9 @@ void Controller::sound_fromLayer(const Layer& L_, Sound& S_) {
     S_.instSelectedData = L_.instSelectedData; S_.sampleSelectedData = L_.sampleSelectedData; S_.wavSelectedData = L_.wavSelectedData;
     S_.instLoadedData = L_.instLoadedData; S_.sampleLoadedData = L_.sampleLoadedData; S_.wavLoadedData = L_.wavLoadedData;
     S_.playSampleSector = L_.playSampleSector; S_.writeSampleSector = L_.writeSampleSector; S_.samplePlay = L_.samplePlay;
+#ifdef DB1200_BUILD
+    S_.dbChopA = L_.dbChopA; S_.dbChopB = L_.dbChopB;
+#endif
 }
 
 void Controller::sound_toLayer(const Sound& S_, Layer& L_) {
@@ -29988,6 +30043,9 @@ void Controller::sound_toLayer(const Sound& S_, Layer& L_) {
     L_.instSelectedData = S_.instSelectedData; L_.sampleSelectedData = S_.sampleSelectedData; L_.wavSelectedData = S_.wavSelectedData;
     L_.instLoadedData = S_.instLoadedData; L_.sampleLoadedData = S_.sampleLoadedData; L_.wavLoadedData = S_.wavLoadedData;
     L_.playSampleSector = S_.playSampleSector; L_.writeSampleSector = S_.writeSampleSector; L_.samplePlay = S_.samplePlay;
+#ifdef DB1200_BUILD
+    L_.dbChopA = S_.dbChopA; L_.dbChopB = S_.dbChopB;
+#endif
 }
 
 void Controller::bank_initAll() {
@@ -30092,6 +30150,9 @@ void Controller::layer_playBank(uint8_t l_, float gain_, uint8_t b_) {
         int8_t playSampleSector;
         uint32_t sampleSize;
         uint32_t slicePos[16];
+#ifdef DB1200_BUILD
+        uint32_t dbChopA, dbChopB;
+#endif
     } S;
     {
         const Sound* P = bank_sound(l_, b_);
@@ -30104,6 +30165,9 @@ void Controller::layer_playBank(uint8_t l_, float gain_, uint8_t b_) {
         S.playSampleSector = (int8_t)get8(&P->playSampleSector);
         memcpy(&S.sampleSize, &P->sampleLoadedData.sampleSize, 4);
         memcpy(S.slicePos, P->slicePos, sizeof(S.slicePos));
+#ifdef DB1200_BUILD
+        memcpy(&S.dbChopA, &P->dbChopA, 4); memcpy(&S.dbChopB, &P->dbChopB, 4);   // DB1200 build: that bank's chop
+#endif
     }
     struct Keep {
         uint8_t level, pitch, direction, resolution, start, end, sliceCount, sliceBeats;
@@ -30112,12 +30176,18 @@ void Controller::layer_playBank(uint8_t l_, float gain_, uint8_t b_) {
         int8_t playSampleSector;
         uint32_t sampleSize;
         uint32_t slicePos[16];
+#ifdef DB1200_BUILD
+        uint32_t dbChopA, dbChopB;
+#endif
     } k;
     k.level = L.level; k.pitch = L.pitch; k.direction = L.direction; k.resolution = L.resolution; k.start = L.start; k.end = L.end;
     k.envAttack = L.envAttack; k.envHold = L.envHold; k.envDecay = L.envDecay; k.sliceCount = L.sliceCount; k.sliceBeats = L.sliceBeats;
     k.normalize = L.normalize; k.sliceOff = L.sliceOff; k.sliceSync = L.sliceSync; k.samplePlay = L.samplePlay;
     k.playSampleSector = L.playSampleSector; k.sampleSize = L.sampleLoadedData.sampleSize;
     memcpy(k.slicePos, L.slicePos, sizeof(k.slicePos));
+#ifdef DB1200_BUILD
+    k.dbChopA = L.dbChopA; k.dbChopB = L.dbChopB; L.dbChopA = S.dbChopA; L.dbChopB = S.dbChopB;
+#endif
     L.level = S.level; L.pitch = S.pitch; L.direction = S.direction; L.resolution = S.resolution; L.start = S.start; L.end = S.end;
     L.envAttack = S.envAttack; L.envHold = S.envHold; L.envDecay = S.envDecay; L.sliceCount = S.sliceCount; L.sliceBeats = S.sliceBeats;
     L.normalize = S.normalize; L.sliceOff = S.sliceOff; L.sliceSync = S.sliceSync; L.samplePlay = S.samplePlay;
@@ -30125,6 +30195,9 @@ void Controller::layer_playBank(uint8_t l_, float gain_, uint8_t b_) {
     memcpy(L.slicePos, S.slicePos, sizeof(L.slicePos));
     layer_playBeat(l_, gain_);
     playBankTag = -1;
+#ifdef DB1200_BUILD
+    L.dbChopA = k.dbChopA; L.dbChopB = k.dbChopB;
+#endif
     L.level = k.level; L.pitch = k.pitch; L.direction = k.direction; L.resolution = k.resolution; L.start = k.start; L.end = k.end;
     L.envAttack = k.envAttack; L.envHold = k.envHold; L.envDecay = k.envDecay; L.sliceCount = k.sliceCount; L.sliceBeats = k.sliceBeats;
     L.normalize = k.normalize; L.sliceOff = k.sliceOff; L.sliceSync = k.sliceSync; L.samplePlay = k.samplePlay;
@@ -30184,6 +30257,21 @@ void Controller::bank_saveSidecar(bool kit_, uint8_t num_) {
             rec[75] = tmp.sliceOff; rec[76] = tmp.sliceSync; rec[77] = tmp.sliceBeats;
             f_write(&sd.file, rec, 78, &sd.byteswritten);
         }
+#ifdef DB1200_BUILD
+    {   // DB1200 build: the chops of banks B-D after the records ("DBC1", then 5 bytes a bank)
+        static uint8_t dbc[4 + (kPadBankCount - 1) * kLayerLibrarySize * 5] __attribute__((aligned(32)));
+        memcpy(dbc, "DBC1", 4);
+        uint16_t e = 4;
+        for (uint8_t l = 0; l < kLayerLibrarySize; l++)
+            for (uint8_t b = 1; b < kPadBankCount; b++, e += 5) {
+                uint32_t qa, qb;
+                if (b == layerLive[l]) { qa = layerLibrary[l].dbChopA; qb = layerLibrary[l].dbChopB; }
+                else { memcpy(&qa, &bank_sound(l, b)->dbChopA, 4); memcpy(&qb, &bank_sound(l, b)->dbChopB, 4); }
+                db::chopPack(&dbc[e], qa, qb);
+            }
+        f_write(&sd.file, dbc, sizeof(dbc), &sd.byteswritten);
+    }
+#endif
     f_close(&sd.file);
 }
 
@@ -30239,6 +30327,11 @@ void Controller::bank_loadSidecar(bool kit_, uint8_t num_) {
     static uint8_t all[(kPadBankCount - 1) * kLayerLibrarySize][78];
     const UINT want = sizeof(all);
     const bool ok = (f_read(&sd.file, all, want, &got) == FR_OK) && (got == want);
+#ifdef DB1200_BUILD
+    static uint8_t dbc[4 + (kPadBankCount - 1) * kLayerLibrarySize * 5] __attribute__((aligned(32)));   // DB1200 build: banks B-D chops
+    UINT dbGot = 0;
+    const bool dbcOk = ok && (f_read(&sd.file, dbc, sizeof(dbc), &dbGot) == FR_OK) && (dbGot == sizeof(dbc)) && (memcmp(dbc, "DBC1", 4) == 0);
+#endif
     f_close(&sd.file);
     if (!ok) { undo_showText("RWB? "); return; }   // custom: the banks file is there but unreadable
     uint8_t e = 0, missed = 0;
@@ -30259,6 +30352,10 @@ void Controller::bank_loadSidecar(bool kit_, uint8_t num_) {
                 if (L.envHold > kEnvFull) L.envHold = kEnvFull;
                 if (L.envDecay > kEnvFull) L.envDecay = kEnvFull;
                 L.sliceOff = r[75]; L.sliceSync = r[76]; L.sliceBeats = r[77];
+#ifdef DB1200_BUILD
+                if (dbcOk) db::chopUnpack(&dbc[4 + e * 5], L.dbChopA, L.dbChopB);
+                else { L.dbChopA = 0; L.dbChopB = db::kChopFull; }
+#endif
             } else missed++;
             bank_swapLayer(l, liveBank);
         }
@@ -30531,6 +30628,10 @@ void Controller::layer_playBeat(uint8_t layerNum_, float fillVolMultiplier_) {
                     tBD.counterEnd = tBD.counterMax;
                 }
 
+#ifdef DB1200_BUILD
+                db_chopApply(layerNum_, tBD);   // DB1200 build: play inside the drum's chop (and loop it on the chop page)
+#endif
+
                 // Custom: slicer drum. The hit plays one slice: its own (note 1-16 = slice), else the
                 // slice of its step (STEP), else (a pad played live) the whole sample.
                 if (slicerOn(layerNum_)) {
@@ -30767,6 +30868,9 @@ void Controller::layerInst_reset(uint8_t layerNum_) {
     layerInst_setResolution(layerNum_, kInitialLayerResolution);
     layerInst_setStart(layerNum_, kInitialLayerStart);
     layerInst_setEnd(layerNum_, kInitialLayerEnd);
+#ifdef DB1200_BUILD
+    db_chopReset(layerNum_);
+#endif
     layerInst_setTiming(layerNum_, kInitialLayerTiming);
     layerInst_setProbability(layerNum_, kInitialLayerProbability);
     layerInst_setLfoLevel(layerNum_, kInitialLayerLfo);
@@ -33314,6 +33418,9 @@ void Controller::layerSong_fitKnob(int8_t step_) {
     layerInst_setSampleLoaded(l);
     layerInst_setStart(l, kInitialLayerStart);
     layerInst_setEnd(l, kInitialLayerEnd);
+#ifdef DB1200_BUILD
+    db_chopReset(l);
+#endif
     undo_showText("FIT  ");
 }
 

@@ -16,8 +16,8 @@
 //     keeps the full 12-bit grain of its own sound.
 //
 // Hooks left for the next steps:
-//   - Voice::loop   step 2, chop by ear: the slice (counterStart..counterEnd) loops while the
-//                   knobs move start / end; the engine re-reads both every block.
+//   - Voice::loop   step 2, chop by ear (done): the slice (counterStart..counterEnd) loops while the
+//                   knobs move start / end; the engine re-reads both every block. See Db1200Chop.cpp.
 //   - db::Decay     step 3, per-pad decay: replaces the envelope in processVoiceDb.
 //   - output stage  step 3, SP output filters: processAudioLayer, after the voices (Controller.cpp,
 //                   see "DB1200 build: output filters").
@@ -56,7 +56,40 @@ struct Voice {
     bool live;          // a pad hit: PITCH follows the drum's knob while it plays
     uint8_t pitchAtHit; // the drum's PITCH (index) when it was hit
     bool rpm45;         // the 45 RPM trick: read as if sampled at 45 and played at 33 1/3
+    float relA, relB;   // step 2: where the hit's START / END (INST page 2, LFO) sit inside the chop, 0..1
 };
+
+// Step 2, chop by ear. Each drum (each pad bank) keeps its chop as two points in its sample, stored as
+// fractions of the sample's length with 20 bits (exact to the sample for sounds up to 23 s): the
+// same chop stays on the same moment when the sound is swapped for a longer or shorter take.
+constexpr uint32_t kChopFull = 1u << 20;
+constexpr uint32_t kChopMinLen = 64;                          // samples (1.5 ms): the shortest chop
+constexpr uint8_t kChopFileMark = 0xC5;                      // the project / kit has chops (kExtMaster, unused here)
+
+static inline uint32_t chopToSamples(uint32_t q_, uint32_t size_) {
+    return (uint32_t)(((uint64_t)q_ * size_) >> 20);
+}
+static inline uint32_t chopFromSamples(uint32_t pos_, uint32_t size_) {
+    /// @brief The fraction that maps back to exactly pos_ (rounded up, so chopToSamples gives pos_ again).
+    if (size_ == 0) return 0;
+    if (pos_ >= size_) return kChopFull;
+    return (uint32_t)((((uint64_t)pos_ << 20) + size_ - 1) / size_);
+}
+static inline void chopPack(uint8_t* d_, uint32_t a_, uint32_t b_) {
+    /// @brief Five bytes: start (0..2^20-1) and end - 1 (0..2^20-1), 20 bits each.
+    if (a_ >= kChopFull) a_ = kChopFull - 1;
+    b_ = (b_ == 0) ? 0 : (b_ - 1);
+    if (b_ >= kChopFull) b_ = kChopFull - 1;
+    const uint64_t v = (uint64_t)a_ | ((uint64_t)b_ << 20);
+    for (uint8_t k = 0; k < 5; k++) d_[k] = (uint8_t)(v >> (8 * k));
+}
+static inline void chopUnpack(const uint8_t* d_, uint32_t& a_, uint32_t& b_) {
+    uint64_t v = 0;
+    for (uint8_t k = 0; k < 5; k++) v |= (uint64_t)d_[k] << (8 * k);
+    a_ = (uint32_t)(v & (kChopFull - 1));
+    b_ = (uint32_t)((v >> 20) & (kChopFull - 1)) + 1;
+    if (a_ >= b_) { a_ = 0; b_ = kChopFull; }
+}
 
 static inline float quantize(float x_) {
     /// @brief 12-bit two's complement, truncated like a plain DAC load: -2048 .. 2047 steps, no dither.
