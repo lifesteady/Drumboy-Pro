@@ -58,7 +58,7 @@ int main(int argc, char *argv[]) {
 		printf("%d\n", crcValue);
 
 		ofstream target;
-		target.open(dst);
+		target.open(dst, ofstream::binary);   // binary: text mode on Windows turns every 0x0A into 0x0D 0x0A
 
 		target << "RW_DRUMBOY_PRO_FIRMWARE ";
 

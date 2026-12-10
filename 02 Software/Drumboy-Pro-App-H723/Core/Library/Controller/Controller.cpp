@@ -6053,6 +6053,15 @@ SdResult Controller::sd_loadImage(char* fileAddress, uint32_t paletteAddress, ui
     // 6. INPUT RESTORATION
     // Re-enable keyboard interrupts once SD transaction flow is complete.
     keyboard_enable();
+#ifdef DB1200_BUILD
+    // DB1200 build: the screen images are the same for both firmwares. If /DB1200 has no usable
+    // copy, use the one the main firmware loads from the card's root.
+    if ((result != SD_OK) && (fileAddress[0] != '/')) {
+        char rootPath[64] = "/";
+        strncat(rootPath, fileAddress, sizeof(rootPath) - 2);
+        return sd_loadImage(rootPath, paletteAddress, dataAddress, paletteSize, width, height, mode);
+    }
+#endif
     return result;
 }
 
