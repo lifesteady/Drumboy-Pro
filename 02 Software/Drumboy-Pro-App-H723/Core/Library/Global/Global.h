@@ -6864,6 +6864,7 @@ struct LayerPitchData {
     float data;
 };
 
+#ifndef DB1200_BUILD
 const LayerPitchData kLayerPitchDataLibrary[] = {
     {"      0.50", 0.50f},     {"      0.51", 0.51f},     {"      0.52", 0.52f},     {"      0.53", 0.53f},     {"      0.54", 0.54f},     
     {"      0.55", 0.55f},     {"      0.56", 0.56f},     {"      0.57", 0.57f},     {"      0.58", 0.58f},     {"      0.59", 0.59f}, 
@@ -6896,6 +6897,9 @@ const LayerPitchData kLayerPitchDataLibrary[] = {
     {"      1.90", 1.90f},     {"      1.91", 1.91f},     {"      1.92", 1.92f},     {"      1.93", 1.93f},     {"      1.94", 1.94f}, 
     {"      1.95", 1.95f},     {"      1.96", 1.96f},     {"      1.97", 1.97f},     {"      1.98", 1.98f},     {"      1.99", 1.99f}, 
     {"      2.00", 2.00f}};
+#else
+#include "../Db1200/Db1200Pitch.h"   // DB1200 build: two octaves down
+#endif
 
 struct LayerDirectionData {
     char nameLongR[11];
