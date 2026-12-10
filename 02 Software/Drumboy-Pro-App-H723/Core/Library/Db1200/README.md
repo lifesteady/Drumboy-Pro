@@ -31,3 +31,19 @@ SYNTH pads, SENDS routing and the MASTER page (the limiter still runs). That fre
 
 See `Db1200.h`: per-voice 26.04 kHz clock times pitch, drop-sample reads, 12-bit truncation,
 zero-order hold to the 44.1 kHz output, level after the DAC. No interpolation or smoothing.
+
+## Chop by ear (step 2)
+
+No waveforms: the chop loops and the knobs move its start and end while you listen.
+
+1. Hold INST and press a pad: the drum's SP page opens.
+2. Tap INST: the CHOP BY EAR page opens.
+3. Turn knob 4 right: LOOP ON, the chop plays over and over (left: off, it stops).
+4. Knob 1 = START, knob 2 = END, knob 3 = SLIDE (moves both, same length). Turn fast for big
+   steps; hold ADD while turning for the finest (one SP tick, about 0.04 ms).
+5. Knob 6 (PITCH) still works while it loops. Tap INST to close (the loop stops).
+
+Each drum keeps its chop per pad bank, saved with the project / kit (bank A in the file's
+extension area where the main firmware keeps SENDS, banks B-D at the end of the banks file).
+Hits play inside the chop; INST page 2 START / END then trim inside it. Recording a new take or
+placing a chop from the Chop editor resets the drum's chop to the whole sound.

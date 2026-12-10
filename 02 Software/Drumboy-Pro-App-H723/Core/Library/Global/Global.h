@@ -2411,6 +2411,9 @@ typedef enum {
     PAGE_KIT                                        = 0x16,  // custom: Mixer key three times: all ten drums in a table
     PAGE_RENAME                                     = 0x17,  // custom: KIT table, ADD + CENTER: a name of your own for a drum
     PAGE_MASTER                                     = 0x18   // custom (V4.40): Mixer key four times: the signal path, master EQ and limiter
+#ifdef DB1200_BUILD
+    , PAGE_EAR                                      = 0x19   // DB1200 build: SP page, INST: chop by ear (knobs move start / end while it loops)
+#endif
 } PageView;
 
 // Custom Pitch mode: scales (semitone steps from the root). Pads 1-10 climb the scale from the root.
@@ -7967,6 +7970,8 @@ struct Layer {
     uint8_t spSweep                                 = kSpSweepDefault;  // custom: how far the CH 1-2 filter closes (0-100)
 #ifdef DB1200_BUILD
     bool rpm45                                      = false;            // DB1200 build: the 45 RPM trick (sampled fast, tuned down)
+    uint32_t dbChopA                                = 0;                // DB1200 build: chop start, fraction of the sample (db::kChopFull = all)
+    uint32_t dbChopB                                = db::kChopFull;    // DB1200 build: chop end
 #endif
     uint8_t sliceCount                              = 0;                // custom: slicer drum - cue markers in its sample (0: none)
     uint8_t send[5]                                 = {0, 0, 0, 0, 0};  // custom: SENDS - FILTER 1, FILTER 2, EFFECT 1, EFFECT 2, REVERB (x 5 %)
@@ -8064,6 +8069,9 @@ struct Sound {
     WavData wavLoadedData;
     int8_t playSampleSector = -1, writeSampleSector = -1;
     bool samplePlay = false;
+#ifdef DB1200_BUILD
+    uint32_t dbChopA = 0, dbChopB = db::kChopFull;   // DB1200 build: the bank's chop (see Layer)
+#endif
 };
 
 // custom: pad bank colours - A orange, B yellow, C green, D purple (the corner square and the hits in the lanes)
