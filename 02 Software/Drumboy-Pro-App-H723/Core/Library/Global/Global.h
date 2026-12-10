@@ -15,6 +15,7 @@
 #include "sdmmc.h"
 #include "stm32h7xx_hal.h"
 #include "string.h"
+#include "../Db1200/Db1200.h"   // DB1200 build only (empty otherwise)
 
 // clang-format off
 
@@ -2477,7 +2478,11 @@ const uint16_t kPageMfpWidth                        = 61;
 const uint16_t kPageMfpHeight                       = 11;
 
 // Shown on the boot screen so it's always clear which build is running.
+#ifdef DB1200_BUILD
+const char kFirmwareBootText[]                      = "[ DB1200 FW V0.1 | ANALYZING SDCARD ]";
+#else
 const char kFirmwareBootText[]                      = "[ CUSTOM FW V4.45 | ANALYZING SDCARD ]";
+#endif
 
 const uint8_t kMinSwing                             = 50;
 const uint8_t kMaxSwing                             = 75;
@@ -6859,6 +6864,7 @@ struct LayerPitchData {
     float data;
 };
 
+#ifndef DB1200_BUILD
 const LayerPitchData kLayerPitchDataLibrary[] = {
     {"      0.50", 0.50f},     {"      0.51", 0.51f},     {"      0.52", 0.52f},     {"      0.53", 0.53f},     {"      0.54", 0.54f},     
     {"      0.55", 0.55f},     {"      0.56", 0.56f},     {"      0.57", 0.57f},     {"      0.58", 0.58f},     {"      0.59", 0.59f}, 
@@ -6891,6 +6897,9 @@ const LayerPitchData kLayerPitchDataLibrary[] = {
     {"      1.90", 1.90f},     {"      1.91", 1.91f},     {"      1.92", 1.92f},     {"      1.93", 1.93f},     {"      1.94", 1.94f}, 
     {"      1.95", 1.95f},     {"      1.96", 1.96f},     {"      1.97", 1.97f},     {"      1.98", 1.98f},     {"      1.99", 1.99f}, 
     {"      2.00", 2.00f}};
+#else
+#include "../Db1200/Db1200Pitch.h"   // DB1200 build: two octaves down
+#endif
 
 struct LayerDirectionData {
     char nameLongR[11];
@@ -7956,6 +7965,9 @@ struct Layer {
     uint8_t soloBanks                               = 0;                // custom: SOLO pad banks (STYLE + pad; not saved)
     uint8_t spFilter                                = kSpFilterDefault; // custom: SP-1200 output filter (SP_CH12 / SP_CH36 / SP_CH78)
     uint8_t spSweep                                 = kSpSweepDefault;  // custom: how far the CH 1-2 filter closes (0-100)
+#ifdef DB1200_BUILD
+    bool rpm45                                      = false;            // DB1200 build: the 45 RPM trick (sampled fast, tuned down)
+#endif
     uint8_t sliceCount                              = 0;                // custom: slicer drum - cue markers in its sample (0: none)
     uint8_t send[5]                                 = {0, 0, 0, 0, 0};  // custom: SENDS - FILTER 1, FILTER 2, EFFECT 1, EFFECT 2, REVERB (x 5 %)
     uint16_t sendLfo                                = 0;                // custom (V4.44): an LFO on each send, 3 bits each (0 none, 1-7 = LFO 1-7)
@@ -8182,6 +8194,10 @@ struct BeatPlayData {
     uint32_t envAttack;
     uint32_t envHold;
     uint32_t envDecay;
+
+#ifdef DB1200_BUILD
+    db::Voice db;        // DB1200 build: the voice's 26.04 kHz clock and 12-bit DAC (Db1200/Db1200.h)
+#endif
 };
 
 struct LayerPlayData {

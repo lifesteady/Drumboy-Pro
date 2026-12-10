@@ -3213,7 +3213,9 @@ void Controller::keyboard_action() {
                                     if (page == PAGE_RENAME) rename_close(false);   // custom: RENAME - cancel, back to the KIT table
                                     else if (menu == MIXER_MENU) { pageSwap = kMainView; metro_select(); pageSwap = false; if (kMainView) { mixSel = 0; page_open(PAGE_MIX); } }
                                     else if ((page == PAGE_MIX) && kMainView) { kitKnobsDrawn = false; page_open(PAGE_KIT); }   // custom: third press - the KIT table
+#ifndef DB1200_BUILD
                                     else if ((page == PAGE_KIT) && kMainView) { masterKnobsDrawn = false; page_open(PAGE_MASTER); }   // custom (V4.40): fourth - MASTER
+#endif
                                     else { pageSwap = kMainView; mixer_select(); pageSwap = false; }   // custom: straight to the Routing page
                                 }
                                 break;
@@ -5900,6 +5902,9 @@ SdResult Controller::sd_mount() {
     /// Returns SD_OK only when f_mount completes successfully.
 
     if (f_mount(&sd.fs, SDPath, 0) == FR_OK) {
+#ifdef DB1200_BUILD
+        return db_enterSdFolder();   // DB1200 build: everything lives in /DB1200
+#endif
         return SD_OK;
     }
     return SD_ERROR;
@@ -6048,6 +6053,15 @@ SdResult Controller::sd_loadImage(char* fileAddress, uint32_t paletteAddress, ui
     // 6. INPUT RESTORATION
     // Re-enable keyboard interrupts once SD transaction flow is complete.
     keyboard_enable();
+#ifdef DB1200_BUILD
+    // DB1200 build: the screen images are the same for both firmwares. If /DB1200 has no usable
+    // copy, use the one the main firmware loads from the card's root.
+    if ((result != SD_OK) && (fileAddress[0] != '/')) {
+        char rootPath[64] = "/";
+        strncat(rootPath, fileAddress, sizeof(rootPath) - 2);
+        return sd_loadImage(rootPath, paletteAddress, dataAddress, paletteSize, width, height, mode);
+    }
+#endif
     return result;
 }
 
@@ -6453,8 +6467,12 @@ void Controller::route_setMode(uint8_t mode_) {
     /// The first time a project goes to SENDS, every drum's sends copy where it was in the CHAIN.
     mode_ = (mode_ == ROUTE_SENDS) ? ROUTE_SENDS : ROUTE_CHAIN;
     if (mode_ == routeMode) return;
+#ifndef DB1200_BUILD
     if ((mode_ == ROUTE_SENDS) && !routeSendsSet) route_sendsFrom(false);
     routeMode = mode_;
+#else
+    return;   // DB1200 build: CHAIN only
+#endif
     if (menu == MIXER_MENU) lcd_drawMixerMenu();
     for (uint8_t l = 0; l < kLayerLibrarySize; l++) layerInst_calculateMixMode(l);
     if (page == PAGE_ROUTE) { pageFullRedraw = true; page_markDirty(PAGE_ROUTE); }
@@ -13430,7 +13448,11 @@ void Controller::sd_getInstLibrary() {
 
     // 2. ROOT DIRECTORY SCAN PIPELINE
     // Open Sample root and collect valid instrument folders into SDRAM.
+#ifdef DB1200_BUILD
+    if (f_opendir(&sd.dir, "Sample") == FR_OK) {   // DB1200 build: relative to /DB1200
+#else
     if (f_opendir(&sd.dir, "/Sample") == FR_OK) {
+#endif
         while (instLibrarySize < kInstLibraryMaxSize) {
             // 2.1 ENTRY READING
             // Fetch the next directory item; exit if end of folder or error.
@@ -13848,7 +13870,9 @@ SdResult Controller::sd_loadFile(uint8_t fileNum_) {
                     for (uint8_t i = 0; i < kEffectLibrarySize; i++) { effect[i].mixTransition.active = false; effect_updateMixFloats(i); }   // custom: mix of the type in use
 
                     // custom: routing layout (older files: CHAIN). Drums are recalculated as they load.
+#ifndef DB1200_BUILD
                     routeMode = ((data[179] & 0xF0) == kRouteModeFileMark) ? ((data[179] & 0x01) ? ROUTE_SENDS : ROUTE_CHAIN) : ROUTE_CHAIN;
+#endif
                     routeSendsSet = ((data[179] & 0xF0) == kRouteModeFileMark) && ((data[179] & 0x02) != 0);   // custom: SENDS saved (else an old 2 LANES layout: converted after loading)
                     routeLaneRev = ((data[179] & 0xF0) == kRouteModeFileMark) ? ((data[179] >> 2) & 0x03) : 0;
                     {   // custom: reverb sends (older files: none)
@@ -14417,7 +14441,11 @@ void Controller::ext_encode(uint8_t* d_, bool project_) {
         const Layer& L = layerLibrary[l];
         d_[extAddr(kExtRevSend + l)] = (uint8_t)((L.revSend & 0x0F) | ((L.muteGroup & 0x07) << 4) | (L.sliceOff ? 0x80 : 0));
         d_[extAddr(kExtSlice + l)] = (uint8_t)((L.sliceBeats & 0x3F) | (L.sliceSync ? 0x80 : 0));
+#ifndef DB1200_BUILD
         d_[extAddr(kExtVoice + l)] = (uint8_t)((L.spFilter & 0x03) | (L.poly ? 0x04 : 0));
+#else
+        d_[extAddr(kExtVoice + l)] = (uint8_t)((L.spFilter & 0x03) | (L.poly ? 0x04 : 0) | (L.rpm45 ? 0x08 : 0));   // DB1200 build: 45 RPM in bit 3
+#endif
         d_[extAddr(kExtSweep + l)] = L.spSweep;
         d_[extAddr(kExtMuteBanks + l)] = (uint8_t)((L.muteBanks & 0x0F) | (L.chokeCuts ? 0x80 : 0));   // custom: bit 7 = CUTS (one-way choke)
         for (uint8_t k = 0; k < 5; k++) d_[extAddr(kExtSends + l * 5 + k)] = (uint8_t)((L.send[k] & 0x1F) | (sendLfoOf(L, k) << 5));   // custom: SENDS (+ V4.44: its LFO in bits 5-7)
@@ -14458,6 +14486,9 @@ void Controller::ext_decode(const uint8_t* d_, bool project_) {
     /// settings and keep what the older places gave for the rest.
     if (d_[extAddr(0)] != kExtFileMark) {
         for (uint8_t l = 0; l < kLayerLibrarySize; l++) { layerLibrary[l].spFilter = kSpFilterDefault; layerLibrary[l].spSweep = kSpSweepDefault; layerLibrary[l].poly = false; }
+#ifdef DB1200_BUILD
+        for (uint8_t l = 0; l < kLayerLibrarySize; l++) layerLibrary[l].rpm45 = false;
+#endif
         if (project_) { pitchChord = 0; pitchStrum = 0; pitchStrumOrder = STRUM_UP; master = kMasterDefault; master_calc(); }
         extMuteValid = false;
         return;
@@ -14474,6 +14505,9 @@ void Controller::ext_decode(const uint8_t* d_, bool project_) {
         const uint8_t x = d_[extAddr(kExtVoice + l)];
         L.spFilter = ((x & 0x03) < kSpFilterCount) ? (x & 0x03) : kSpFilterDefault;
         L.poly = (x & 0x04) != 0;
+#ifdef DB1200_BUILD
+        L.rpm45 = (x & 0x08) != 0;
+#endif
         const uint8_t sw = d_[extAddr(kExtSweep + l)];
         L.spSweep = (sw <= 100) ? sw : kSpSweepDefault;
         extMuteBanks[l] = d_[extAddr(kExtMuteBanks + l)] & 0x0F;
@@ -14928,7 +14962,9 @@ SdResult Controller::sd_loadDrumkit(uint8_t kitNum_) {
                     for (uint8_t i = 0; i < kEffectLibrarySize; i++) { effect[i].mixTransition.active = false; effect_updateMixFloats(i); }   // custom: mix of the type in use
 
                     // custom: routing layout (older files: CHAIN). Drums are recalculated as they load.
+#ifndef DB1200_BUILD
                     routeMode = ((data[179] & 0xF0) == kRouteModeFileMark) ? ((data[179] & 0x01) ? ROUTE_SENDS : ROUTE_CHAIN) : ROUTE_CHAIN;
+#endif
                     routeSendsSet = ((data[179] & 0xF0) == kRouteModeFileMark) && ((data[179] & 0x02) != 0);   // custom: SENDS saved (else an old 2 LANES layout: converted after loading)
                     routeLaneRev = ((data[179] & 0xF0) == kRouteModeFileMark) ? ((data[179] >> 2) & 0x03) : 0;
                     {   // custom: reverb sends (older files: none)
@@ -22035,6 +22071,7 @@ static void kit_decay(const Layer& L, char* o_, size_t n_) {
 
 #pragma GCC push_options
 #pragma GCC optimize ("Os")   // custom: flash is tight - UI code built for size
+#ifndef DB1200_BUILD   // DB1200 build: no MASTER page (stand-ins in Controller.h)
 // ---------------------------------------------------------------------------------------------
 // Custom (V4.40): MASTER page (Mixer key four times) - the whole signal path at a glance, the
 // master EQ's curve and the limiter / output meters. The knobs are the EQ and the limiter.
@@ -22294,6 +22331,7 @@ void Controller::page_drawMaster() {
     }
     lcd.setAlignment(LEFT);
 }
+#endif   // DB1200_BUILD
 #pragma GCC pop_options
 
 void Controller::kit_knob(uint8_t k_, int8_t step_) {
@@ -23456,10 +23494,18 @@ void Controller::sp_watch() {
     static Menu lastMenu = INIT_MENU;
     const int8_t s = selectedLayerNum;
     const bool inst0 = (menu == LAYER_INST_0_MENU) && (s >= 0) && (s < kLayerLibrarySize);
+#ifdef DB1200_BUILD
+    if ((page == PAGE_SP) && !inst0) page_close();
+#else
     if ((page == PAGE_SP) && (!inst0 || (layerLibrary[s].resolution != kLayerResolutionSp1200))) page_close();
+#endif
     if (inst0) {
         const uint8_t r = layerLibrary[s].resolution;
+#ifdef DB1200_BUILD
+        const bool isSp = true;   // DB1200 build: every drum is SP - its page is the drum's page
+#else
         const bool isSp = (r == kLayerResolutionSp1200);
+#endif
         const bool turnedTo = (s == lastSel) && (lastMenu == LAYER_INST_0_MENU) && (r != lastRes);
         const bool entered = (s != lastSel) || (lastMenu != LAYER_INST_0_MENU);
         if (isSp && (turnedTo || entered) && ((page == PAGE_NONE) || (page == PAGE_MAIN)) && (sampState == 0) && !alertFlag) {
@@ -23472,7 +23518,10 @@ void Controller::sp_watch() {
     if ((page == PAGE_SP) && (s >= 0) && (s < kLayerLibrarySize)) {   // TUNE / start / filter / sound changed: redraw
         static uint32_t sig = 0;
         const Layer& L = layerLibrary[s];
-        const uint32_t g = (uint32_t)L.pitch | ((uint32_t)L.start << 8) | ((uint32_t)L.spFilter << 16) | ((uint32_t)L.spSweep << 18) | ((uint32_t)(uint8_t)L.playSampleSector << 25);
+        uint32_t g = (uint32_t)L.pitch | ((uint32_t)L.start << 8) | ((uint32_t)L.spFilter << 16) | ((uint32_t)L.spSweep << 18) | ((uint32_t)(uint8_t)L.playSampleSector << 25);
+#ifdef DB1200_BUILD
+        if (L.rpm45) g ^= 0x80000000u;
+#endif
         if (g != sig) { sig = g; page_markDirty(PAGE_SP); }
     }
     lastSel = s;
@@ -23489,6 +23538,12 @@ void Controller::sp_knob(uint8_t enc_, int8_t dir_) {
         if (v >= kSpFilterCount) v = kSpFilterCount - 1;
         if ((uint8_t)v == L.spFilter) return;
         L.spFilter = (uint8_t)v;
+#ifdef DB1200_BUILD
+    } else if (!keyboard.shiftKeyPress) {   // DB1200 build: knob 4 = 45 RPM (ADD + knob 4 = SWEEP)
+        const bool on = (dir_ > 0);
+        if (on == L.rpm45) return;
+        L.rpm45 = on;
+#endif
     } else {
         const int16_t step = keyboard.shiftKeyPress ? 1 : 5;   // ADD + turn: finest steps
         int16_t v = (int16_t)L.spSweep + dir_ * step;
@@ -23513,11 +23568,19 @@ void Controller::sp_drawKnobs() {
     lcd.drawVLine(kMenuLineX[3], kMenuLineY[3], kMenuLineHeight);
     lcd_setMenuHeaderState(CYAN);
     lcd.drawText("SP FILTER   ", 12, kMenuHeaderX[2], kMenuHeaderY[2]);
+#ifdef DB1200_BUILD
+    lcd.drawText("45 RPM      ", 12, kMenuHeaderX[3], kMenuHeaderY[3]);
+#else
     lcd.drawText("FILTER SWEEP", 12, kMenuHeaderX[3], kMenuHeaderY[3]);
+#endif
     lcd_setMenuDataState(WHITE);
     snprintf(t, sizeof(t), "%13s", kSpFilterName[(L.spFilter < kSpFilterCount) ? L.spFilter : kSpFilterDefault]);
     lcd.drawText(t, 13, kMenuDataX[2], kMenuDataY[2]);
+#ifdef DB1200_BUILD
+    snprintf(t, sizeof(t), "%13s", L.rpm45 ? "ON 19.3 KHZ" : "OFF");
+#else
     if (L.spFilter == SP_CH12) snprintf(t, sizeof(t), "%12u%%", L.spSweep); else snprintf(t, sizeof(t), "%13s", "-");
+#endif
     lcd.drawText(t, 13, kMenuDataX[3], kMenuDataY[3]);
 }
 
@@ -30454,7 +30517,11 @@ void Controller::layer_playBeat(uint8_t layerNum_, float fillVolMultiplier_) {
                 } else {
                     // set default playback parameters
                     tBD.volumeMultiplier = kLayerVolumeCoef * kNumberDataLibrary[layer.level].powMultiplier * fillVolMultiplier_ * normMultiplier * mixer.masterVolumeFloat;
+#ifdef DB1200_BUILD
+                    tBD.increment = kLayerPitchDataLibrary[(layer.pitch <= kMaxLayerPitch) ? layer.pitch : kInitialLayerPitch].data;   // DB1200 build: the drum's PITCH always counts
+#else
                     tBD.increment = 1;
+#endif
                     tBD.directionMode = 0;
                     tBD.directionPhase = 0;
                     tBD.counter = 0;
@@ -30488,6 +30555,12 @@ void Controller::layer_playBeat(uint8_t layerNum_, float fillVolMultiplier_) {
                     if (tBD.increment > 8.0f) tBD.increment = 8.0f;
                     if (tBD.increment < 0.0625f) tBD.increment = 0.0625f;
                 }
+#ifdef DB1200_BUILD
+                // DB1200 build: PITCH follows the knob while the sound plays (relative to its value now)
+                tBD.db.live = true;
+                tBD.db.rpm45 = layer.rpm45;
+                tBD.db.pitchAtHit = (layer.pitch <= kMaxLayerPitch) ? layer.pitch : kInitialLayerPitch;
+#endif
 
                 // Custom: per-drum envelope (attack / hold / decay), counted in output samples.
                 {
@@ -30725,6 +30798,9 @@ void Controller::layerInst_reset(uint8_t layerNum_) {
     layerLibrary[layerNum_].muteBanks &= (uint8_t)~(1u << (liveBank & 3));   // custom: other banks keep their mutes
     layerLibrary[layerNum_].spFilter = kSpFilterDefault;
     layerLibrary[layerNum_].spSweep = kSpSweepDefault;
+#ifdef DB1200_BUILD
+    layerLibrary[layerNum_].rpm45 = false;
+#endif
     layerLibrary[layerNum_].sliceCount = 0;
     layerLibrary[layerNum_].sliceOff = false;
     layerLibrary[layerNum_].sliceSync = false;
@@ -34514,6 +34590,10 @@ void Controller::processVoice(uint8_t i, LayerPlayData& lD, float* targetBuffer)
 
     // (targetBuffer is the voice's own buffer)
 
+#ifdef DB1200_BUILD
+    // DB1200 build: every voice is the 12-bit / 26.04 kHz engine (Db1200/Db1200.cpp)
+    processVoiceDb(i, lD, targetBuffer);
+#else
     // 3. PROCESSING PATH RESOLUTION
     // Use fast path for unity pitch + forward direction; else use interpolated slow path.
     bool isFastPath = (aBD.increment == 1.0f) && (aBD.directionMode == 0);   // (SP-1200 at unity pitch reads every sample anyway)
@@ -34707,6 +34787,8 @@ void Controller::processVoice(uint8_t i, LayerPlayData& lD, float* targetBuffer)
         }
     }
 
+#endif  // DB1200_BUILD
+
     // custom: smooth note-off. Curved fade over ~16 ms, then the voice ends.
     if (lD.relActive) {
         const float kRelStep = 1.0f / 768.0f;
@@ -34785,6 +34867,7 @@ void Controller::processAudioLayer() {
         for (uint16_t k = 0; k < I2S_BLOCK_SIZE; k++) dst[k] += buf[k];
     }
 
+#ifndef DB1200_BUILD   // DB1200 build: the voices already run at 26.04 kHz; its output filters come in step 3 (here)
     // custom: SP-1200 character - 26.04 kHz sample-and-hold with no anti-alias filter (the grit),
     // then the drum's SP output filter. 12-bit is done as the sample is read.
     //   CH 3-6: gentle fixed low-pass, about 9 kHz (what SP-1200 always sounded like here)
@@ -34849,6 +34932,7 @@ void Controller::processAudioLayer() {
         }
         spPh[i] = ph; spHeld[i] = held; spLp[i] = lp;
     }
+#endif  // DB1200_BUILD
 }
 
 void Controller::processAudioEq() {
@@ -37996,6 +38080,7 @@ void Controller::interruptLimitAlert() {
     limitAlertClearFlag = true;
 }
 
+#ifndef DB1200_BUILD   // DB1200 build: no SYNTH pads (stand-ins in Controller.h)
 ////////////////////////////////////////////////////////////////////////////////
 /* Custom: SYNTH pads (after Randomwaves V1.10, MIT) -------------------------*/
 ////////////////////////////////////////////////////////////////////////////////
@@ -39108,3 +39193,4 @@ int8_t Controller::synth_engineOf(uint8_t l_, uint8_t b_) {
     if (!synth_on(l_, b_)) return -1;
     return (int8_t)(synthSetOf(l_, b_).engine - 1);
 }
+#endif   // DB1200_BUILD

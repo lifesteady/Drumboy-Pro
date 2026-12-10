@@ -35,7 +35,12 @@ static uint32_t crc_update(uint32_t (&table)[256], uint32_t initial, const void*
 }
 
 int main(int argc, char *argv[]) {
-	ifstream source(sourceName, ifstream::binary);
+	// Optional: builder SOURCE.bin TARGET.bin (e.g. the DB1200 build:
+	//   Drumboy-Pro-App-H723-DB1200.bin Drumboy_Pro_Fw_DB1200.bin)
+	const char* src = (argc > 1) ? argv[1] : sourceName;
+	const char* dst = (argc > 2) ? argv[2] : targetName;
+
+	ifstream source(src, ifstream::binary);
 
 	if (source) {
 		source.seekg(0, source.end);
@@ -53,7 +58,7 @@ int main(int argc, char *argv[]) {
 		printf("%d\n", crcValue);
 
 		ofstream target;
-		target.open(targetName);
+		target.open(dst, ofstream::binary);   // binary: text mode on Windows turns every 0x0A into 0x0D 0x0A
 
 		target << "RW_DRUMBOY_PRO_FIRMWARE ";
 
