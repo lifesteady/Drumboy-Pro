@@ -15,7 +15,7 @@
 #include "sdmmc.h"
 #include "stm32h7xx_hal.h"
 #include "string.h"
-#include "../Sp1200/Sp1200.h"   // SP-1200 build only (empty otherwise)
+#include "../Db1200/Db1200.h"   // DB1200 build only (empty otherwise)
 
 // clang-format off
 
@@ -2478,8 +2478,8 @@ const uint16_t kPageMfpWidth                        = 61;
 const uint16_t kPageMfpHeight                       = 11;
 
 // Shown on the boot screen so it's always clear which build is running.
-#ifdef SP1200_BUILD
-const char kFirmwareBootText[]                      = "[ SP-1200 FW V0.1 | ANALYZING SDCARD ]";
+#ifdef DB1200_BUILD
+const char kFirmwareBootText[]                      = "[ DB1200 FW V0.1 | ANALYZING SDCARD ]";
 #else
 const char kFirmwareBootText[]                      = "[ CUSTOM FW V4.45 | ANALYZING SDCARD ]";
 #endif
@@ -8188,8 +8188,8 @@ struct BeatPlayData {
     uint32_t envHold;
     uint32_t envDecay;
 
-#ifdef SP1200_BUILD
-    sp::Voice sp;        // SP-1200 build: the voice's 26.04 kHz clock and 12-bit DAC (Sp1200/Sp1200.h)
+#ifdef DB1200_BUILD
+    db::Voice db;        // DB1200 build: the voice's 26.04 kHz clock and 12-bit DAC (Db1200/Db1200.h)
 #endif
 };
 

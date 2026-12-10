@@ -1,8 +1,8 @@
 #pragma once
 // =============================================================================================
-// SP-1200 build (SP1200_BUILD) - shared definitions.
+// DB1200 build (DB1200_BUILD) - shared definitions.
 //
-// This folder holds everything that is only in the SP-1200 firmware. In the main firmware the
+// This folder holds everything that is only in the DB1200 firmware. In the main firmware the
 // define is absent, so these files compile to nothing and the main .bin is unchanged.
 //
 // Engine model (step 1): every voice runs its own 12-bit "DAC" clocked at 26.04 kHz x pitch.
@@ -18,19 +18,19 @@
 // Hooks left for the next steps:
 //   - Voice::loop   step 2, chop by ear: the slice (counterStart..counterEnd) loops while the
 //                   knobs move start / end; the engine re-reads both every block.
-//   - sp::Decay     step 3, per-pad decay: replaces the envelope in processVoiceSp.
+//   - db::Decay     step 3, per-pad decay: replaces the envelope in processVoiceDb.
 //   - output stage  step 3, SP output filters: processAudioLayer, after the voices (Controller.cpp,
-//                   see "SP-1200 build: output filters").
+//                   see "DB1200 build: output filters").
 // =============================================================================================
-#ifdef SP1200_BUILD
+#ifdef DB1200_BUILD
 
 #include <stdint.h>
 #include <math.h>
 
-namespace sp {
+namespace db {
 
 constexpr float kClockHz = 26040.0f;                         // SP-1200 sample clock
-constexpr float kOutHz = 44100.0f;                           // codec rate (AUDIO_SAMPLE_RATE, checked in Sp1200.cpp)
+constexpr float kOutHz = 44100.0f;                           // codec rate (AUDIO_SAMPLE_RATE, checked in Db1200.cpp)
 constexpr float kTicksPerOut = kClockHz / kOutHz;            // SP ticks per output sample at unity pitch (0.5905)
 constexpr uint32_t kSrcPerTickQ16 = (uint32_t)(kOutHz / kClockHz * 65536.0f + 0.5f);   // 44.1 kHz source samples per SP tick (1.6935), Q16
 constexpr float kPitchMin = 0.0625f;                         // -4 octaves
@@ -38,9 +38,9 @@ constexpr float kPitchMax = 8.0f;                            // +3 octaves
 constexpr uint8_t kBits = 12;
 constexpr float kSteps = (float)(1 << (kBits - 1));          // 2048 steps per polarity
 
-// The SP-1200 firmware keeps its own SD folder: projects, kits, presets and samples never mix
-// with the main firmware's. On the card: /SP1200/System/... and /SP1200/Sample/...
-constexpr char kSdFolder[] = "/SP1200";
+// The DB1200 firmware keeps its own SD folder: projects, kits, presets and samples never mix
+// with the main firmware's. On the card: /DB1200/System/... and /DB1200/Sample/...
+constexpr char kSdFolder[] = "/DB1200";
 
 // Per-voice state, inside BeatPlayData (zeroed with it when a hit is set up).
 struct Voice {
@@ -71,6 +71,6 @@ static inline uint32_t srcOffset(uint32_t tick_) {
     return (uint32_t)(((uint64_t)tick_ * kSrcPerTickQ16) >> 16);
 }
 
-}  // namespace sp
+}  // namespace db
 
-#endif  // SP1200_BUILD
+#endif  // DB1200_BUILD

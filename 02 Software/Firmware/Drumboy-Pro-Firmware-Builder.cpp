@@ -35,8 +35,8 @@ static uint32_t crc_update(uint32_t (&table)[256], uint32_t initial, const void*
 }
 
 int main(int argc, char *argv[]) {
-	// Optional: builder SOURCE.bin TARGET.bin (e.g. the SP-1200 build:
-	//   Drumboy-Pro-App-H723-SP1200.bin Drumboy_Pro_Fw_SP1200.bin)
+	// Optional: builder SOURCE.bin TARGET.bin (e.g. the DB1200 build:
+	//   Drumboy-Pro-App-H723-DB1200.bin Drumboy_Pro_Fw_DB1200.bin)
 	const char* src = (argc > 1) ? argv[1] : sourceName;
 	const char* dst = (argc > 2) ? argv[2] : targetName;
 

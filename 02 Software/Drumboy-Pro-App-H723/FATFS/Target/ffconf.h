@@ -142,8 +142,8 @@
 /
 /  This option has no effect when _LFN_UNICODE == 0. */
 
-#ifdef SP1200_BUILD
-#define _FS_RPATH       1 /* SP-1200 build: f_chdir into its own SD folder (keep this when CubeMX regenerates the file) */
+#ifdef DB1200_BUILD
+#define _FS_RPATH       1 /* DB1200 build: f_chdir into its own SD folder (keep this when CubeMX regenerates the file) */
 #else
 #define _FS_RPATH       0 /* 0 to 2 */
 #endif

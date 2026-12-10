@@ -1,22 +1,22 @@
-// SP-1200 build: the 12-bit / 26.04 kHz voice engine and the SD folder. See Sp1200.h.
-// Compiles to nothing in the main firmware (no SP1200_BUILD).
-#ifdef SP1200_BUILD
+// DB1200 build: the 12-bit / 26.04 kHz voice engine and the SD folder. See Db1200.h.
+// Compiles to nothing in the main firmware (no DB1200_BUILD).
+#ifdef DB1200_BUILD
 
 #include "Controller.h"
-#include "Sp1200.h"
+#include "Db1200.h"
 
-static_assert(AUDIO_SAMPLE_RATE == sp::kOutHz, "the SP engine assumes a 44.1 kHz codec");
+static_assert(AUDIO_SAMPLE_RATE == db::kOutHz, "the SP engine assumes a 44.1 kHz codec");
 
-SdResult Controller::sp_enterSdFolder() {
-    /// @brief After mounting: work inside /SP1200, so every path the firmware uses ("System/...",
-    /// "Sample/...") lands in the SP-1200's own folder. A card without one gets it made, empty:
+SdResult Controller::db_enterSdFolder() {
+    /// @brief After mounting: work inside /DB1200, so every path the firmware uses ("System/...",
+    /// "Sample/...") lands in the DB1200's own folder. A card without one gets it made, empty:
     /// start-up then says the System folder is missing, which is the hint to copy one in.
-    if (f_chdir(sp::kSdFolder) == FR_OK) return SD_OK;
-    if ((f_mkdir(sp::kSdFolder) == FR_OK) && (f_chdir(sp::kSdFolder) == FR_OK)) return SD_OK;
+    if (f_chdir(db::kSdFolder) == FR_OK) return SD_OK;
+    if ((f_mkdir(db::kSdFolder) == FR_OK) && (f_chdir(db::kSdFolder) == FR_OK)) return SD_OK;
     return SD_ERROR;
 }
 
-static inline float sp_envNext(BeatPlayData& b, bool& ended) {
+static inline float db_envNext(BeatPlayData& b, bool& ended) {
     /// @brief The drum's envelope (attack, hold, squared decay), the same curve as the main firmware's.
     /// Step 3 swaps this for the SP-style per-pad decay.
     const uint32_t pos = b.envPos++;
@@ -32,10 +32,10 @@ static inline float sp_envNext(BeatPlayData& b, bool& ended) {
     return 0.0f;
 }
 
-void Controller::processVoiceSp(uint8_t i, LayerPlayData& lD, float* out_) {
+void Controller::processVoiceDb(uint8_t i, LayerPlayData& lD, float* out_) {
     /// @brief One block of one voice through the SP engine. The voice is active; out_ is zeroed.
     BeatPlayData& b = lD.activeBeatPlayData;
-    sp::Voice& v = b.sp;
+    db::Voice& v = b.db;
 
     auto finish = [&]() {
         lD.beatStartFlag = false;
@@ -49,14 +49,14 @@ void Controller::processVoiceSp(uint8_t i, LayerPlayData& lD, float* out_) {
     uint32_t start = b.counterStart, end = b.counterEnd;
     if (end > b.counterMax) end = b.counterMax;
     if (end <= start) { finish(); return; }
-    const uint32_t pass = sp::ticksIn(end - start);                  // SP ticks, one way through the slice
+    const uint32_t pass = db::ticksIn(end - start);                  // SP ticks, one way through the slice
     const uint8_t dir = (b.directionMode <= 3) ? b.directionMode : 0;
     const uint32_t cycle = (dir >= 2) ? pass * 2 : pass;             // PING / PONG: there and back
 
     float pitch = b.increment;
-    if (!(pitch >= sp::kPitchMin)) pitch = sp::kPitchMin;
-    if (pitch > sp::kPitchMax) pitch = sp::kPitchMax;
-    const float step = sp::kTicksPerOut * pitch;                     // the voice's clock: 26.04 kHz x pitch
+    if (!(pitch >= db::kPitchMin)) pitch = db::kPitchMin;
+    if (pitch > db::kPitchMax) pitch = db::kPitchMax;
+    const float step = db::kTicksPerOut * pitch;                     // the voice's clock: 26.04 kHz x pitch
 
     if (!v.started) {
         v.started = true;
@@ -96,7 +96,7 @@ void Controller::processVoiceSp(uint8_t i, LayerPlayData& lD, float* out_) {
             else if (dir == 1) { fwd = false; m = t; }
             else if (t < pass) { fwd = (dir == 2); m = t; }
             else { fwd = (dir == 3); m = t - pass; }
-            uint32_t off = sp::srcOffset(m);
+            uint32_t off = db::srcOffset(m);
             if (off >= end - start) off = end - start - 1;
             const uint32_t pos = fwd ? (start + off) : (end - 1 - off);
             b.counter = (float)pos;                                    // where the voice is (for the screen)
@@ -104,7 +104,7 @@ void Controller::processVoiceSp(uint8_t i, LayerPlayData& lD, float* out_) {
             const uint32_t addr = b.ramAddress + pos * stride;
             float x = b.pcm16 ? ((float)*(volatile int16_t*)addr * (1.0f / 32768.0f)) : *(volatile float*)addr;
             if (!(x > -4.0f && x < 4.0f)) x = 0.0f;                    // NaN / garbage guard
-            held = sp::quantize(x);
+            held = db::quantize(x);
         }
         phase += step;
 
@@ -118,7 +118,7 @@ void Controller::processVoiceSp(uint8_t i, LayerPlayData& lD, float* out_) {
             else if (!b.newBeatFlag) endFlag = true;
         }
         if (b.envActive) {
-            s *= sp_envNext(b, envEnded);
+            s *= db_envNext(b, envEnded);
             if (envEnded && !b.newBeatFlag) endFlag = true;
         }
         out_[k] = s * b.volumeMultiplier;
@@ -131,4 +131,4 @@ void Controller::processVoiceSp(uint8_t i, LayerPlayData& lD, float* out_) {
     v.tick = tick;
 }
 
-#endif  // SP1200_BUILD
+#endif  // DB1200_BUILD
