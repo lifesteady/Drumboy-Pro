@@ -30482,7 +30482,11 @@ void Controller::layer_playBeat(uint8_t layerNum_, float fillVolMultiplier_) {
                 } else {
                     // set default playback parameters
                     tBD.volumeMultiplier = kLayerVolumeCoef * kNumberDataLibrary[layer.level].powMultiplier * fillVolMultiplier_ * normMultiplier * mixer.masterVolumeFloat;
+#ifdef DB1200_BUILD
+                    tBD.increment = kLayerPitchDataLibrary[(layer.pitch <= kMaxLayerPitch) ? layer.pitch : kInitialLayerPitch].data;   // DB1200 build: the drum's PITCH always counts
+#else
                     tBD.increment = 1;
+#endif
                     tBD.directionMode = 0;
                     tBD.directionPhase = 0;
                     tBD.counter = 0;
@@ -30516,6 +30520,11 @@ void Controller::layer_playBeat(uint8_t layerNum_, float fillVolMultiplier_) {
                     if (tBD.increment > 8.0f) tBD.increment = 8.0f;
                     if (tBD.increment < 0.0625f) tBD.increment = 0.0625f;
                 }
+#ifdef DB1200_BUILD
+                // DB1200 build: PITCH follows the knob while the sound plays (relative to its value now)
+                tBD.db.live = true;
+                tBD.db.pitchAtHit = (layer.pitch <= kMaxLayerPitch) ? layer.pitch : kInitialLayerPitch;
+#endif
 
                 // Custom: per-drum envelope (attack / hold / decay), counted in output samples.
                 {

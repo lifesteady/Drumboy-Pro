@@ -49,6 +49,8 @@ struct Voice {
     uint32_t tick;      // SP ticks played since the hit (or since the loop wrapped)
     bool started;
     bool loop;          // step 2: loop the slice until the voice is let go
+    bool live;          // a pad hit: PITCH follows the drum's knob while it plays
+    uint8_t pitchAtHit; // the drum's PITCH (index) when it was hit
 };
 
 static inline float quantize(float x_) {

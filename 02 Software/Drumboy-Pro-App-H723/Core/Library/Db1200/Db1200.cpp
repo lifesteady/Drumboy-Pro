@@ -54,6 +54,14 @@ void Controller::processVoiceDb(uint8_t i, LayerPlayData& lD, float* out_) {
     const uint32_t cycle = (dir >= 2) ? pass * 2 : pass;             // PING / PONG: there and back
 
     float pitch = b.increment;
+    // PITCH follows the drum's knob live (the hit's note / LFO offset stays on top). Only while the
+    // drum still shows the bank the hit came from: another bank's sound keeps the pitch it was hit at.
+    if (v.live && (i < kLayerLibrarySize) && (b.bankTag == layerLive[i])) {
+        const uint8_t now = layerLibrary[i].pitch;
+        if ((now != v.pitchAtHit) && (now <= kMaxLayerPitch) && (v.pitchAtHit <= kMaxLayerPitch)) {
+            pitch *= kLayerPitchDataLibrary[now].data / kLayerPitchDataLibrary[v.pitchAtHit].data;
+        }
+    }
     if (!(pitch >= db::kPitchMin)) pitch = db::kPitchMin;
     if (pitch > db::kPitchMax) pitch = db::kPitchMax;
     const float step = db::kTicksPerOut * pitch;                     // the voice's clock: 26.04 kHz x pitch
