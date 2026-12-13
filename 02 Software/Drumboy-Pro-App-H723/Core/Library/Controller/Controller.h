@@ -741,6 +741,11 @@ class Controller {
     void page_drawEar();
     void db_chopApply(uint8_t l_, BeatPlayData& b_);
     void db_chopReset(uint8_t l_);
+    // DB1200 build, step 3: SP output filters (Db1200/Db1200Filter.cpp) and per-pad DECAY (knob 8, Db1200.cpp)
+    void db_outputFilters();
+    uint8_t db_decay(uint8_t l_) const;
+    void db_decayStep(uint8_t l_, int8_t dir_);
+    void db_drawDecay(uint8_t l_);
 #endif
     void vinyl_set(uint8_t effect_, uint8_t k_, uint8_t v_);
     void ext_encode(uint8_t* d_, bool project_);

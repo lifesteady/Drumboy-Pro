@@ -16,20 +16,78 @@ SdResult Controller::db_enterSdFolder() {
     return SD_ERROR;
 }
 
-static inline float db_envNext(BeatPlayData& b, bool& ended) {
-    /// @brief The drum's envelope (attack, hold, squared decay), the same curve as the main firmware's.
-    /// Step 3 swaps this for the SP-style per-pad decay.
+// The DECAY's fall inside one block: its level now and the factor per output sample. Worked out
+// at the first decaying sample of each block (two expf per voice per block, nothing kept between
+// blocks: RAM is full), then just multiplied.
+struct DbFall {
+    float level = -1.0f;   // < 0: not worked out yet this block
+    float mul = 1.0f;
+};
+
+static inline float db_envNext(BeatPlayData& b, bool& ended, DbFall& f) {
+    /// @brief The drum's envelope: attack, hold, then the SP-style DECAY (step 3), an analog VCA's
+    /// exponential fall, -60 dB at the end of the decay time and then silence.
     const uint32_t pos = b.envPos++;
     if (pos < b.envAttack) return (float)pos / (float)b.envAttack;
     uint32_t q = pos - b.envAttack;
     if ((b.envHold == 0xFFFFFFFFu) || (q < b.envHold)) return 1.0f;
     q -= b.envHold;
     if (q < b.envDecay) {
-        const float x = 1.0f - ((float)q / (float)b.envDecay);
-        return x * x;
+        if (f.level < 0.0f) {
+            const float k = db::kDecayCurve / (float)b.envDecay;
+            f.level = expf(-k * (float)q);
+            f.mul = expf(-k);
+        }
+        const float g = f.level;
+        f.level = g * f.mul;
+        return (g > 0.001f) ? ((g - 0.001f) * (1.0f / 0.999f)) : 0.0f;   // lands on 0 at the end, no step
     }
     ended = true;
     return 0.0f;
+}
+
+// ---- Step 3: per-pad DECAY (INST page 1, knob 8, where RESOLUTION is in the main firmware)
+
+uint8_t Controller::db_decay(uint8_t l_) const {
+    const Layer& L = layerLibrary[l_];
+    return db::decayFromEnv(L.envHold, L.envDecay, kEnvDecayMaxMs, kEnvFull);
+}
+
+void Controller::db_decayStep(uint8_t l_, int8_t dir_) {
+    /// @brief One DECAY step for drum l_: 31 plays the sound to its end; below that it fades from
+    /// the hit. Hits already playing keep the decay they started with.
+    if (l_ >= kLayerLibrarySize) return;
+    Layer& L = layerLibrary[l_];
+    int16_t n = (int16_t)db_decay(l_) + dir_;
+    if (n < 0) n = 0;
+    if (n > db::kDecayMax) n = db::kDecayMax;
+    if (n == db::kDecayMax) {
+        if (L.envHold >= kEnvFull) return;
+        L.envHold = kEnvFull;
+    } else {
+        const uint16_t v = db::decayToEnv((uint8_t)n, kEnvDecayMaxMs, kEnvFull);
+        if ((L.envHold == 0) && (L.envDecay == v)) return;
+        L.envHold = 0;
+        L.envDecay = v;
+    }
+    if ((menu == LAYER_INST_0_MENU) && (selectedLayerNum == (int8_t)l_)) db_drawDecay(l_);
+    if (page == PAGE_SP) page_markDirty(PAGE_SP);
+}
+
+void Controller::db_drawDecay(uint8_t l_) {
+    /// @brief Knob 8's value: the step and its time ("31 FULL" = no decay).
+    if (l_ >= kLayerLibrarySize) return;
+    const uint8_t n = db_decay(l_);
+    char t[24], v[12];
+    if (n >= db::kDecayMax) snprintf(v, sizeof(v), "FULL");
+    else {
+        const uint32_t ms = (uint32_t)(db::decayMs(n) + 0.5f);
+        if (ms < 1000) snprintf(v, sizeof(v), "%luMS", (unsigned long)ms);
+        else snprintf(v, sizeof(v), "%lu.%luS", (unsigned long)(ms / 1000), (unsigned long)((ms % 1000 + 50) / 100 > 9 ? 9 : (ms % 1000 + 50) / 100));
+    }
+    snprintf(t, sizeof(t), "%02u%8s", n, v);
+    lcd_setMenuDataState(WHITE);
+    lcd.drawText(t, kMenuDataTextSize, kMenuDataX[7], kMenuDataY[7]);
 }
 
 void Controller::processVoiceDb(uint8_t i, LayerPlayData& lD, float* out_) {
@@ -86,6 +144,7 @@ void Controller::processVoiceDb(uint8_t i, LayerPlayData& lD, float* out_) {
     // The fade the main firmware puts on the end of a cut sound (and on a choke): the last 50
     // output samples. Here it is counted in output samples left, so it holds at any pitch.
     const float fadeTicks = 50.0f * step;
+    DbFall fall;
 
     for (uint16_t k = 0; k < I2S_BLOCK_SIZE; k++) {
         bool endFlag = false, envEnded = false;
@@ -131,7 +190,7 @@ void Controller::processVoiceDb(uint8_t i, LayerPlayData& lD, float* out_) {
             else if (!b.newBeatFlag) endFlag = true;
         }
         if (b.envActive) {
-            s *= db_envNext(b, envEnded);
+            s *= db_envNext(b, envEnded, fall);
             if (envEnded && !b.newBeatFlag) endFlag = true;
         }
         out_[k] = s * b.volumeMultiplier;

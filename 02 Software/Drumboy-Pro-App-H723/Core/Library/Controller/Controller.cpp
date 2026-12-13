@@ -4766,8 +4766,12 @@ void Controller::encoder_incValue(uint8_t encoderNum_) {
             if (keyboard.shiftKeyPress || keyboard.lfoKeyPress) {  // custom: hold LFO + turn = assign LFO
                 (layerLibrary[selectedLayerNum].lfoResolution < kMaxLfo) ? layerInst_setLfoResolution(selectedLayerNum, layerLibrary[selectedLayerNum].lfoResolution + 1) : layerInst_setLfoResolution(selectedLayerNum, kMinLfo);
                 layerInst_lfoGesture(selectedLayerNum, layerLibrary[selectedLayerNum].lfoResolution);
+#ifdef DB1200_BUILD
+            } else db_decayStep((uint8_t)selectedLayerNum, 1);   // DB1200 build: knob 8 = DECAY
+#else
             } else if (layerLibrary[selectedLayerNum].resolution < kLayerResolutionSp1200)   // custom: past 24 bit = SP-1200
                 layerInst_setResolution(selectedLayerNum, layerLibrary[selectedLayerNum].resolution + 1);
+#endif
             break;
 
         case ENC_INST_1_START:
@@ -5428,8 +5432,12 @@ void Controller::encoder_decValue(uint8_t encoderNum_) {
             if (keyboard.shiftKeyPress || keyboard.lfoKeyPress) {  // custom: hold LFO + turn = assign LFO
                 (layerLibrary[selectedLayerNum].lfoResolution > kMinLfo) ? layerInst_setLfoResolution(selectedLayerNum, layerLibrary[selectedLayerNum].lfoResolution - 1) : layerInst_setLfoResolution(selectedLayerNum, kMaxLfo);
                 layerInst_lfoGesture(selectedLayerNum, layerLibrary[selectedLayerNum].lfoResolution);
+#ifdef DB1200_BUILD
+            } else db_decayStep((uint8_t)selectedLayerNum, -1);   // DB1200 build: knob 8 = DECAY
+#else
             } else if (layerLibrary[selectedLayerNum].resolution > kMinLayerResolution)
                 layerInst_setResolution(selectedLayerNum, layerLibrary[selectedLayerNum].resolution - 1);
+#endif
             break;
 
         case ENC_INST_1_START:
@@ -20656,8 +20664,12 @@ void Controller::lcd_drawLayerInst_ResolutionData(uint8_t layerNum_) {
 
     // 2. RESOLUTION VALUE DRAW
     // Draw resolution value text.
+#ifdef DB1200_BUILD
+    db_drawDecay(layerNum_);   // DB1200 build: knob 8 is DECAY
+#else
     lcd_setMenuDataState(WHITE);
     lcd.drawText(kLayerResolutionDataLibrary[layerLibrary[layerNum_].resolution].nameLongR, kMenuDataTextSize, kMenuDataX[7], kMenuDataY[7]);
+#endif
 
     // 3. LFO LABEL DRAW
     // Draw assigned LFO short label.
@@ -23677,6 +23689,7 @@ void Controller::sp_watch() {
         uint32_t g = (uint32_t)L.pitch | ((uint32_t)L.start << 8) | ((uint32_t)L.spFilter << 16) | ((uint32_t)L.spSweep << 18) | ((uint32_t)(uint8_t)L.playSampleSector << 25);
 #ifdef DB1200_BUILD
         if (L.rpm45) g ^= 0x80000000u;
+        g ^= (uint32_t)db_decay((uint8_t)s) << 20;   // step 3: DECAY in the summary
 #endif
         if (g != sig) { sig = g; page_markDirty(PAGE_SP); }
     }
@@ -23758,7 +23771,11 @@ void Controller::page_drawSp() {
         lcd.setFont(FONT_14x18);
         lcd.setAlignment(LEFT);
         lcd.setForeColor(kThemeAccent);
+#ifdef DB1200_BUILD
+        lcd.drawText("DB1200", 6, 30, 133);
+#else
         lcd.drawText("SP-1200", 7, 30, 133);
+#endif
         lcd.setForeColor(kThemeLine);
         lcd.drawHLine(30, 177, 900);
         lcd.drawRect(30, 190, 510, 214);
@@ -23770,8 +23787,13 @@ void Controller::page_drawSp() {
         lcd.drawText("AS STORED", 9, 400, 196);
         lcd.setForeColor(kThemeAccent);
         lcd.drawText("AS IT PLAYS", 11, 400, 208);
+#ifdef DB1200_BUILD
+        static const char* const tips[] = {"KNOB 3: OUTPUT FILTER", "ADD + KNOB 4: SWEEP (CH 1-2)", "KNOB 4: 45 RPM", "KNOB 8: DECAY", "INST: CHOP BY EAR"};
+        page_drawTips(tips, 5);
+#else
         static const char* const tips[] = {"KNOB 3: SP FILTER", "KNOB 4: FILTER SWEEP (CH 1-2)", "KNOB 8 DOWN / INST: CLOSE"};
         page_drawTips(tips, 3);
+#endif
         spKnobsDrawn = false;
     }
     if (!spKnobsDrawn) { sp_drawKnobs(); spKnobsDrawn = true; }
@@ -23782,8 +23804,19 @@ void Controller::page_drawSp() {
     const float st = 12.0f * log2f((inc > 0.01f) ? inc : 1.0f);
     const int16_t st10 = (int16_t)((st >= 0.0f) ? (st * 10.0f + 0.5f) : (st * 10.0f - 0.5f));   // no float printf here
     const uint16_t a10 = (uint16_t)((st10 < 0) ? -st10 : st10);
+#ifdef DB1200_BUILD
+    {
+        const uint8_t dn = db_decay((uint8_t)selectedLayerNum);
+        char dv[12];
+        if (dn >= db::kDecayMax) snprintf(dv, sizeof(dv), "FULL");
+        else snprintf(dv, sizeof(dv), "%02u", dn);
+        snprintf(text, sizeof(text), "%02u %s FILTER   12-BIT   %s KHZ   TUNE %c%u.%u ST   DECAY %s", selectedLayerNum + 1, kSpFilterName[f],
+                 L.rpm45 ? "19.29" : "26.04", (st10 < 0) ? '-' : '+', a10 / 10, a10 % 10, dv);
+    }
+#else
     snprintf(text, sizeof(text), "%02u %s FILTER   12-BIT   26.04 KHZ   TUNE %c%u.%u ST   NO SMOOTHING", selectedLayerNum + 1, kSpFilterName[f],
              (st10 < 0) ? '-' : '+', a10 / 10, a10 % 10);
+#endif
     page_drawSummary(text, (uint8_t)(3 + strlen(kSpFilterName[f]) + 7), kThemeAmber);
 
     // ---- waveform: only when the sound, its start, TUNE or the drum change
@@ -31277,8 +31310,12 @@ void Controller::layerInst_menuUp() {
                 case LAYER_INST_0_MENU:
                     if (keyboard.shiftKeyPress) {
                         (layer.lfoResolution < kMaxLfo) ? layerInst_setLfoResolution(selectedLayerNum, layer.lfoResolution + 1) : layerInst_setLfoResolution(selectedLayerNum, kMinLfo);
+#ifdef DB1200_BUILD
+                    } else db_decayStep((uint8_t)selectedLayerNum, 1);   // DB1200 build: DECAY
+#else
                     } else if (layer.resolution < kLayerResolutionSp1200)   // custom: past 24 bit = SP-1200
                         layerInst_setResolution(selectedLayerNum, layer.resolution + 1);
+#endif
                     break;
 
                 case LAYER_INST_1_MENU:
@@ -31387,8 +31424,12 @@ void Controller::layerInst_menuDown() {
                 case LAYER_INST_0_MENU:
                     if (keyboard.shiftKeyPress) {
                         (layer.lfoResolution > kMinLfo) ? layerInst_setLfoResolution(selectedLayerNum, layer.lfoResolution - 1) : layerInst_setLfoResolution(selectedLayerNum, kMaxLfo);
+#ifdef DB1200_BUILD
+                    } else db_decayStep((uint8_t)selectedLayerNum, -1);   // DB1200 build: DECAY
+#else
                     } else if (layer.resolution > kMinLayerResolution)
                         layerInst_setResolution(selectedLayerNum, layer.resolution - 1);
+#endif
                     break;
 
                 case LAYER_INST_1_MENU:
@@ -35244,7 +35285,7 @@ void Controller::processAudioLayer() {
         for (uint16_t k = 0; k < I2S_BLOCK_SIZE; k++) dst[k] += buf[k];
     }
 
-#ifndef DB1200_BUILD   // DB1200 build: the voices already run at 26.04 kHz; its output filters come in step 3 (here)
+#ifndef DB1200_BUILD   // DB1200 build: the voices already run at 26.04 kHz; only the output filters (below)
     // custom: SP-1200 character - 26.04 kHz sample-and-hold with no anti-alias filter (the grit),
     // then the drum's SP output filter. 12-bit is done as the sample is read.
     //   CH 3-6: gentle fixed low-pass, about 9 kHz (what SP-1200 always sounded like here)
@@ -35309,6 +35350,8 @@ void Controller::processAudioLayer() {
         }
         spPh[i] = ph; spHeld[i] = held; spLp[i] = lp;
     }
+#else
+    db_outputFilters();   // DB1200 build: each drum's SP output filter (Db1200/Db1200Filter.cpp)
 #endif  // DB1200_BUILD
 }
 

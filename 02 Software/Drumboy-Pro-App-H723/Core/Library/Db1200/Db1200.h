@@ -18,9 +18,10 @@
 // Hooks left for the next steps:
 //   - Voice::loop   step 2, chop by ear (done): the slice (counterStart..counterEnd) loops while the
 //                   knobs move start / end; the engine re-reads both every block. See Db1200Chop.cpp.
-//   - db::Decay     step 3, per-pad decay: replaces the envelope in processVoiceDb.
-//   - output stage  step 3, SP output filters: processAudioLayer, after the voices (Controller.cpp,
-//                   see "DB1200 build: output filters").
+//   - DECAY         step 3 (done): per-pad DECAY 00-31 on knob 8 of INST page 1 (stored in the drum's
+//                   envelope); db_envNext gives the envelope an analog, exponential fall.
+//   - output stage  step 3 (done): the three SP output filters, per drum, after the voices
+//                   (Db1200Filter.cpp, called from processAudioLayer).
 // =============================================================================================
 #ifdef DB1200_BUILD
 
@@ -89,6 +90,35 @@ static inline void chopUnpack(const uint8_t* d_, uint32_t& a_, uint32_t& b_) {
     a_ = (uint32_t)(v & (kChopFull - 1));
     b_ = (uint32_t)((v >> 20) & (kChopFull - 1)) + 1;
     if (a_ >= b_) { a_ = 0; b_ = kChopFull; }
+}
+
+// Step 3, per-pad DECAY, like the SP's 00-31. It is stored in the drum's own envelope (the same
+// HOLD / DECAY the Sample page and KIT table set), so projects and kits keep it with no new bytes:
+//   31     HOLD FULL: the sound plays to its end (the default)
+//   0-30   HOLD 0 and a decay from the hit, 20 ms .. 2.5 s (each step about x1.17), shaped like an
+//          analog VCA: exponential, falling to -60 dB at the end of the time.
+constexpr uint8_t kDecayMax = 31;
+constexpr float kDecayShortMs = 20.0f;
+constexpr float kDecayLongMs = 2500.0f;
+constexpr float kDecayCurve = 6.9078f;                       // ln(1000): -60 dB at the end
+
+static inline float decayMs(uint8_t n_) {
+    /// @brief The decay time of DECAY n_ (0-30).
+    return kDecayShortMs * powf(kDecayLongMs / kDecayShortMs, (float)n_ / 30.0f);
+}
+static inline uint16_t decayToEnv(uint8_t n_, float envMaxMs_, uint16_t envFull_) {
+    /// @brief The envelope's DECAY value (0..envFull_, squared to time) for DECAY n_ (0-30).
+    const float v = (float)envFull_ * sqrtf(decayMs(n_) / envMaxMs_);
+    return (uint16_t)((v > (float)envFull_) ? envFull_ : (v + 0.5f));
+}
+static inline uint8_t decayFromEnv(uint16_t hold_, uint16_t decay_, float envMaxMs_, uint16_t envFull_) {
+    /// @brief The DECAY step (0-31) nearest to an envelope: HOLD FULL is 31, otherwise the decay time.
+    if (hold_ >= envFull_) return kDecayMax;
+    const float f = (float)decay_ / (float)envFull_;
+    const float ms = f * f * envMaxMs_;
+    if (ms <= kDecayShortMs) return 0;
+    const float n = 30.0f * logf(ms / kDecayShortMs) / logf(kDecayLongMs / kDecayShortMs) + 0.5f;
+    return (n >= 30.0f) ? 30 : (uint8_t)n;
 }
 
 static inline float quantize(float x_) {
