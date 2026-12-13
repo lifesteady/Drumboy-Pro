@@ -43,6 +43,17 @@ __attribute__((section(".RAM_D2"), aligned(8))) static MasterDsp gMaster;
 static inline uint8_t sendLfoOf(const Layer& L_, uint8_t k_) { return (uint8_t)((L_.sendLfo >> (3 * k_)) & 7); }
 static inline void sendLfoSet(Layer& L_, uint8_t k_, uint8_t n_) { L_.sendLfo = (uint16_t)((L_.sendLfo & ~(7u << (3 * k_))) | ((n_ & 7u) << (3 * k_))); }
 
+// custom (V4.48): SAMPLE TAIL steps -> samples. Length: 0 off, 1-50 = 4 ms - 5 s; loop: 0-50 = 4 ms - 1 s.
+static inline uint32_t tailSamples(uint8_t v_) {
+    if (v_ == 0) return 0;
+    const float ms = 4.0f * powf(1250.0f, (float)((v_ > 50) ? 49 : (v_ - 1)) / 49.0f);
+    return (uint32_t)(ms * (AUDIO_SAMPLE_RATE / 1000.0f));
+}
+static inline float tailLoopSamples(uint8_t v_) {
+    const float ms = 4.0f * powf(250.0f, (float)((v_ > 50) ? 50 : v_) / 50.0f);
+    return ms * (AUDIO_SAMPLE_RATE / 1000.0f);
+}
+
 static void master_coef(uint8_t kind_, float hz_, float db_, float* c_) {
     /// @brief RBJ cookbook: kind 0 low shelf, 1 bell (Q 0.9), 2 high shelf.
     const float A = powf(10.0f, db_ / 40.0f), w = 6.2831853f * hz_ / AUDIO_SAMPLE_RATE;
@@ -4705,6 +4716,8 @@ void Controller::encoder_incValue(uint8_t encoderNum_) {
             break;
 
         case ENC_SMP_GROUP:   // custom: VOICES - MONO / POLY / CHOKE 1-4
+            if (keyboard.shiftKeyPress) { tail_knob(false, 1); break; }   // custom (V4.48): ADD = TAIL length
+            if (keyboard.lfoKeyPress) { tail_knob(true, 1); break; }      // LFO = TAIL loop size
             voices_step(1);
             break;
 
@@ -5365,6 +5378,8 @@ void Controller::encoder_decValue(uint8_t encoderNum_) {
             break;
 
         case ENC_SMP_GROUP:   // custom: VOICES - MONO / POLY / CHOKE 1-4
+            if (keyboard.shiftKeyPress) { tail_knob(false, -1); break; }   // custom (V4.48)
+            if (keyboard.lfoKeyPress) { tail_knob(true, -1); break; }
             voices_step(-1);
             break;
 
@@ -9800,8 +9815,8 @@ void Controller::page_drawSample() {
         lcd.clearRect(kPageX, kPageY, kPageWidth, kPageHeight);
         lcd.setForeColor(kThemeLine);
         lcd.drawHLine(30, 177, 900);
-        static const char* const tips[] = {"REC: RECORD LINE IN", "LAYER INST: EDIT/CHOP SAMPLE", "HOLD AT FULL: NO DECAY"};
-        page_drawTips(tips, 3);   // custom: a few tips with room between them
+        static const char* const tips[] = {"REC: RECORD LINE IN", "LAYER INST: EDIT/CHOP SAMPLE", "HOLD AT FULL: NO DECAY", "ADD / LFO + KNOB 8: TAIL / ITS LOOP"};
+        page_drawTips(tips, 4);   // custom: a few tips with room between them
         pageFullRedraw = false;
         sampShown = 0xFF;
     }
@@ -9835,6 +9850,16 @@ void Controller::page_drawSample() {
     snprintf(text, sizeof(text), "%u.%02u-%u.%02u OF %u.%02u S  ATTACK %u MS  HOLD %s  DECAY %s",
              cs(sSec) / 100, cs(sSec) % 100, cs(eSec) / 100, cs(eSec) % 100, cs(secs) / 100, cs(secs) % 100,
              (unsigned)(sample_envMs(layer.envAttack, kEnvAttackMaxMs) + 0.5f), hold, decay);
+    {   // custom (V4.48): SAMPLE TAIL, when it's on
+        const Layer& TL = layer;
+        if (TL.tailLen) {
+            const unsigned lm = (unsigned)(tailSamples(TL.tailLen) * 1000.0f / AUDIO_SAMPLE_RATE + 0.5f);
+            const unsigned pm = (unsigned)(tailLoopSamples(TL.tailLoop) * 1000.0f / AUDIO_SAMPLE_RATE + 0.5f);
+            char tt[32];
+            snprintf(tt, sizeof(tt), "  TAIL %u/%u MS", lm, pm);
+            strncat(text, tt, sizeof(text) - strlen(text) - 1);
+        }
+    }
     page_drawSummary(text);
 
     page_drawSampleKnobs();
@@ -22609,6 +22634,59 @@ void Controller::names_save(bool kit_, uint8_t num_) {
     f_close(&sd.file);
 }
 
+// custom (V4.48): per-drum extras next to the project / drumkit: "RWX1", then 8 bytes a drum
+// (0 TAIL length, 1 TAIL loop, 2-7 spare). No file: everything off.
+void Controller::xtra_save(bool kit_, uint8_t num_) {
+    char path[64];
+    snprintf(path, sizeof(path), "%s%03d.rwx", kit_ ? kDrumkitStart : kFileStart, num_ + 1);
+    bool any = false;
+    for (uint8_t l = 0; l < kLayerLibrarySize; l++) if (layerLibrary[l].tailLen) any = true;
+    f_close(&sd.file);
+    if (!any) { f_unlink(path); return; }
+    if (f_open(&sd.file, path, FA_WRITE | FA_CREATE_ALWAYS) != FR_OK) return;
+    alignas(4) uint8_t buf[4 + kLayerLibrarySize * 8];
+    memset(buf, 0, sizeof(buf));
+    memcpy(buf, "RWX1", 4);
+    for (uint8_t l = 0; l < kLayerLibrarySize; l++) { buf[4 + l * 8] = layerLibrary[l].tailLen; buf[4 + l * 8 + 1] = layerLibrary[l].tailLoop; }
+    f_write(&sd.file, buf, sizeof(buf), &sd.byteswritten);
+    f_close(&sd.file);
+}
+
+void Controller::xtra_load(bool kit_, uint8_t num_) {
+    for (uint8_t l = 0; l < kLayerLibrarySize; l++) { layerLibrary[l].tailLen = 0; layerLibrary[l].tailLoop = 20; }
+    char path[64];
+    snprintf(path, sizeof(path), "%s%03d.rwx", kit_ ? kDrumkitStart : kFileStart, num_ + 1);
+    f_close(&sd.file);
+    if (f_open(&sd.file, path, FA_READ) != FR_OK) return;
+    alignas(4) uint8_t buf[4 + kLayerLibrarySize * 8];
+    if ((f_read(&sd.file, buf, sizeof(buf), &sd.bytesread) == FR_OK) && (sd.bytesread == sizeof(buf)) && (memcmp(buf, "RWX1", 4) == 0)) {
+        for (uint8_t l = 0; l < kLayerLibrarySize; l++) {
+            const uint8_t a = buf[4 + l * 8], b = buf[4 + l * 8 + 1];
+            layerLibrary[l].tailLen = (a <= 50) ? a : 0;
+            layerLibrary[l].tailLoop = (b <= 50) ? b : 20;
+        }
+    }
+    f_close(&sd.file);
+}
+
+void Controller::tail_knob(bool loop_, int8_t step_) {
+    /// @brief Custom (V4.48): Sample page, ADD + knob 8 = TAIL length (OFF, 4 ms - 5 s), LFO + knob 8 =
+    /// its loop size (4 ms - 1 s). After ReCycle / SampQOL: when a sound or slice ends before the next
+    /// hit, it rocks back and forth over its last bit and fades, instead of stopping dead.
+    if ((selectedLayerNum < 0) || (selectedLayerNum >= kLayerLibrarySize)) return;
+    Layer& L = layerLibrary[selectedLayerNum];
+    if (loop_) {
+        lfoKeyUsed = true;
+        int16_t v = (int16_t)L.tailLoop + step_;
+        L.tailLoop = (uint8_t)((v < 0) ? 0 : ((v > 50) ? 50 : v));
+    } else {
+        int16_t v = (int16_t)L.tailLen + step_;
+        L.tailLen = (uint8_t)((v < 0) ? 0 : ((v > 50) ? 50 : v));
+    }
+    if (L.tailLen == 0) undo_showText("TAIL OFF");
+    page_markDirty(PAGE_SAMPLE);
+}
+
 void Controller::names_load(bool kit_, uint8_t num_) {
     char path[64];
     snprintf(path, sizeof(path), "%s%03d.rwn", kit_ ? kDrumkitStart : kFileStart, num_ + 1);
@@ -30382,6 +30460,7 @@ void Controller::bank_saveSidecar(bool kit_, uint8_t num_) {
     /// @brief Banks B-D of every pad (sample + its settings) next to the project / drumkit file.
     synth_save(kit_, num_);   // custom: SYNTH settings (.rws)
     names_save(kit_, num_);   // custom: drum names (.rwn)
+    xtra_save(kit_, num_);    // custom (V4.48): per-drum extras (.rwx)
     char path[64];
     bank_sidecarName(path, sizeof(path), kit_, num_);
     bool any = false;
@@ -30469,6 +30548,7 @@ void Controller::bank_loadSidecar(bool kit_, uint8_t num_) {
     mute_afterLoad();  // custom: per-bank mutes
     synth_load(kit_, num_);   // custom: SYNTH settings (.rws)
     names_load(kit_, num_);   // custom: drum names (.rwn)
+    xtra_load(kit_, num_);    // custom (V4.48): per-drum extras (.rwx)
     if ((routeMode == ROUTE_SENDS) && !routeSendsSet) {   // custom: an old 2 LANES project: its lanes as sends
         route_sendsFrom(true);
         for (uint8_t l = 0; l < kLayerLibrarySize; l++) layerInst_calculateMixMode(l);
@@ -30878,6 +30958,10 @@ void Controller::layer_playBeat(uint8_t layerNum_, float fillVolMultiplier_) {
                         tBD.counterFade = 0;
                         break;
                 }
+#ifndef DB1200_BUILD
+                // custom (V4.48): SAMPLE TAIL - a forward hit doesn't fade at its end; the tail takes over there
+                if ((tBD.directionMode == 0) && layer.tailLen) tBD.fadeFlag = false;
+#endif
                 // Custom guard: with big pitch steps (high Notes) the stock fade start could land
                 // outside the sample; keep it inside.
                 if ((tBD.counterFadeStart > tBD.counterEnd) || (tBD.counterFadeStart < tBD.counterStart)) tBD.counterFadeStart = (tBD.directionMode == 0) ? tBD.counterStart : tBD.counterEnd;
@@ -34860,7 +34944,7 @@ void Controller::processVoice(uint8_t i, LayerPlayData& lD, float* targetBuffer)
 #else
     // 3. PROCESSING PATH RESOLUTION
     // Use fast path for unity pitch + forward direction; else use interpolated slow path.
-    bool isFastPath = (aBD.increment == 1.0f) && (aBD.directionMode == 0);   // (SP-1200 at unity pitch reads every sample anyway)
+    bool isFastPath = (aBD.increment == 1.0f) && (aBD.directionMode == 0) && aBD.fadeFlag;   // (SP-1200 at unity pitch reads every sample anyway; custom V4.48: a TAIL hit takes the slow path)
 
     if (isFastPath) {
         // --- Optimized Fast Path Processing ---
@@ -34982,15 +35066,44 @@ void Controller::processVoice(uint8_t i, LayerPlayData& lD, float* targetBuffer)
                 if (envEnded && !aBD.newBeatFlag) endFlag = true;
             }
 
+            // custom (V4.48): SAMPLE TAIL - fading out while it rocks back and forth over the end
+            if ((aBD.directionMode == 0) && (aBD.directionPhase >= 2)) {
+                const uint32_t tl = tailSamples(layerLibrary[i].tailLen);
+                const uint32_t tp = aBD.counterFadeStart++;   // (the end fade isn't used by a tail hit: its counter is the tail's)
+                if ((tl == 0) || (tp >= tl)) { currentSample = 0.0f; if (!aBD.newBeatFlag) endFlag = true; }
+                else { const float g = 1.0f - (float)tp / (float)tl; currentSample *= g * g; }
+            }
+
             // Store sample with volume scaling
             targetBuffer[k] = currentSample * aBD.volumeMultiplier;
 
             // --- Direction and Counter Management ---
             switch (aBD.directionMode) {
                 case 0:  // Forward playback
-                    if (aBD.counter == aBD.counterStart) io.midi.txTriggerNoteOn[i] = true;
-                    aBD.counter += aBD.increment;
-                    if (aBD.counter > (aBD.counterEnd - 1.0f)) endFlag = true;
+                    if (aBD.directionPhase == 0) {
+                        if (aBD.counter == aBD.counterStart) io.midi.txTriggerNoteOn[i] = true;
+                        aBD.counter += aBD.increment;
+                        if (aBD.counter > (aBD.counterEnd - 1.0f)) {
+                            // custom (V4.48): SAMPLE TAIL - instead of stopping, rock back and forth over the
+                            // last bit of the sound (no click at the turns) while it fades
+                            const Layer& TL = layerLibrary[i];
+                            if (!aBD.fadeFlag && TL.tailLen && (aBD.counterEnd > aBD.counterStart + 4.0f)) {
+                                float loopLen = tailLoopSamples(TL.tailLoop) * aBD.increment;
+                                if (loopLen > (aBD.counterEnd - aBD.counterStart - 2.0f)) loopLen = aBD.counterEnd - aBD.counterStart - 2.0f;
+                                if (loopLen < 2.0f) loopLen = 2.0f;
+                                aBD.counterStart = aBD.counterEnd - loopLen;   // the loop's low edge (the start isn't needed any more)
+                                aBD.counter = aBD.counterEnd - 1.0f;
+                                aBD.directionPhase = 2;                         // 2 = going back, 3 = going forward
+                                aBD.counterFadeStart = 0;                       // tail samples so far
+                            } else endFlag = true;
+                        }
+                    } else if (aBD.directionPhase == 2) {
+                        aBD.counter -= aBD.increment;
+                        if (aBD.counter < aBD.counterStart) { aBD.counter = aBD.counterStart; aBD.directionPhase = 3; }
+                    } else {
+                        aBD.counter += aBD.increment;
+                        if (aBD.counter > (aBD.counterEnd - 1.0f)) { aBD.counter = aBD.counterEnd - 1.0f; aBD.directionPhase = 2; }
+                    }
                     break;
 
                 case 1:  // Backward playback

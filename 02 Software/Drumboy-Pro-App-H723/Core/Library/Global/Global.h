@@ -2487,7 +2487,7 @@ const uint16_t kPageMfpHeight                       = 11;
 #ifdef DB1200_BUILD
 const char kFirmwareBootText[]                      = "[ DB1200 FW V0.1 | ANALYZING SDCARD ]";
 #else
-const char kFirmwareBootText[]                      = "[ CUSTOM FW V4.47 | ANALYZING SDCARD ]";
+const char kFirmwareBootText[]                      = "[ CUSTOM FW V4.48 | ANALYZING SDCARD ]";
 #endif
 
 const uint8_t kMinSwing                             = 50;
@@ -7980,6 +7980,8 @@ struct Layer {
     uint8_t send[5]                                 = {0, 0, 0, 0, 0};  // custom: SENDS - FILTER 1, FILTER 2, EFFECT 1, EFFECT 2, REVERB (x 5 %)
     uint16_t sendLfo                                = 0;                // custom (V4.44): an LFO on each send, 3 bits each (0 none, 1-7 = LFO 1-7)
     bool chokeCuts                                  = false;            // custom: CUTS - cuts its choke group, never cut itself (closed hat)
+    uint8_t tailLen                                 = 0;                // custom (V4.48): SAMPLE TAIL length step (0 off, 1-50: 4 ms - 5 s)
+    uint8_t tailLoop                                = 20;               // custom (V4.48): its loop size step (0-50: 4 ms - 1 s)
     uint32_t slicePos[16]                           = {0};              // custom: slice starts (samples)
     bool sliceOff                                   = false;            // custom: slices switched off on the Notes page
     bool sliceSync                                  = false;            // custom: SYNC - the loop plays itself on the clock

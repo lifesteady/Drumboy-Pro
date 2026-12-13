@@ -1035,7 +1035,10 @@ class Controller {
     void erase_padDown(uint8_t l_);
     void erase_tick();
     void erase_beat(uint8_t l_, uint8_t bk_, int16_t b_);
-    void seq_ask(bool double_);   // custom (V4.46): HALF / DOUBLE the sequence
+    void seq_ask(bool double_);
+    void tail_knob(bool loop_, int8_t step_);   // custom (V4.48): SAMPLE TAIL (ADD / LFO + VOICES knob)
+    void xtra_save(bool kit_, uint8_t num_);    // custom (V4.48): per-drum extras next to the project (.rwx)
+    void xtra_load(bool kit_, uint8_t num_);   // custom (V4.46): HALF / DOUBLE the sequence
     void seq_double();
     void seq_half();
     char seqAlertText[28] = {0};
