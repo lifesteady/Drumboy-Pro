@@ -725,6 +725,23 @@ class Controller {
     void sp_knob(uint8_t enc_, int8_t dir_);
     void sp_drawKnobs();
     void page_drawSp();
+#ifdef DB1200_BUILD
+    // DB1200 build, step 2: chop by ear (Db1200/Db1200Chop.cpp)
+    volatile int8_t earLoop = -1;                                       // the drum whose chop loops now (-1: none)
+    int8_t earDrum = -1;                                                // the drum the page shows
+    bool earKnobsDrawn = false;
+    uint32_t earTurnTick[4] = {0, 0, 0, 0};                             // knob speed (faster turns, bigger steps)
+    uint32_t earLastDraw = 0;
+    void ear_watch();
+    void ear_knob(uint8_t enc_, int8_t dir_);
+    void ear_drawKnobs();
+    void ear_restoreKnobs();
+    void ear_loop(bool on_);
+    void ear_follow(uint8_t l_);
+    void page_drawEar();
+    void db_chopApply(uint8_t l_, BeatPlayData& b_);
+    void db_chopReset(uint8_t l_);
+#endif
     void vinyl_set(uint8_t effect_, uint8_t k_, uint8_t v_);
     void ext_encode(uint8_t* d_, bool project_);
     void ext_decode(const uint8_t* d_, bool project_);
