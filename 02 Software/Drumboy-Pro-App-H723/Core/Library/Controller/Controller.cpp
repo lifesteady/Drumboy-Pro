@@ -675,7 +675,9 @@ void Controller::update() {
         // Custom: sampling from Line In (meter, saving the take).
         sampling_update();
 
+#ifndef DB1200_BUILD
         erase_tick();   // custom (V4.47): erase while it plays
+#endif
 
         // Custom (V4.40): MASTER page meters, 20 times a second.
         if ((page == PAGE_MASTER) && ((HAL_GetTick() - masterMeterTick) >= 50)) { masterMeterTick = HAL_GetTick(); pageDirty = true; }
@@ -2039,8 +2041,10 @@ void Controller::keyboard_action() {
                         if ((page == PAGE_KIT) && !alertFlag && (kitSel != (int8_t)layerNum)) { kitSel = (int8_t)layerNum; page_markDirty(PAGE_KIT); kitKnobsDrawn = false; }   // custom: KIT table: a pad picks its row
                         if ((page == PAGE_RENAME) && !alertFlag) {
                             rename_pad(layerNum);   // custom: RENAME - a pad types its letters (silently)
+#ifndef DB1200_BUILD
                         } else if (keyboard.clearKeyPress && playActive && !alertFlag) {
                             erase_padDown(layerNum);   // custom (V4.47): CLEAR + pad while playing - erase as it passes (silently)
+#endif
                         } else if ((page == PAGE_ECHO) && !keyboard.muteKeyPress && !keyboard.styleKeyPress && !keyboard.fillKeyPress && !alertFlag) {
                             if (echoDrum != (int8_t)layerNum) { echoDrum = (int8_t)layerNum; page_markDirty(PAGE_ECHO); echo_drawKnobs(false); }   // custom: Echo page: a pad picks its drum (silently)
                         } else if ((page == PAGE_PERFORM) && !keyboard.muteKeyPress && !keyboard.styleKeyPress && !alertFlag) {
@@ -4245,7 +4249,9 @@ void Controller::encoder_incValue(uint8_t encoderNum_) {
             break;
 
         case ENC_RHYTHM_BAR:
+#ifndef DB1200_BUILD   // main firmware only (DB1200 is its own thing)
             if (keyboard.shiftKeyPress) { seq_ask(true); break; }   // custom (V4.46): ADD + BAR up = DOUBLE
+#endif
             if ((!rhythm.barLock) && (rhythm.bar < kMaxBar))
                 rhythm_setBar(rhythm.bar + 1);
             break;
@@ -4716,8 +4722,10 @@ void Controller::encoder_incValue(uint8_t encoderNum_) {
             break;
 
         case ENC_SMP_GROUP:   // custom: VOICES - MONO / POLY / CHOKE 1-4
+#ifndef DB1200_BUILD   // main firmware only (DB1200 is its own thing)
             if (keyboard.shiftKeyPress) { tail_knob(false, 1); break; }   // custom (V4.48): ADD = TAIL length
             if (keyboard.lfoKeyPress) { tail_knob(true, 1); break; }      // LFO = TAIL loop size
+#endif
             voices_step(1);
             break;
 
@@ -4936,7 +4944,9 @@ void Controller::encoder_decValue(uint8_t encoderNum_) {
             break;
 
         case ENC_RHYTHM_BAR:
+#ifndef DB1200_BUILD   // main firmware only (DB1200 is its own thing)
             if (keyboard.shiftKeyPress) { seq_ask(false); break; }   // custom (V4.46): ADD + BAR down = HALF
+#endif
             if ((!rhythm.barLock) && (rhythm.bar > kMinBar))
                 rhythm_setBar(rhythm.bar - 1);
             break;
@@ -5378,8 +5388,10 @@ void Controller::encoder_decValue(uint8_t encoderNum_) {
             break;
 
         case ENC_SMP_GROUP:   // custom: VOICES - MONO / POLY / CHOKE 1-4
+#ifndef DB1200_BUILD   // main firmware only (DB1200 is its own thing)
             if (keyboard.shiftKeyPress) { tail_knob(false, -1); break; }   // custom (V4.48)
             if (keyboard.lfoKeyPress) { tail_knob(true, -1); break; }
+#endif
             voices_step(-1);
             break;
 
@@ -9815,8 +9827,12 @@ void Controller::page_drawSample() {
         lcd.clearRect(kPageX, kPageY, kPageWidth, kPageHeight);
         lcd.setForeColor(kThemeLine);
         lcd.drawHLine(30, 177, 900);
+        #ifndef DB1200_BUILD
         static const char* const tips[] = {"REC: RECORD LINE IN", "LAYER INST: EDIT/CHOP SAMPLE", "HOLD AT FULL: NO DECAY", "ADD / LFO + KNOB 8: TAIL / ITS LOOP"};
-        page_drawTips(tips, 4);   // custom: a few tips with room between them
+#else
+        static const char* const tips[] = {"REC: RECORD LINE IN", "LAYER INST: EDIT/CHOP SAMPLE", "HOLD AT FULL: NO DECAY"};
+#endif
+        page_drawTips(tips, sizeof(tips) / sizeof(tips[0]));   // custom: a few tips with room between them
         pageFullRedraw = false;
         sampShown = 0xFF;
     }
@@ -9850,6 +9866,7 @@ void Controller::page_drawSample() {
     snprintf(text, sizeof(text), "%u.%02u-%u.%02u OF %u.%02u S  ATTACK %u MS  HOLD %s  DECAY %s",
              cs(sSec) / 100, cs(sSec) % 100, cs(eSec) / 100, cs(eSec) % 100, cs(secs) / 100, cs(secs) % 100,
              (unsigned)(sample_envMs(layer.envAttack, kEnvAttackMaxMs) + 0.5f), hold, decay);
+#ifndef DB1200_BUILD
     {   // custom (V4.48): SAMPLE TAIL, when it's on
         const Layer& TL = layer;
         if (TL.tailLen) {
@@ -9860,6 +9877,7 @@ void Controller::page_drawSample() {
             strncat(text, tt, sizeof(text) - strlen(text) - 1);
         }
     }
+#endif
     page_drawSummary(text);
 
     page_drawSampleKnobs();
@@ -22634,6 +22652,7 @@ void Controller::names_save(bool kit_, uint8_t num_) {
     f_close(&sd.file);
 }
 
+#ifndef DB1200_BUILD   // main firmware only (DB1200 is its own thing)
 // custom (V4.48): per-drum extras next to the project / drumkit: "RWX1", then 8 bytes a drum
 // (0 TAIL length, 1 TAIL loop, 2-7 spare). No file: everything off.
 void Controller::xtra_save(bool kit_, uint8_t num_) {
@@ -22686,6 +22705,8 @@ void Controller::tail_knob(bool loop_, int8_t step_) {
     if (L.tailLen == 0) undo_showText("TAIL OFF");
     page_markDirty(PAGE_SAMPLE);
 }
+
+#endif   // DB1200_BUILD (V4.48)
 
 void Controller::names_load(bool kit_, uint8_t num_) {
     char path[64];
@@ -25673,6 +25694,7 @@ void Controller::rhythm_setTempo(uint8_t tempo_) {
 // bank, with its note, velocity, chord, stack and pad bank) into the new half; down halves the bars
 // and drops the second half. Both ask first (ADD = yes), since neither can be undone.
 // ---------------------------------------------------------------------------------------------
+#ifndef DB1200_BUILD   // main firmware only (DB1200 is its own thing)
 // ---------------------------------------------------------------------------------------------
 // Custom (V4.47): ERASE WHILE IT PLAYS (MPC1000). While the sequence plays, hold CLEAR and hold a pad:
 // that drum's hits (on the pad bank you're playing, in the song bank on screen) are taken out as the
@@ -25794,6 +25816,8 @@ void Controller::seq_double() {
     page_markDirty(PAGE_MAIN);
     undo_showText(full ? "DOUBLED (FULL)" : "DOUBLED");
 }
+
+#endif   // DB1200_BUILD (V4.46-V4.47)
 
 void Controller::rhythm_setMeasure(uint8_t measure_) {
     /// @brief Sets measure count and rebuilds song timing/layout state.
@@ -30460,7 +30484,9 @@ void Controller::bank_saveSidecar(bool kit_, uint8_t num_) {
     /// @brief Banks B-D of every pad (sample + its settings) next to the project / drumkit file.
     synth_save(kit_, num_);   // custom: SYNTH settings (.rws)
     names_save(kit_, num_);   // custom: drum names (.rwn)
+#ifndef DB1200_BUILD
     xtra_save(kit_, num_);    // custom (V4.48): per-drum extras (.rwx)
+#endif
     char path[64];
     bank_sidecarName(path, sizeof(path), kit_, num_);
     bool any = false;
@@ -30548,7 +30574,9 @@ void Controller::bank_loadSidecar(bool kit_, uint8_t num_) {
     mute_afterLoad();  // custom: per-bank mutes
     synth_load(kit_, num_);   // custom: SYNTH settings (.rws)
     names_load(kit_, num_);   // custom: drum names (.rwn)
+#ifndef DB1200_BUILD
     xtra_load(kit_, num_);    // custom (V4.48): per-drum extras (.rwx)
+#endif
     if ((routeMode == ROUTE_SENDS) && !routeSendsSet) {   // custom: an old 2 LANES project: its lanes as sends
         route_sendsFrom(true);
         for (uint8_t l = 0; l < kLayerLibrarySize; l++) layerInst_calculateMixMode(l);
