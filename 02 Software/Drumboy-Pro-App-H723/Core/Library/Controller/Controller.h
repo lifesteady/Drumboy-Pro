@@ -1012,6 +1012,16 @@ class Controller {
 #endif
     void page_drawSends();
     float effect_dryNow(uint8_t e_);
+    // custom (V4.47): erase while it plays - hold CLEAR and a pad: its hits go as the playhead passes
+    uint16_t eraseHeld = 0, erasePrev = 0;
+    bool eraseUndoDone = false;
+    void erase_padDown(uint8_t l_);
+    void erase_tick();
+    void erase_beat(uint8_t l_, uint8_t bk_, int16_t b_);
+    void seq_ask(bool double_);   // custom (V4.46): HALF / DOUBLE the sequence
+    void seq_double();
+    void seq_half();
+    char seqAlertText[28] = {0};
     void route_sendLfoStep(uint8_t which_, int8_t step_);   // custom (V4.44): hold LFO + a send knob
     void route_sendStep(uint8_t which_, int8_t step_);
     void route_sendsFrom(bool lanes_);

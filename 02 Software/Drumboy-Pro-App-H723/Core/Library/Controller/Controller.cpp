@@ -664,6 +664,8 @@ void Controller::update() {
         // Custom: sampling from Line In (meter, saving the take).
         sampling_update();
 
+        erase_tick();   // custom (V4.47): erase while it plays
+
         // Custom (V4.40): MASTER page meters, 20 times a second.
         if ((page == PAGE_MASTER) && ((HAL_GetTick() - masterMeterTick) >= 50)) { masterMeterTick = HAL_GetTick(); pageDirty = true; }
 
@@ -2016,6 +2018,7 @@ void Controller::keyboard_action() {
                     noteRepeatStopTick[layerNum] = HAL_GetTick();
                 } else if (keyboard.keyLayer.changeState[layerNum] == KEYSTATE_RELEASE) {
                     noteRepeatPads &= (uint16_t)~(1u << layerNum);
+                    eraseHeld &= (uint16_t)~(1u << layerNum);   // custom (V4.47): erase stops for this pad
                     if ((page == PAGE_PITCH) && pitchGate) pitch_release(layerNum);   // custom: Notes note-off
                     if (perfHeld & (1u << layerNum)) perform_pad(layerNum, false);    // custom: PERFORM pad let go
                 }
@@ -2025,6 +2028,8 @@ void Controller::keyboard_action() {
                         if ((page == PAGE_KIT) && !alertFlag && (kitSel != (int8_t)layerNum)) { kitSel = (int8_t)layerNum; page_markDirty(PAGE_KIT); kitKnobsDrawn = false; }   // custom: KIT table: a pad picks its row
                         if ((page == PAGE_RENAME) && !alertFlag) {
                             rename_pad(layerNum);   // custom: RENAME - a pad types its letters (silently)
+                        } else if (keyboard.clearKeyPress && playActive && !alertFlag) {
+                            erase_padDown(layerNum);   // custom (V4.47): CLEAR + pad while playing - erase as it passes (silently)
                         } else if ((page == PAGE_ECHO) && !keyboard.muteKeyPress && !keyboard.styleKeyPress && !keyboard.fillKeyPress && !alertFlag) {
                             if (echoDrum != (int8_t)layerNum) { echoDrum = (int8_t)layerNum; page_markDirty(PAGE_ECHO); echo_drawKnobs(false); }   // custom: Echo page: a pad picks its drum (silently)
                         } else if ((page == PAGE_PERFORM) && !keyboard.muteKeyPress && !keyboard.styleKeyPress && !alertFlag) {
@@ -2562,6 +2567,16 @@ void Controller::keyboard_action() {
                                             rhythm_setBar(rhythm.bar - 1);
                                             break;
 
+                                        case ALERT_SEQHALF:     // custom (V4.46)
+                                            lcd_clearAlert();
+                                            seq_half();
+                                            break;
+
+                                        case ALERT_SEQDOUBLE:
+                                            lcd_clearAlert();
+                                            seq_double();
+                                            break;
+
                                         case ALERT_QUANTIZEUP:
                                             lcd_clearAlert();
                                             rhythm_setQuantize(rhythm_stepQuantize(rhythm.quantize, true));
@@ -2747,6 +2762,7 @@ void Controller::keyboard_action() {
                                 break;
 
                             case KEY_CLEAR:
+                                keyboard.clearKeyPress = true;   // custom (V4.47)
                                 if (alertFlag) {
                                     lcd_clearAlert();
                                     alertFlag = false;
@@ -2984,6 +3000,8 @@ void Controller::keyboard_action() {
                                 break;
 
                             case KEY_CLEAR:
+                                keyboard.clearKeyPress = false;   // custom (V4.47)
+                                eraseHeld = 0;
                                 stopLongKeyTimer();
                                 masterMuteKeyFlag = false;
                                 hpMuteKeyFlag = false;
@@ -4209,6 +4227,7 @@ void Controller::encoder_incValue(uint8_t encoderNum_) {
             break;
 
         case ENC_RHYTHM_BAR:
+            if (keyboard.shiftKeyPress) { seq_ask(true); break; }   // custom (V4.46): ADD + BAR up = DOUBLE
             if ((!rhythm.barLock) && (rhythm.bar < kMaxBar))
                 rhythm_setBar(rhythm.bar + 1);
             break;
@@ -4894,6 +4913,7 @@ void Controller::encoder_decValue(uint8_t encoderNum_) {
             break;
 
         case ENC_RHYTHM_BAR:
+            if (keyboard.shiftKeyPress) { seq_ask(false); break; }   // custom (V4.46): ADD + BAR down = HALF
             if ((!rhythm.barLock) && (rhythm.bar > kMinBar))
                 rhythm_setBar(rhythm.bar - 1);
             break;
@@ -16366,6 +16386,15 @@ void Controller::lcd_drawAlertBox() {
         case ALERT_MISSINGSAMPLES:
             alertText = kAlertTextMissingSamples;
             break;
+
+        case ALERT_SEQHALF:     // custom (V4.46)
+        case ALERT_SEQDOUBLE:
+            alertText = seqAlertText;
+            break;
+
+        default:
+            alertText = "";
+            break;
     }
     // 4. ALERT TEXT DRAW
     // Render resolved message at alert center.
@@ -25506,6 +25535,134 @@ void Controller::rhythm_setTempo(uint8_t tempo_) {
         if (menu == LFO_MENU) lcd_drawLfo_GraphData(selectedLfoNum);
         lcd_updateGlobalMenuData(ENC_RHYTHM_TEMPO);
     }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Custom (V4.46): HALF / DOUBLE the sequence (after the MPC Sample's SampQOL). In the RHYTHM menu,
+// hold ADD and turn the BAR knob: up doubles the bars and copies every hit (all drums, every song
+// bank, with its note, velocity, chord, stack and pad bank) into the new half; down halves the bars
+// and drops the second half. Both ask first (ADD = yes), since neither can be undone.
+// ---------------------------------------------------------------------------------------------
+// ---------------------------------------------------------------------------------------------
+// Custom (V4.47): ERASE WHILE IT PLAYS (MPC1000). While the sequence plays, hold CLEAR and hold a pad:
+// that drum's hits (on the pad bank you're playing, in the song bank on screen) are taken out as the
+// playhead passes them, for as long as you hold. Let go and it stops. One undo step per hold.
+// ---------------------------------------------------------------------------------------------
+void Controller::erase_padDown(uint8_t l_) {
+    if (l_ >= kLayerLibrarySize) return;
+    // CLEAR is now an erase key: none of its own long-press / tap actions
+    stopLongKeyTimer();
+    keyboard.longKeyCounter = 0;
+    layerSongResetKeyFlag = false;
+    layerInstResetKeyFlag = false;
+    lfoResetKeyFlag = false;
+    rhythmUnlockKeyFlag = false;
+    masterMuteKeyFlag = hpMuteKeyFlag = loMuteKeyFlag = liMuteKeyFlag = false;
+    if (!eraseHeld) {
+        if (!eraseUndoDone) { undo_checkpoint(UNDO_SINGLE); eraseUndoDone = true; }
+        erasePrev = (playInterval > 0) ? (uint16_t)(playInterval - 1) : (uint16_t)((songInterval > 0) ? songInterval - 1 : 0);   // from here (inclusive)
+    }
+    eraseHeld |= (uint16_t)(1u << l_);
+    undo_showText("ERASE");
+}
+
+void Controller::erase_beat(uint8_t l_, uint8_t bk_, int16_t b_) {
+    Bank& bank = layerLibrary[l_].bankLibrary[bk_];
+    if ((b_ < 0) || (b_ > bank.lastActiveBeatNum)) return;
+    const int16_t prev = (int16_t)(b_ - 1);
+    uint8_t pT = 0, pP = 0, pTi = 0, pL = 0;
+    if (prev >= 0) { const Beat& pb = bank.beatLibrary[prev]; pT = pb.getFillType(); pP = pb.getFillPattern(); pTi = pb.getFillTime(); pL = pb.getFillLevel(); }
+    const uint16_t endI = bank.beatLibrary[b_].getEndInterval();
+    if (prev >= 0) bank.beatLibrary[prev].setEndInterval(endI);   // the hit before now lasts to where this one ended
+    bank.resetBeat((uint8_t)b_);
+    layerSong_arrangeActiveBeats(l_, bk_, true, true, true, true);
+    if ((prev >= 0) && (prev <= bank.lastActiveBeatNum) && ((pT != 0) || (pP != 0))) layerSong_calculateBeatFill(l_, bk_, (uint8_t)prev, pT, pP, pTi, pL);
+    layerSong_calculatePlayBeatNum(l_, bk_, playInterval);
+}
+
+void Controller::erase_tick() {
+    /// @brief Main loop: takes out the held drums' hits the playhead has passed since the last look.
+    if (!eraseHeld) { eraseUndoDone = false; return; }
+    if (!playActive || !keyboard.clearKeyPress || (songInterval == 0)) { eraseHeld = 0; return; }
+    const uint16_t now = playInterval, from = erasePrev;
+    if (now == from) return;
+    erasePrev = now;
+    const bool wrap = (now < from);   // the loop went round: (from, end) and [0, now]
+    auto passed = [&](uint16_t s_) -> bool { return wrap ? ((s_ > from) || (s_ <= now)) : ((s_ > from) && (s_ <= now)); };
+    for (uint8_t l = 0; l < kLayerLibrarySize; l++) {
+        if (!(eraseHeld & (1u << l))) continue;
+        Bank& bank = layerLibrary[l].bankLibrary[activeSongBank];
+        bool any = false;
+        for (int16_t b = bank.lastActiveBeatNum; b >= 0; b--) {
+            const Beat& bt = bank.beatLibrary[b];
+            if (!passed(bt.getStartInterval()) || (bt.getBank() != liveBank)) continue;
+            erase_beat(l, activeSongBank, b);
+            any = true;
+        }
+        if (any) {
+            lcd_clearSong(l, activeSongBank);
+            lcd_drawSong(l, activeSongBank);
+            page_markDirty(PAGE_MAIN);
+        }
+    }
+}
+
+void Controller::seq_ask(bool double_) {
+    if (alertFlag) return;
+    if (double_) {
+        const uint8_t nb = (uint8_t)(rhythm.bar * 2);
+        if ((nb > kMaxBar) || (rhythm.measure * nb > kMaxSongMeasureTotal)) { undo_showText("TOO LONG"); return; }
+        snprintf(seqAlertText, sizeof(seqAlertText), "DOUBLE TO %u BARS? ADD", nb);
+        alertType = ALERT_SEQDOUBLE;
+    } else {
+        if (rhythm.bar < 2) { undo_showText("1 BAR"); return; }
+        snprintf(seqAlertText, sizeof(seqAlertText), "HALF TO %u BARS? ADD", (unsigned)(rhythm.bar / 2));
+        alertType = ALERT_SEQHALF;
+    }
+    alertFlag = true;
+    lcd_drawAlert();
+}
+
+void Controller::seq_half() {
+    if (rhythm.bar < 2) return;
+    rhythm_setBar((uint8_t)(rhythm.bar / 2));   // drops the hits past the new end
+    undo_showText("HALVED");
+}
+
+void Controller::seq_double() {
+    const uint8_t nb = (uint8_t)(rhythm.bar * 2);
+    if ((nb > kMaxBar) || (rhythm.measure * nb > kMaxSongMeasureTotal)) return;
+    const uint16_t span = songInterval;          // the old length: the copy goes this far later
+    rhythm_setBar(nb);
+    const uint8_t q = rhythm.quantize;
+    rhythm.quantize = kQuantizeOff;              // the copies land exactly where the originals are
+    bool full = false;
+    for (uint8_t l = 0; l < kLayerLibrarySize; l++) {
+        for (uint8_t b = 0; b < kBankLibrarySize; b++) {
+            Bank& bk = layerLibrary[l].bankLibrary[b];
+            const int16_t n = (int16_t)(bk.lastActiveBeatNum + 1);
+            for (int16_t i = 0; i < n; i++) {
+                if (bk.lastActiveBeatNum >= (int16_t)(kBeatLibrarySize - 1)) { full = true; break; }
+                const Beat src = bk.beatLibrary[i];
+                const uint16_t at = (uint16_t)(src.getStartInterval() + span);
+                layerSong_setBeat(l, b, at, src.getFillType(), src.getFillPattern(), src.getFillTime(), src.getFillLevel(), false);
+                for (int16_t k = n; k <= bk.lastActiveBeatNum; k++) {   // the copy: its hit details
+                    Beat& d = bk.beatLibrary[k];
+                    if (d.getStartInterval() != at) continue;
+                    d.note = src.note;
+                    d.gate = src.gate;
+                    d.stack = src.stack;
+                    d.stackSpare = src.stackSpare;
+                    d.setBank(src.getBank());
+                    break;
+                }
+            }
+        }
+    }
+    rhythm.quantize = q;
+    for (uint8_t l = 0; l < kLayerLibrarySize; l++) lcd_drawSong(l, activeSongBank);
+    page_markDirty(PAGE_MAIN);
+    undo_showText(full ? "DOUBLED (FULL)" : "DOUBLED");
 }
 
 void Controller::rhythm_setMeasure(uint8_t measure_) {

@@ -1193,6 +1193,7 @@ struct Keyboard {
     bool encKeyPress                                = false;
 
     bool shiftKeyPress                              = false;
+    bool clearKeyPress                              = false;   // custom (V4.47): CLEAR held (erase while it plays)
 };
 
 ////////////////////////////////////////////////////////////////////////////////
@@ -1786,6 +1787,8 @@ typedef enum {
     ALERT_CLEARSUCCESS                              = 0x16,
     ALERT_CLEARERROR                                = 0x17,
     ALERT_SHUTDOWN                                  = 0x18,
+    ALERT_SEQHALF                                   = 0x19,   // custom (V4.46): ADD + BAR knob down - HALF the sequence
+    ALERT_SEQDOUBLE                                 = 0x1A,   // custom (V4.46): ADD + BAR knob up - DOUBLE it (hits copied)
     ALERT_OFF                                       = 0x20
 } AlertType;
 
@@ -2481,7 +2484,7 @@ const uint16_t kPageMfpHeight                       = 11;
 #ifdef DB1200_BUILD
 const char kFirmwareBootText[]                      = "[ DB1200 FW V0.1 | ANALYZING SDCARD ]";
 #else
-const char kFirmwareBootText[]                      = "[ CUSTOM FW V4.45 | ANALYZING SDCARD ]";
+const char kFirmwareBootText[]                      = "[ CUSTOM FW V4.47 | ANALYZING SDCARD ]";
 #endif
 
 const uint8_t kMinSwing                             = 50;
