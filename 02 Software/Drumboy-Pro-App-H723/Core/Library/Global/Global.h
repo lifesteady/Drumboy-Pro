@@ -1531,7 +1531,11 @@ const EncoderFuncData kEncoderFuncDataLibrary[] = {
     {ENC_INST_0_LEVEL,        ENC_RES_F, "LEVEL     ", "LAYER ", "  %", false},
     {ENC_INST_0_PITCH,        ENC_RES_F, "PITCH     ", "LAYER ", "  %", false},
     {ENC_INST_0_DIRECT,       ENC_RES_S, "DIRECTION ", "LAYER ", "   ", false},
+#ifdef DB1200_BUILD
+    {ENC_INST_0_RESOL,        ENC_RES_F, "DECAY     ", "LAYER ", "   ", false},   // DB1200 build: knob 8 = DECAY 00-31
+#else
     {ENC_INST_0_RESOL,        ENC_RES_F, "RESOLUTION", "LAYER ", "BIT", false},
+#endif
 
     {ENC_INST_1_INST,         ENC_RES_M, "INST      ", "LAYER ", "   ", false},
     {ENC_INST_1_SAMPLE,       ENC_RES_M, "SAMPLE    ", "LAYER ", "   ", false},

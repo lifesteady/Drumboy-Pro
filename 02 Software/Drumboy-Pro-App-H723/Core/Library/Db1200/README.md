@@ -47,3 +47,21 @@ Each drum keeps its chop per pad bank, saved with the project / kit (bank A in t
 extension area where the main firmware keeps SENDS, banks B-D at the end of the banks file).
 Hits play inside the chop; INST page 2 START / END then trim inside it. Recording a new take or
 placing a chop from the Chop editor resets the drum's chop to the whole sound.
+
+## Output filters and DECAY (step 3)
+
+Each drum goes through one of the SP's three output channels after the 12-bit engine:
+
+- **CH 1-2**: 4-pole low-pass with a little resonance that closes as the sound dies away
+  (SWEEP sets how far). The classic "SP kick/bass" channels.
+- **CH 3-6**: fixed, steep low-pass at about 10 kHz (4-pole). The default.
+- **CH 7-8**: no filter, brightest, aliasing and all.
+
+On the drum's DB1200 page (hold INST and press a pad): knob 3 = OUTPUT FILTER,
+ADD + knob 4 = SWEEP (CH 1-2). Code: `Db1200Filter.cpp`.
+
+**DECAY 00-31** is knob 8 of INST page 1 (RESOLUTION in the main firmware, which the 12-bit
+engine doesn't use). 31 = FULL (plays to the end, the default); 30 down to 00 fade from the hit,
+2.5 s down to 20 ms, with an analog-style exponential fall. It is stored in the drum's own
+envelope (HOLD / DECAY), so projects and kits keep it with no new bytes, and the Sample page and
+the KIT table's DECAY show the same thing. Code: `db_decay*` and `db_envNext` in `Db1200.cpp`.
