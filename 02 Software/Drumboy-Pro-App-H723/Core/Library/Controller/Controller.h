@@ -746,6 +746,20 @@ class Controller {
     uint8_t db_decay(uint8_t l_) const;
     void db_decayStep(uint8_t l_, int8_t dir_);
     void db_drawDecay(uint8_t l_);
+    // DB1200 build, step 4: the sequencer (Db1200/Db1200Seq.cpp)
+    void db_seqInit();
+    uint16_t db_segLen(uint8_t b_) const;                               // a segment's length in ticks
+    void db_segUse(bool isr_);                                          // rhythm.bar / songInterval = the active segment's
+    void db_segSet(uint8_t b_, bool isr_);                              // switch to segment b_ now (also the same one)
+    void db_segRedraw();                                                // its bar lines and lanes
+    void db_segClamp();                                                 // after a MEASURE change: every segment still fits
+    void db_seqEncode(uint8_t* d_);
+    void db_seqDecode(const uint8_t* d_);
+    uint32_t db_songTicks(uint8_t upTo_, uint32_t* bars_) const;        // song steps 0..upTo_-1: ticks (and bars)
+    void db_swingStep(int8_t dir_);
+    uint8_t db_quantStep(uint8_t q_, bool up_) const;
+    void db_tapToggle();
+    void db_tapHit();
 #endif
     void vinyl_set(uint8_t effect_, uint8_t k_, uint8_t v_);
     void ext_encode(uint8_t* d_, bool project_);

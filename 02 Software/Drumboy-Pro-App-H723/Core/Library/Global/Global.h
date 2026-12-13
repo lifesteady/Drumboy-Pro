@@ -965,7 +965,11 @@ const RGB16Color kLocalMenuDataColor                = WHITE;
 
 const char kHeaderActive[]                          = "ACTIVE    ";
 const char kHeaderAnalyze[]                         = "ANALYZE   ";
+#ifdef DB1200_BUILD
+const char kHeaderBar[]                             = "SEG BARS  ";   // DB1200 build: the segment's own length
+#else
 const char kHeaderBar[]                             = "BAR       ";
+#endif
 const char kHeaderBlank[]                           = "          ";
 const char kHeaderClear[]                           = "CLEAR     ";
 const char kHeaderCurve[]                           = "CURVE     ";
@@ -1452,7 +1456,11 @@ const EncoderFuncData kEncoderFuncDataLibrary[] = {
 
     {ENC_RHYTHM_TEMPO,        ENC_RES_F, "TEMPO     ", "RHYTHM", "   ", true},
     {ENC_RHYTHM_MEASURE,      ENC_RES_M, "MEASURE   ", "RHY   ", "   ", false},
+#ifdef DB1200_BUILD
+    {ENC_RHYTHM_BAR,          ENC_RES_M, "SEG BARS  ", "RHY   ", "   ", false},   // DB1200 build: the segment's own length
+#else
     {ENC_RHYTHM_BAR,          ENC_RES_M, "BAR       ", "RHY   ", "   ", false},
+#endif
     {ENC_RHYTHM_QUANTIZE,     ENC_RES_M, "QUANTIZE  ", "RHY   ", "   ", false},
 
     {ENC_METRO_ACTIVE,        ENC_RES_S, "ACTIVE    ", "METRO ", "   ", true},
@@ -2542,7 +2550,11 @@ const struct QuantizeData kQuantizeDataLibrary[] = {
     {"     1:16T"}, 
     {"      1:8T"}, 
     {"      1:4T"}, 
+#ifdef DB1200_BUILD
+    {"    HI-RES"}};   // DB1200 build: the SP's name for no auto-correct
+#else
     {"       OFF"}};
+#endif
 
 /*----------------------------------------------------------------------------*/
 

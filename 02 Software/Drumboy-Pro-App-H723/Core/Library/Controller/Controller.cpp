@@ -466,6 +466,9 @@ void Controller::initialize() {
     reverb.initialize();
     new (&verbPlus) rvp::Engine();   // custom: extra reverb engines (object + tank in DTCM, reflections in SDRAM)
     bank_initAll();                  // custom: pad banks B-D empty
+#ifdef DB1200_BUILD
+    db_seqInit();                    // DB1200 build: segment lengths, TAP / REPEAT (RAM_D2)
+#endif
     verbPlus.setup((float*)RAM_VERB_FAST_ADDRESS, (float*)RAM_VERB_ADDRESS);
     verbPlus.clear();
     reverb_configurePlus();
@@ -1683,6 +1686,21 @@ void Controller::adjustMeasureBarTiming() {
     // Rebuild timing intervals using current rhythm settings.
     calculateSongInterval();
 
+#ifdef DB1200_BUILD
+    // DB1200 build: each segment is cut at its own length (songInterval is borrowed for each one,
+    // since the cut ends the last hit there).
+    db_segClamp();
+    HAL_NVIC_DisableIRQ(TIM15_IRQn);
+    const uint16_t dbKeep = songInterval;
+    for (uint8_t j = 0; j < kBankLibrarySize; j++) {
+        songInterval = db_segLen(j);
+        for (uint8_t i = 0; i < kLayerLibrarySize; i++) layerSong_resetBeats(i, j, songInterval);
+    }
+    songInterval = dbKeep;
+    db_segUse(false);
+    HAL_NVIC_EnableIRQ(TIM15_IRQn);
+    return;
+#endif
     // 2. OUT-OF-BOUNDS MEMORY CLEANUP
     // Remove beat data that no longer fits inside the new loop length.
     for (uint8_t i = 0; i < kLayerLibrarySize; i++) {
@@ -2582,6 +2600,7 @@ void Controller::keyboard_action() {
                                             rhythm_setBar(rhythm.bar - 1);
                                             break;
 
+#ifndef DB1200_BUILD   // main firmware only (V4.46)
                                         case ALERT_SEQHALF:     // custom (V4.46)
                                             lcd_clearAlert();
                                             seq_half();
@@ -2591,6 +2610,7 @@ void Controller::keyboard_action() {
                                             lcd_clearAlert();
                                             seq_double();
                                             break;
+#endif
 
                                         case ALERT_QUANTIZEUP:
                                             lcd_clearAlert();
@@ -3233,6 +3253,11 @@ void Controller::keyboard_action() {
                             case KEY_METRONOME:
                                 // Custom: this key is now NOTE REPEAT (hold it, then hold pads).
                                 // The metronome menu moved to the Mixer key (press Mixer twice).
+#ifdef DB1200_BUILD
+                                if (alertFlag) break;
+                                if (keyboard.shiftKeyPress) { undo_cancelShiftActions(); db_tapToggle(); break; }   // DB1200 build: ADD + REPT = TAP / REPEAT
+                                if (db::seq.tap) { db_tapHit(); break; }                                              // DB1200 build: TAP = the last pad, now
+#endif
                                 noteRepeatHeld = true;
                                 for (uint8_t l = 0; l < kLayerLibrarySize; l++) { noteRepeatLast[l] = -1; noteRepeatStopTick[l] = HAL_GetTick(); }
                                 if (!alertFlag) undo_showText("REPT ");
@@ -3323,6 +3348,10 @@ void Controller::keyboard_action() {
                         switch (i) {
                             case KEY_METRONOME:
                                 noteRepeatHeld = false;
+#ifdef DB1200_BUILD
+                                if (db::seq.toggled) { db::seq.toggled = 0; break; }   // DB1200 build: TAP / REPT stays on screen
+                                if (db::seq.tap) break;
+#endif
                                 textClearFlag = true;
                                 break;
 
@@ -4262,6 +4291,10 @@ void Controller::encoder_incValue(uint8_t encoderNum_) {
             break;
 
         case ENC_RHYTHM_SWING:
+#ifdef DB1200_BUILD
+            db_swingStep(1);   // DB1200 build: the SP's swing steps
+            break;
+#endif
             if (rhythm.swing < kMaxSwing)
                 rhythm_setSwing(rhythm.swing + 1);
             break;
@@ -4961,6 +4994,10 @@ void Controller::encoder_decValue(uint8_t encoderNum_) {
             break;
 
         case ENC_RHYTHM_SWING:
+#ifdef DB1200_BUILD
+            db_swingStep(-1);   // DB1200 build: the SP's swing steps
+            break;
+#endif
             if (rhythm.swing > kMinSwing)
                 rhythm_setSwing(rhythm.swing - 1);
             break;
@@ -11349,8 +11386,14 @@ void Controller::seq_paste() {
     HAL_NVIC_DisableIRQ(TIM15_IRQn);
     for (uint8_t l = 0; l < kLayerLibrarySize; l++) {
         memcpy(&layerLibrary[l].bankLibrary[activeSongBank], &clip[l], sizeof(Bank));
+#ifdef DB1200_BUILD
+        layerSong_resetBeats(l, activeSongBank, songInterval);   // DB1200 build: from a longer segment, the tail goes
+#endif
         layerSong_calculatePlayBeatNum(l, activeSongBank, playInterval);
     }
+#ifdef DB1200_BUILD
+    db_segUse(false);   // and the last hits end at this segment's end
+#endif
     HAL_NVIC_EnableIRQ(TIM15_IRQn);
     for (uint8_t l = 0; l < kLayerLibrarySize; l++) { lcd_clearSong(l, activeSongBank); lcd_drawSong(l, activeSongBank); }
     if (menu == LAYER_SONG_MENU) {
@@ -11453,10 +11496,19 @@ void Controller::song_drawCounter(bool force_) {
     if (songMode && (songCount > 0) && (songPlayStep < songCount)) {
         const uint32_t r = (songSteps[songPlayStep] >> 4) + 1;
         const uint32_t doneReps = (songRepLeft >= 1 && songRepLeft <= r) ? (r - songRepLeft) : 0;
+#ifdef DB1200_BUILD
+        done = (uint64_t)db_songTicks(songPlayStep, nullptr) + (uint64_t)doneReps * songInterval + playInterval;   // DB1200 build: segment lengths
+#else
         done = (uint64_t)(before + doneReps) * songInterval + playInterval;
+#endif
     }
     const uint32_t elMs = (uint32_t)((done * 60000ULL) / ((uint64_t)bpm * kMeasureInterval));
+#ifdef DB1200_BUILD
+    const uint32_t toMs = (uint32_t)(((uint64_t)db_songTicks(songCount, nullptr) * 60000ULL) / ((uint64_t)bpm * kMeasureInterval));
+    (void)loops; (void)before;
+#else
     const uint32_t toMs = (uint32_t)(((uint64_t)loops * songInterval * 60000ULL) / ((uint64_t)bpm * kMeasureInterval));
+#endif
     char text[32];
     snprintf(text, sizeof(text), "%lu:%02lu / %lu:%02lu", (unsigned long)(elMs / 60000UL), (unsigned long)((elMs / 1000UL) % 60UL),
              (unsigned long)(toMs / 60000UL), (unsigned long)((toMs / 1000UL) % 60UL));
@@ -11473,7 +11525,11 @@ void Controller::song_drawCounter(bool force_) {
 
 void Controller::lcd_drawSongKnobs() {
     const bool onStep = (songCursor < songCount);
+#ifdef DB1200_BUILD
+    const char* hdr[8] = {"STEP      ", "SEGMENT   ", "REPEATS   ", "SONG MODE ", "ADD / DEL ", "AT END    ", "          ", "          "};
+#else
     const char* hdr[8] = {"STEP      ", "SEQUENCE  ", "REPEATS   ", "SONG MODE ", "ADD / DEL ", "AT END    ", "          ", "          "};
+#endif
     char t[16];
     lcd_setMenuHeaderState(CYAN);
     for (uint8_t k = 0; k < 8; k++) lcd.drawText(hdr[k], kMenuHeaderTextSize, kMenuHeaderX[k], kMenuHeaderY[k]);
@@ -11510,8 +11566,13 @@ void Controller::page_drawSong() {
         lcd.clearRect(kPageX, kPageY, kPageWidth, kPageHeight);
         lcd.setForeColor(kThemeLine);
         lcd.drawHLine(30, 177, 900);
+#ifdef DB1200_BUILD
+        static const char* const tips[] = {"PADS 1-2: SEG 1", "3-4: SEG 2", "5-6: SEG 3", "7-8: SEG 4", "9-10: SEG 5", "AUTO ADVANCE",
+                                           "LEFT/RIGHT: STEP", "+/-: SELECT SEGMENT", "ADD + +/-: REPEATS", "SONG: BACK"};
+#else
         static const char* const tips[] = {"PADS 1-2: SEQ 1", "3-4: SEQ 2", "5-6: SEQ 3", "7-8: SEQ 4", "9-10: SEQ 5", "AUTO ADVANCE",
                                            "LEFT/RIGHT: STEP", "+/-: SELECT SEQUENCE", "ADD + +/-: REPEATS", "SONG: BACK"};
+#endif
         page_drawTips(tips, 10);
         pageFullRedraw = false;
     }
@@ -11525,13 +11586,24 @@ void Controller::page_drawSong() {
     lcd.drawText("SONG", 4, 30, 133);
     lcd.setForeColor(songMode ? kThemeAmber : kThemeMid);
     lcd.drawText(songMode ? "MODE ON " : "MODE OFF", 8, 120, 133);
+#ifdef DB1200_BUILD
+    uint32_t bars = 0;   // DB1200 build: each segment at its own length
+    const uint64_t songTicks = db_songTicks(songCount, &bars);
+    const uint32_t bpm = rhythm.tempo ? rhythm.tempo : 90;
+    const uint32_t totalMs = (uint32_t)((songTicks * 60000ULL) / ((uint64_t)bpm * kMeasureInterval));
+#else
     uint32_t bars = 0, loops = 0;
     for (uint8_t k = 0; k < songCount; k++) { bars += (uint32_t)((songSteps[k] >> 4) + 1) * rhythm.bar; loops += (songSteps[k] >> 4) + 1; }
     const uint32_t bpm = rhythm.tempo ? rhythm.tempo : 90;
     const uint32_t totalMs = (uint32_t)(((uint64_t)loops * songInterval * 60000ULL) / ((uint64_t)bpm * kMeasureInterval));
+#endif
     if (songCount == 0) snprintf(text, sizeof(text), "NO STEPS   PRESS A PAD TO ADD");
     else if (songMode && playActive)
+#ifdef DB1200_BUILD
+        snprintf(text, sizeof(text), "STEP %u OF %u: SEGMENT %u, %u MORE TIME%s   %lu BARS, %lu:%02lu LONG", songPlayStep + 1, songCount,
+#else
         snprintf(text, sizeof(text), "STEP %u OF %u: SEQUENCE %u, %u MORE TIME%s   %lu BARS, %lu:%02lu LONG", songPlayStep + 1, songCount,
+#endif
                  (songSteps[songPlayStep] & 0x0F) + 1, songRepLeft, (songRepLeft == 1) ? " " : "S", (unsigned long)bars,
                  (unsigned long)(totalMs / 60000UL), (unsigned long)((totalMs / 1000UL) % 60UL));
     else snprintf(text, sizeof(text), "%u STEPS   %lu BARS   %lu:%02lu LONG AT %lu BPM   AT THE END IT %s", songCount, (unsigned long)bars,
@@ -11872,6 +11944,10 @@ void Controller::pitch_loadNotes(uint8_t fileNum_) {
                 if (bank.beatLibrary[j].getActive() && (bank.beatLibrary[j].startInterval == st)) { found = j; break; }
             if ((found < 0) && (esz >= 9)) {   // a hit past the song file's 64: add it back
                 const uint16_t d = ((uint16_t)e[7] << 8) | e[8];
+#ifdef DB1200_BUILD
+                const uint16_t dbKeep = songInterval;   // DB1200 build: the hit's own segment length
+                songInterval = db_segLen(e[1]);
+#endif
                 if ((d >> 15) && (st < songInterval)) {
                     loadBank = (int8_t)((d & Beat::BANK_MASK) >> 6);
                     layerSong_setBeat(e[0], e[1], st, (uint8_t)((d & Beat::TYPE_MASK) >> Beat::TYPE_SHIFT),
@@ -11882,6 +11958,9 @@ void Controller::pitch_loadNotes(uint8_t fileNum_) {
                     for (int16_t j = 0; j <= bank.lastActiveBeatNum; j++)
                         if (bank.beatLibrary[j].getActive() && (bank.beatLibrary[j].startInterval == st)) { found = j; break; }
                 }
+#ifdef DB1200_BUILD
+                songInterval = dbKeep;
+#endif
             }
             if (found >= 0) {
                 bank.beatLibrary[found].note = (int8_t)e[4];
@@ -11892,9 +11971,17 @@ void Controller::pitch_loadNotes(uint8_t fileNum_) {
             }
         }
         rhythm.quantize = quantizeWas;
+#ifdef DB1200_BUILD
+        const uint16_t dbKeepA = songInterval;
+#endif
         for (uint8_t l = 0; l < kLayerLibrarySize; l++)
             for (uint8_t b = 0; b < kBankLibrarySize; b++)
+#ifdef DB1200_BUILD
+                if (touched[l] & (1u << b)) { songInterval = db_segLen(b); layerSong_arrangeActiveBeats(l, b, true, true, true, true); }
+        songInterval = dbKeepA;
+#else
                 if (touched[l] & (1u << b)) layerSong_arrangeActiveBeats(l, b, true, true, true, true);
+#endif
         stripDirty = true;
         // custom: the song's Notes settings (files saved before V3.78 don't have them: keep the current ones)
         uint8_t sc[7];
@@ -14242,9 +14329,15 @@ SdResult Controller::sd_loadFile(uint8_t fileNum_) {
                     Layer& layer = layerLibrary[i];
                     const uint8_t quantizeWas = rhythm.quantize;   // custom: hits come back exactly where they were saved
                     rhythm.quantize = kQuantizeOff;
+#ifdef DB1200_BUILD
+                    const uint16_t dbKeep = songInterval;   // DB1200 build: each segment loads at its own length
+#endif
                     for (uint8_t j = 0; j < kBankLibrarySize; j++) {
                         Bank& bank = layer.bankLibrary[j];
                         uint16_t offsetBank = 1 + (j * 257);
+#ifdef DB1200_BUILD
+                        songInterval = db_segLen(j);
+#endif
 
                         // Decode beat entries in reverse index order
                         for (int8_t k = (kFileBeatsPerBank - 1); k >= 0; k--) {   // custom: the file holds 64 per bank
@@ -14272,6 +14365,9 @@ SdResult Controller::sd_loadFile(uint8_t fileNum_) {
                         // Normalize/arrange active beat ordering for runtime playback
                         layerSong_arrangeActiveBeats(i, j, true, true, true, true);
                     }
+#ifdef DB1200_BUILD
+                    songInterval = dbKeep;
+#endif
                     rhythm.quantize = quantizeWas;
                 }
                 if (errorCount == 0) phaseCheck[1] = true;
@@ -14581,6 +14677,7 @@ void Controller::ext_encode(uint8_t* d_, bool project_) {
     }
 #ifdef DB1200_BUILD
     d_[extAddr(kExtMaster)] = db::kChopFileMark;   // DB1200 build: no MASTER page - this byte says the chops are in the SENDS bytes
+    if (project_) db_seqEncode(d_);                 // DB1200 build: the segment lengths (MASTER EQ bytes)
 #endif
 }
 
@@ -14593,6 +14690,9 @@ void Controller::ext_decodeVinyl(const uint8_t* d_) {
 void Controller::ext_decode(const uint8_t* d_, bool project_) {
     /// @brief Custom: reads the extension area. Files without one get the defaults for the new
     /// settings and keep what the older places gave for the rest.
+#ifdef DB1200_BUILD
+    if (project_) db_seqDecode(d_);   // DB1200 build: the segment lengths
+#endif
     if (d_[extAddr(0)] != kExtFileMark) {
         for (uint8_t l = 0; l < kLayerLibrarySize; l++) { layerLibrary[l].spFilter = kSpFilterDefault; layerLibrary[l].spSweep = kSpSweepDefault; layerLibrary[l].poly = false; }
 #ifdef DB1200_BUILD
@@ -16836,6 +16936,10 @@ void Controller::lcd_drawSongBankShift() {
         // 2. BANK TAB REFRESH
         // Refresh bank tab indicator.
         lcd_drawSongBankTab(activeSongBank, false);
+#ifdef DB1200_BUILD
+        lcd_drawMeasureBar();   // DB1200 build: the new segment's bars
+        db_segRedraw();
+#endif
 
         // 3. SONG GRID REFRESH
         // Redraw all layer/bank song lanes.
@@ -18956,7 +19060,11 @@ void Controller::lcd_drawRhythm_SwingData() {
 
     lcd_setMenuDataState(WHITE);
     char kData[kMenuDataTextSize + 1];
+#ifdef DB1200_BUILD
+    sprintf(kData, "       %02d%%", rhythm.swing);   // DB1200 build: SP style, 63%
+#else
     sprintf(kData, "        %02d", rhythm.swing);
+#endif
     lcd.drawText(kData, kMenuDataTextSize, kMenuDataX[4], kMenuDataY[4]);
 
     if (rhythm.swing > kMinSwing) {
@@ -25528,6 +25636,9 @@ void Controller::rhythm_reset() {
 
     // 1. RHYTHM PARAMETER RESET
     // Re-apply initial tempo, measure, bar, and quantize settings.
+#ifdef DB1200_BUILD
+    for (uint8_t b = 0; b < db::kSegCount; b++) db::seq.bars[b] = kInitialBar;   // DB1200 build: every segment
+#endif
     rhythm_setTempo(kInitialTempo);
     rhythm_setMeasure(kInitialMeasure);
     rhythm_setBar(kInitialBar);
@@ -25893,6 +26004,9 @@ void Controller::rhythm_setBar(uint8_t bar_) {
         // 2. CORE TIMING UPDATE
         // Store bar count and recalculate transport timing relationships.
         rhythm.bar = bar_;
+#ifdef DB1200_BUILD
+        db::seq.bars[(activeSongBank < db::kSegCount) ? activeSongBank : 0] = bar_;   // DB1200 build: this segment's length
+#endif
         calculateSongInterval();
         adjustMeasureBarTiming();
 
@@ -25928,6 +26042,10 @@ void Controller::rhythm_setSwing(uint8_t swing_) {
 
 void Controller::rhythm_stepSwingGrid(bool up_) {
     /// @brief Custom: swing grid knob in musical order 1:4, 1:8, 1:16, 1:32, 1:8T, 1:16T (stops at the ends).
+#ifdef DB1200_BUILD
+    rhythm_setSwingGrid(up_ ? 1 : 0);   // DB1200 build: the SP swings 1/8 or 1/16 notes
+    return;
+#endif
     uint8_t at = 2;
     for (uint8_t i = 0; i < kSwingGridCount; i++) if (kSwingGridOrder[i] == rhythm.swingGrid) at = i;
     if (up_ && (at < kSwingGridCount - 1)) at++;
@@ -25948,6 +26066,9 @@ void Controller::rhythm_setSwingGrid(uint8_t swingGrid_) {
 uint8_t Controller::rhythm_stepQuantize(uint8_t quantize_, bool up_) {
     /// @brief Returns the next finer/coarser grid in menu order (triplets sit next to their straight grid).
     /// Returns quantize_ unchanged at either end of the list.
+#ifdef DB1200_BUILD
+    return db_quantStep(quantize_, up_);   // DB1200 build: the SP's auto-correct list
+#endif
 
     for (uint8_t i = 0; i < kQuantizeOrderSize; i++) {
         if (kQuantizeOrder[i] == quantize_) {
@@ -34344,6 +34465,9 @@ void Controller::layerSong_paste() {
 
 void Controller::layerSong_selectBank(uint8_t bankNum_) {
     /// @brief Selects active song bank and refreshes all layer song visuals/play pointers.
+#ifdef DB1200_BUILD
+    db_segSet(bankNum_, false);   // DB1200 build: the segment's own length (also when it is the same one)
+#endif
 
     // 1. INPUT VALIDATION
     // Accept only values inside configured song-bank limits.
@@ -37176,6 +37300,9 @@ void Controller::interruptPlay() {
                     page_markDirty(PAGE_SONG);
                 }
 
+#ifdef DB1200_BUILD
+                if (bankActionFlag) db_segUse(true);   // DB1200 build: the next segment plays at its own length
+#endif
                 // Reset all layer playback pointers for the new loop
                 for (uint8_t i = 0; i < kLayerLibrarySize; i++) {
                     Layer& layer = layerLibrary[i];
