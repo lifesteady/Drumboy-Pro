@@ -141,6 +141,27 @@ static inline uint32_t srcOffset(uint32_t tick_, uint32_t perTickQ16_ = kSrcPerT
     return (uint32_t)(((uint64_t)tick_ * perTickQ16_) >> 16);
 }
 
+// Step 4, the sequencer (Db1200Seq.cpp). The SP's feel on the Drumboy's own sequencer:
+//   SWING     the SP's six settings, on 1/8 or 1/16 notes only.
+//   AUTO-CORRECT (QUANTIZE)  the SP's list: 1/8, 1/8T, 1/16, 1/16T, 1/32, 1/32T, HI-RES (off).
+//   SEGMENTS  the 5 sequences are SP segments: each has its own length in bars (the time signature,
+//             MEASURE, is shared). A song chains them and each plays at its own length.
+//   TAP / REPEAT  the SP's button: ADD + REPT key flips it. TAP: each press of the key plays the
+//             last pad (recorded when REC is on). REPEAT: hold the key and pads roll (as before).
+constexpr uint8_t kSegCount = 5;                             // = kBankLibrarySize (checked in Db1200Seq.cpp)
+constexpr uint8_t kSwingCount = 6;
+constexpr uint8_t kSwingSteps[kSwingCount] = {50, 54, 58, 63, 67, 71};
+constexpr uint8_t kQuantCount = 7;
+constexpr uint8_t kQuantOrder[kQuantCount] = {3, 9, 2, 8, 1, 7, 11};   // kQuantizeInterval indexes: 1/8 .. 1/32T, then OFF
+constexpr uint8_t kSegFileMark = 0x5E;                       // project file: kExtMaster + 1 (unused here), bars at + 2 .. + 6
+
+struct Seq {
+    uint8_t bars[kSegCount];                                 // each segment's length (1..kMaxBar)
+    uint8_t tap;                                             // TAP / REPEAT key: 1 = TAP
+    uint8_t toggled;                                         // ADD + REPT just flipped it: its word stays on screen
+};
+extern Seq seq;                                              // RAM_D2 (RAM_D1 is full), set up in Controller::initialize
+
 }  // namespace db
 
 #endif  // DB1200_BUILD

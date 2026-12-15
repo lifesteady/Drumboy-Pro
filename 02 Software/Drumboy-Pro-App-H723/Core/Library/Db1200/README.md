@@ -65,3 +65,28 @@ engine doesn't use). 31 = FULL (plays to the end, the default); 30 down to 00 fa
 2.5 s down to 20 ms, with an analog-style exponential fall. It is stored in the drum's own
 envelope (HOLD / DECAY), so projects and kits keep it with no new bytes, and the Sample page and
 the KIT table's DECAY show the same thing. Code: `db_decay*` and `db_envNext` in `Db1200.cpp`.
+
+## Sequencer (step 4)
+
+The Drumboy's own sequencer (live recording, overdub, note repeat, song mode, undo) with the
+SP-1200's ways on top. Code: `Db1200Seq.cpp`.
+
+- **Segments.** The 5 sequences (SONG + pads 1-2 ... 9-10) are SP segments, each with its **own
+  length**. On the RHYTHM menu, knob 3 is now **SEG BARS**: the length of the segment on screen
+  (1-12 bars). MEASURE (the time signature) is shared. Shortening a segment drops its hits past
+  the new end, only in that segment. Switching segments (SONG + pad, or song mode) plays the next
+  one at its own length. All five lengths are saved with the project (older projects: every
+  segment gets the project's bar count).
+- **Songs.** The Song page (SONG key) chains segments with repeats, as before; it says SEGMENT
+  now, and its bar count and clock add up each segment at its own length.
+- **SP swing.** The SWING knob steps 50 / 54 / 58 / 63 / 67 / 71 %, the SP's six settings, and
+  SWING-GRID is 1/8 or 1/16 only.
+- **SP auto-correct.** The QUANTIZE knob steps 1/8, 1/8T, 1/16, 1/16T, 1/32, 1/32T, HI-RES
+  (no correction). Turning right is finer. New hits are corrected as you play them in.
+- **TAP / REPEAT.** The REPT key (METRONOME) is the SP's TAP / REPEAT button. Hold ADD and press
+  it to flip modes (the screen says TAP or REPT). REPEAT, the default: hold it and hold pads, they
+  roll at the auto-correct rate (as before). TAP: each press of the key plays the last pad you
+  hit, and records it when REC is on, so you can tap a part in on one button.
+
+Tap-in recording itself is as before: press REC (with or without the metronome count-in), play
+pads while the segment loops, and each pass adds to it.
