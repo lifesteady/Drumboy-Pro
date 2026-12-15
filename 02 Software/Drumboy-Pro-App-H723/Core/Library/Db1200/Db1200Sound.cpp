@@ -270,6 +270,7 @@ void Controller::db_drawSoundPanel(bool full_, bool inst_) {
     const RGB16Color tint = mix(kBg, kCritterColor[l], 0.22f);
     uint32_t key = fnv(fnv(fnv(fnv(fnv(kFnv0, l), L.instSelected), L.sampleSelected), L.instLoaded), L.sampleLoaded);
     key = fnv(fnv(fnv(key, kept), same), inst_);
+    key = (key & 0x00FFFFFFu) | ((uint32_t)(l + 1) << 24);   // (the top byte: the pad, as panelKey keeps it)
     const bool texts = full_ || (key != scr.panelKey);
     const bool whole = full_ || (scr.panelKey == 0) || ((scr.panelKey >> 24) != (uint32_t)(l + 1));
     if (texts) {
@@ -282,7 +283,7 @@ void Controller::db_drawSoundPanel(bool full_, bool inst_) {
             scr.meterSeg[l] = 0xFF;
             scr.critterKey[l] = 0;
         }
-        scr.panelKey = (key & 0x00FFFFFFu) | ((uint32_t)(l + 1) << 24);
+        scr.panelKey = key;
         char on[40], nm[24], t[48];
         if (inst_) {   // INST: the pad's sound, big, and its folder
             lcd.setForeColor(tint);
