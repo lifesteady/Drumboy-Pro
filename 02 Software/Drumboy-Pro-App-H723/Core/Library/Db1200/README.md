@@ -99,8 +99,9 @@ of the old look shows through. The stock menus still "draw" their knob boxes as 
 (name, value, unit) are caught (`Lcd::dbText`) and shown in the DB1200's knob boxes, so every
 menu's knobs read right. Any other page gives the display back and the stock screen is drawn whole.
 Code: `Db1200Frame.cpp` (owning the display, the frame), `Db1200Screen.cpp` (HOME),
-`Db1200Sound.cpp` (SOUND), `Db1200Inst.cpp` (INST), `Db1200Draw.h` (shared drawing). Mock-ups:
-`doc/db1200-home.png`, `doc/db1200-sound.png`, `doc/db1200-inst.png`.
+`Db1200Sound.cpp` (SOUND), `Db1200Inst.cpp` (INST), `Db1200Tape.cpp` (CHOP), `Db1200Draw.h` (shared
+drawing). Mock-ups: `doc/db1200-home.png`, `doc/db1200-sound.png`, `doc/db1200-inst.png`,
+`doc/db1200-chop.png`.
 
 - **Frame.** Status line (DB1200, the focused pad, segment and transport, project, CPU). The eight
   knob boxes under the real knobs: number in the knob's colour, name, value on green glass; the
@@ -129,6 +130,9 @@ Code: `Db1200Frame.cpp` (owning the display, the frame), `Db1200Screen.cpp` (HOM
   DECAY) or SLICE (START, END, TIMING, CHANCE): INST + the pad again flips the row. The main
   firmware's third row (the effect sends) is gone, as the effects are. INST opens SOUND for the
   pad; ADD + INST opens chop by ear (INST there comes back here).
+- **CHOP** (chop by ear) is a tape loop: two reels that turn while LOOP is on, the pad's character
+  riding the tape, where the loop is now, and the whole sound on a splice ruler (the chop lit between
+  two splice marks, IN, length, OUT). Knobs as in step 2 above; INST goes back to the INST page.
 
 **ADD + FILL** on the main screen steps through: DB1200 HOME, lanes (grid), lanes (decay), back to
 HOME. The HITS menu always shows the lanes, since you edit hits on them.

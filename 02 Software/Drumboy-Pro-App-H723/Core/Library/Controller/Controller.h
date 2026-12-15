@@ -803,6 +803,7 @@ class Controller {
     void db_tuneEncode(uint8_t* d_);
     void db_tuneDecode(const uint8_t* d_, bool ext_);
     void db_drawPitch(uint8_t l_);
+    void db_drawTape();                                                 // CHOP BY EAR as a tape loop (Db1200Tape.cpp)
     void db_drawInst();                                                 // INST: a pad's own page (the SP page, Db1200Inst.cpp)
     void db_drawInstSlice(bool full_);
     void db_drawInstCard(uint8_t i_, bool full_);

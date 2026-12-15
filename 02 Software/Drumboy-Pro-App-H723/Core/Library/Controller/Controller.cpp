@@ -10672,13 +10672,14 @@ void Controller::main_update() {
     if (page == PAGE_NONE) { page_open(PAGE_MAIN); return; }
 #ifdef DB1200_BUILD
     db_frameSync();
-    if (db::scr.own && ((page == PAGE_BROWSE) || (page == PAGE_SP))) {   // DB1200 build: SOUND / INST keep moving (meter, character, knobs)
+    if (db::scr.own && ((page == PAGE_BROWSE) || (page == PAGE_SP) || (page == PAGE_EAR))) {   // DB1200 build: SOUND / INST / CHOP keep moving (meter, character, knobs)
         if ((HAL_GetTick() - mainLastTick) < kMainFrameMs) return;
         mainLastTick = HAL_GetTick();
         const LcdFont f = lcd.getFont();
         const LcdAlign a = lcd.getAlignment();
         lcd.setProtect(false);
         if (page == PAGE_SP) db_drawInst();
+        else if (page == PAGE_EAR) db_drawTape();
         else db_drawSound();
         lcd.setProtect(true, kPageX, kPageY, kPageWidth, kPageHeight);
         lcd.setFont(f);

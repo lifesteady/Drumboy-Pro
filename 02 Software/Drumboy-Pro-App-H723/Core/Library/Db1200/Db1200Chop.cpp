@@ -225,6 +225,8 @@ void Controller::ear_watch() {
 void Controller::page_drawEar() {
     /// @brief CHOP BY EAR: the chop as numbers and a plain strip (where it sits in the whole sound,
     /// and where the loop is now). No waveform: you hear it.
+    db_drawTape();   // the DB1200's own screen: a tape loop (Db1200Tape.cpp)
+    return;
     if ((earDrum < 0) || (earDrum >= kLayerLibrarySize)) return;
     const Layer& L = layerLibrary[earDrum];
     const bool full = pageFullRedraw;

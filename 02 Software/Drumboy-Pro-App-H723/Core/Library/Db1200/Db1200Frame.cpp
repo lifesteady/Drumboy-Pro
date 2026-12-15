@@ -1,7 +1,7 @@
 // DB1200 build: the frame every DB1200 screen shares, and how a DB1200 screen owns the display.
 // Compiles to nothing in the main firmware (no DB1200_BUILD).
 //
-// While HOME (the main screen), SOUND (sound assign) or INST (a pad's page) is up, the DB1200 screen owns all 960 x 540
+// While HOME (the main screen), SOUND (sound assign), INST (a pad's page) or CHOP (chop by ear) is up, the DB1200 screen owns all 960 x 540
 // pixels (Lcd::dbOwn): everything the stock firmware draws is dropped, so nothing of the old look
 // shows through or overlaps. The stock menus still "draw" their knob boxes as they always do; their
 // texts (name, value, unit) are caught here and shown in the DB1200's own knob boxes, so every menu's
@@ -228,7 +228,7 @@ using namespace db;
 // ---- owning the display -------------------------------------------------------------------------
 
 bool Controller::db_ownWanted() const {
-    return ((page == PAGE_MAIN) && db_mainShown()) || (page == PAGE_BROWSE) || (page == PAGE_SP);
+    return ((page == PAGE_MAIN) && db_mainShown()) || (page == PAGE_BROWSE) || (page == PAGE_SP) || (page == PAGE_EAR);
 }
 
 void Controller::db_frameSync() {
@@ -296,6 +296,10 @@ void Controller::db_refillKnobs() {
         memset((void*)&scr.knob[2], 0, 2 * sizeof(Knob));
         sp_drawKnobs();
     }
+    if (page == PAGE_EAR) {   // CHOP: knobs 1-4 are START, END, SLIDE, LOOP (chop by ear's)
+        memset((void*)&scr.knob[0], 0, 4 * sizeof(Knob));
+        ear_drawKnobs();
+    }
     lcd.dbPass = pass;
     lcd.setFont(font);
     lcd.setAlignment(align);
@@ -305,7 +309,7 @@ void Controller::db_refillKnobs() {
 }
 
 uint8_t Controller::db_focusPad() const {
-    if ((page == PAGE_BROWSE) || (page == PAGE_SP)) return ((selectedLayerNum >= 0) && (selectedLayerNum < kLayerLibrarySize)) ? (uint8_t)selectedLayerNum : 0;
+    if ((page == PAGE_BROWSE) || (page == PAGE_SP) || (page == PAGE_EAR)) return ((selectedLayerNum >= 0) && (selectedLayerNum < kLayerLibrarySize)) ? (uint8_t)selectedLayerNum : 0;
     if (lastPadLayer < kLayerLibrarySize) return lastPadLayer;
     return ((selectedLayerNum >= 0) && (selectedLayerNum < kLayerLibrarySize)) ? (uint8_t)selectedLayerNum : 0;
 }
@@ -464,7 +468,8 @@ void Controller::db_drawTabs(uint8_t mode_) {
             scr.tabKey[0] = key;
             fillRRect(lcd, kTabLX, kKnobTopY, kTabW, kKnobH, 6, kPanel);
             text(lcd, "PAGE", kTabLX + kTabW / 2, kKnobTopY + 5, FONT_07x09, kLabel, kPanel, CENTER);
-            const char* w = (mode_ == 2) ? "INST" : ((mode_ == 1) ? "SOUND" : "HOME");
+            static const char* const kWord[4] = {"HOME", "SOUND", "INST", "CHOP"};
+            const char* w = kWord[(mode_ < 4) ? mode_ : 0];
             dots(lcd, w, kTabLX + kTabW / 2, kKnobTopY + 19, 3, 2, kHot, mix(kPanel, kHot, 0.12f), 1);
             snprintf(t, sizeof(t), "KNOBS %s", scr.menuWord);
             text(lcd, t, kTabLX + kTabW / 2, kKnobTopY + 50, FONT_05x07, kDim, kPanel, CENTER, 16);

@@ -217,7 +217,8 @@ struct Screen {
     float pvNorm;
     uint8_t cpuPct;
     uint32_t sliceKey, cardKey[4];                           // INST: what its slice strip and cards show
-    int16_t playSlot;                                        // INST: the strip's slot the playhead is on (-1: none)
+    int16_t playSlot;                                        // INST / CHOP: the strip's slot the playhead is on (-1: none)
+    int16_t reelAng;                                         // CHOP: the reels' angle (degrees)
 };
 extern Screen scr;                                           // RAM_D2, set up by db_screenInit
 
