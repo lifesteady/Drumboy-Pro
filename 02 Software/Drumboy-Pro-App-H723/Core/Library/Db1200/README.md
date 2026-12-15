@@ -119,3 +119,11 @@ the DB1200 screen. The HITS menu always shows the lanes, since you edit hits on 
   drawn (`Db1200Glass.cpp`): black fills paint the module back, colours inside a module become its
   colours, and FONT_07x09 text on a readout is drawn as 2 px dots.
 - **All caps** text, like the SP (`kSansMixedCase` is off in this build).
+- **Status line** (top, every page): the DB1200 wordmark, the pad you're on with its character
+  (it hops when the pad plays, sleeps when muted), its name, the project (an orange square = unsaved)
+  and CPU.
+- **Side tabs** in the module style: PAGE (top left, the menu you're in), SEGMENT (top right, the
+  sequence playing; orange while a switch is pending), PAD (bottom right, the pad the screens follow),
+  each value in dots. BANK (bottom left) is as before.
+- **Readout stripes** flash white for a moment when the knob's value changes, then fade back to the
+  knob's colour (a true value-position bar would need a range for each of the ~150 knob functions).

@@ -10595,6 +10595,9 @@ void Controller::page_drawMain() {
 
 void Controller::main_update() {
     /// @brief Main loop: keeps the custom main screen alive and refreshed.
+#ifdef DB1200_BUILD
+    db_statusTick();   // DB1200 build: status line, PAD tab, knob stripes, the characters' hops (Db1200/Db1200Screen.cpp)
+#endif
     // custom PUNCH page: gain-reduction meter moves with the music (meter only, ~30 fps)
     if ((page == PAGE_EFFECT_0) || (page == PAGE_EFFECT_1)) {
         static uint32_t meterTick = 0;
@@ -16457,7 +16460,8 @@ void Controller::lcd_drawPage(bool animate_) {
         lcd.drawRGB16Image(indexPtr, dataPtr, 64, kImageMenuBX, kImageMenuBY, kImageMenuBWidth, kImageMenuBHeight);
     }
 #ifdef DB1200_BUILD
-    lcd.dbPaintModules();       // DB1200 build: the knob modules (Db1200/Db1200Glass.cpp)
+    lcd.dbPaintModules();       // DB1200 build: the knob modules and side tabs (Db1200/Db1200Glass.cpp)
+    db::scr.topDrawn = 0;       // and the status line, drawn whole again
 #endif
     lcd_drawEncoderBankTab();   // custom: the pad bank corner (over the image's KNOB label)
 
@@ -16918,6 +16922,22 @@ void Controller::lcd_drawSongBankTab(uint8_t bank_, bool mode_) {
 
     // 1. STYLE SETUP
     // Configure footer text style.
+#ifdef DB1200_BUILD
+    {   // DB1200 build: the SEGMENT tab (top right), its number in dots (Db1200/Db1200Glass.cpp)
+        const LcdFont f = lcd.getFont();
+        const LcdAlign a = lcd.getAlignment();
+        char t[3];
+        snprintf(t, sizeof(t), "%u", (unsigned)((bank_ + 1) % 10));
+        lcd.setFont(FONT_10x14);
+        lcd.setAlignment(CENTER);
+        lcd.setBackColor(BLACK);
+        lcd.setForeColor(mode_ ? kThemeAccent : kThemeInk);
+        lcd.drawText(t, 1, 885, 62);
+        lcd.setFont(f);
+        lcd.setAlignment(a);
+        return;
+    }
+#endif
     lcd.setAlignment(CENTER);
     lcd.setFont(FONT_07x09);
 
@@ -17035,6 +17055,10 @@ void Controller::lcd_drawMenuLabel(Menu menu_, int16_t num_) {
 
 void Controller::lcd_drawProjectName() {
     /// @brief Custom: shows which project is open (FILE_006 etc.) in the top-right corner.
+#ifdef DB1200_BUILD
+    db::scr.projKey = 0;   // DB1200 build: on the status line (Db1200/Db1200Screen.cpp)
+    return;
+#endif
     const LcdFont font = lcd.getFont();
     const LcdAlign align = lcd.getAlignment();
     const uint16_t spacing = lcd.getSpacing();

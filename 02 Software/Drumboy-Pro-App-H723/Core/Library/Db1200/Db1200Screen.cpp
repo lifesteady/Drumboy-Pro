@@ -342,7 +342,8 @@ void Controller::db_drawMeters(bool full_) {
 
 // ---- the strip --------------------------------------------------------------------------------
 
-void Controller::db_drawStrip(bool full_) {
+void Controller::db_critterPhysics() {
+    /// @brief Every frame on every page: hits make the characters jump, gravity brings them down.
     const uint32_t now = HAL_GetTick();
     float dt = (float)(now - scr.frameTick) * 0.001f;
     scr.frameTick = now;
@@ -364,55 +365,209 @@ void Controller::db_drawStrip(bool full_) {
             if (scr.hop[l] > kHopMax) { scr.hop[l] = kHopMax; if (scr.hopV[l] > 0.0f) scr.hopV[l] = 0.0f; }
             if (scr.hop[l] <= 0.0f) { scr.hop[l] = 0.0f; scr.hopV[l] = 0.0f; scr.landTick[l] = now; }
         }
-        db_drawCritter(l, now, full_);
     }
+}
+
+void Controller::db_drawStrip(bool full_) {
+    const uint32_t now = HAL_GetTick();
+    for (uint8_t l = 0; l < kLayerLibrarySize; l++) db_drawCritter(l, now, full_);
     db_drawBall(full_);
     db_drawRuler(full_);
 }
 
-void Controller::db_drawCritter(uint8_t l_, uint32_t now_, bool full_) {
-    // pose: height, squash / stretch, eyes
-    const float hop = scr.hop[l_];
-    float sx = 1.0f, sy = 1.0f;
-    const uint32_t since = now_ - scr.landTick[l_];
-    if ((hop > 0.0f) && (scr.hopV[l_] > 200.0f)) { sx = 0.9f; sy = 1.14f; }      // going up fast: stretched
-    else if ((hop <= 0.0f) && (since < 110)) {                                  // just landed: squashed, springing back
-        const float t = (float)since / 110.0f;
-        sy = 0.72f + 0.28f * t;
-        sx = 1.22f - 0.22f * t;
-    }
-    const bool sleeping = liveSilent(l_);                                       // a muted pad's character sleeps
-    if (!sleeping && ((int32_t)(now_ - scr.blinkTick[l_]) > 140)) scr.blinkTick[l_] = now_ + 1800 + (rnd() % 5200);
-    const bool blink = (int32_t)(now_ - scr.blinkTick[l_]) >= 0;
-    const bool eyesShut = sleeping || blink || (hop > 3.0f);                    // shut while blinking and in the air (happy)
+namespace {
+struct Pose {
+    float hop, sx, sy;
+    bool eyesShut, sleeping;
+};
+void drawCritterAt(Lcd& lcd_, uint8_t l_, const Pose& p_, int16_t cx_, uint16_t top_, uint16_t rows_, float scale_, float hopScale_,
+                   int16_t half_, RGB16Color ground_, RGB16Color shadow_) {
+    /// @brief One character, column by column: rows_ rows from top_, the last one the ground.
+    const RGB16Color body = p_.sleeping ? mix(0x0000, kCritterColor[l_], 0.4f) : kCritterColor[l_];
+    const float hop = p_.hop * hopScale_;
     const int16_t hopPx = (int16_t)(hop + 0.5f);
-    uint32_t key = fnv(fnv(fnv(2166136261u, (uint32_t)hopPx), (uint32_t)(sy * 32.0f)), (uint32_t)eyesShut | ((uint32_t)sleeping << 1));
-    if (!full_ && (key == scr.critterKey[l_])) return;
-    scr.critterKey[l_] = key;
-
-    const RGB16Color body = sleeping ? mix(0x0000, kCritterColor[l_], 0.4f) : kCritterColor[l_];
-    const RGB16Color ground = kThemeLine, shadow = mix(0x0000, kThemeLine, 0.45f);
-    const int16_t cx = kX0 + l_ * kColW + kColW / 2;
-    const float baseY = (float)(kGroundY - 1) - (float)hopPx;                  // the body's bottom row
-    const float isx = kCritterScale / sx, isy = kCritterScale / sy;
-    const float shadowW = 16.0f - hop * 0.4f;
+    const float baseY = (float)(top_ + rows_ - 2) - (float)hopPx;              // the body's bottom row
+    const float isx = scale_ / p_.sx, isy = scale_ / p_.sy;
+    const float shadowW = (12.0f / scale_) - hop * 0.4f;
     RGB16Color col[kStripRows];
-    for (int16_t dx = -kCritterHalf; dx <= kCritterHalf; dx++) {
+    if (rows_ > kStripRows) rows_ = kStripRows;
+    for (int16_t dx = -half_; dx <= half_; dx++) {
         const float u = (float)dx * isx;
-        for (uint16_t r = 0; r < kStripRows - 1; r++) {
-            const float py = (float)(kSkyY + r);
-            const float v = 12.0f + (py - baseY) * isy;
+        for (uint16_t r = 0; r + 1 < rows_; r++) {
+            const float v = 12.0f + ((float)(top_ + r) - baseY) * isy;
             RGB16Color c = 0x0000;
             if (inShape(l_, u, v)) {
                 c = body;
                 const float eu = fabsf(fabsf(u) - 4.2f), ev = fabsf(v - 2.0f);
-                if ((eu <= 1.5f) && (ev <= (eyesShut ? 0.6f : 1.9f))) c = kEye;
+                if ((eu <= 1.5f) && (ev <= (p_.eyesShut ? 0.6f : 1.9f))) c = kEye;
             }
             col[r] = c;
         }
-        col[kStripRows - 1] = ((hop > 0.0f) && (fabsf((float)dx) <= shadowW)) ? shadow : ground;
-        lcd.drawColumn((uint16_t)(cx + dx), kSkyY, kStripRows, col);
+        col[rows_ - 1] = ((hop > 0.0f) && (fabsf((float)dx) <= shadowW)) ? shadow_ : ground_;
+        lcd_.drawColumn((uint16_t)(cx_ + dx), top_, rows_, col);
     }
+}
+}  // namespace
+
+static Pose critterPose(uint8_t l_, uint32_t now_, bool sleeping_) {
+    Pose p;
+    p.hop = scr.hop[l_];
+    p.sx = 1.0f; p.sy = 1.0f;
+    const uint32_t since = now_ - scr.landTick[l_];
+    if ((p.hop > 0.0f) && (scr.hopV[l_] > 200.0f)) { p.sx = 0.9f; p.sy = 1.14f; }    // going up fast: stretched
+    else if ((p.hop <= 0.0f) && (since < 110)) {                                  // just landed: squashed, springing back
+        const float t = (float)since / 110.0f;
+        p.sy = 0.72f + 0.28f * t;
+        p.sx = 1.22f - 0.22f * t;
+    }
+    p.sleeping = sleeping_;                                                       // a muted pad's character sleeps
+    if (!sleeping_ && ((int32_t)(now_ - scr.blinkTick[l_]) > 140)) scr.blinkTick[l_] = now_ + 1800 + (rnd() % 5200);
+    const bool blink = (int32_t)(now_ - scr.blinkTick[l_]) >= 0;
+    p.eyesShut = sleeping_ || blink || (p.hop > 3.0f);                            // shut while blinking and in the air (happy)
+    return p;
+}
+
+static uint32_t poseKey(const Pose& p_, float hopScale_) {
+    return fnv(fnv(fnv(2166136261u, (uint32_t)(int32_t)(p_.hop * hopScale_ + 0.5f)), (uint32_t)(p_.sy * 32.0f)), (uint32_t)p_.eyesShut | ((uint32_t)p_.sleeping << 1));
+}
+
+void Controller::db_drawCritter(uint8_t l_, uint32_t now_, bool full_) {
+    const Pose p = critterPose(l_, now_, liveSilent(l_));
+    const uint32_t key = poseKey(p, 1.0f);
+    if (!full_ && (key == scr.critterKey[l_])) return;
+    scr.critterKey[l_] = key;
+    drawCritterAt(lcd, l_, p, (int16_t)(kX0 + l_ * kColW + kColW / 2), kSkyY, kStripRows, kCritterScale, 1.0f, kCritterHalf,
+                  kThemeLine, mix(0x0000, kThemeLine, 0.45f));
+}
+
+// ---- the status line (top of the screen, every page) and the PAD / SEGMENT tabs ----------------
+
+namespace {
+constexpr uint16_t kTopH = 29;                       // y 0..28, above the knob modules
+constexpr int16_t kTopCritterX = 122;
+constexpr uint16_t kTopCritterRows = 27;             // y 1..27, the last row the (invisible) ground
+constexpr float kTopScale = 24.0f / 19.0f;           // the characters 19 px across here
+constexpr float kTopHop = 0.3f;                      // and they hop a third as high
+constexpr uint16_t kTopTextY = 10;
+}  // namespace
+
+uint8_t Controller::db_focusPad() const {
+    /// @brief The pad the screens follow: the last one played, else the selected one.
+    if (lastPadLayer < kLayerLibrarySize) return lastPadLayer;
+    if ((selectedLayerNum >= 0) && (selectedLayerNum < kLayerLibrarySize)) return (uint8_t)selectedLayerNum;
+    return 0;
+}
+
+void Controller::db_statusTick() {
+    /// @brief Main loop, every page: character physics, the knob stripes fading, the status line,
+    /// and the PAD tab.
+    if (menu == INIT_MENU) return;
+    static_assert(kTopCritterRows <= kStripRows, "status character fits the column buffer");
+    const uint32_t now = HAL_GetTick();
+    if (((now - scr.statusTick) < 15) && scr.topDrawn) return;   // ~66 fps is plenty
+    scr.statusTick = now;
+    db_critterPhysics();
+    const LcdFont font = lcd.getFont();
+    const LcdAlign align = lcd.getAlignment();
+    const uint16_t spacing = lcd.getSpacing();
+    const RGB16Color fc = lcd.getForeColor(), bc = lcd.getBackColor();
+
+    // knob stripes: a changed value's flash fades back to the knob's colour
+    for (uint8_t k = 0; k < 8; k++) {
+        if (scr.flash[k] == 0) continue;
+        if (now - scr.flash[k] >= db::kFlashMs) scr.flash[k] = 0;
+        lcd.dbPaintStripe(k);
+    }
+
+    // status line
+    const bool full = !scr.topDrawn;
+    if (full) {
+        scr.topDrawn = 1;
+        scr.topKey = scr.padKey = scr.projKey = 0;
+        lcd.setBackColor(BLACK);
+        lcd.clearRect(0, 0, 960, kTopH);
+        // the DB1200 wordmark, in dots
+        RGB16Color col[14];
+        static const char kMark[] = "DB1200";
+        for (uint8_t c = 0; c < 6; c++)
+            for (uint8_t dx = 0; dx < 10; dx++) {
+                for (uint8_t r = 0; r < 14; r++) col[r] = (db::glyphRow(kMark[c], r >> 1) & (0x10 >> (dx >> 1))) ? (RGB16Color)kThemeAccent : (RGB16Color)0x0000;
+                lcd.drawColumn(24 + c * 12 + dx, 7, 14, col);
+            }
+    }
+    const uint8_t l = db_focusPad();
+    {   // the focus pad's character, hopping when it plays
+        const Pose p = critterPose(l, now, liveSilent(l));
+        const uint32_t key = fnv(poseKey(p, kTopHop), l);
+        if (full || (key != scr.topKey)) {
+            scr.topKey = key;
+            drawCritterAt(lcd, l, p, kTopCritterX, 1, kTopCritterRows, kTopScale, kTopHop, 14, 0x0000, 0x0000);
+        }
+    }
+    {   // its number and name; the PAD tab
+        uint32_t key = fnv(fnv(2166136261u, l), liveBank | (liveSilent(l) << 4));
+        const Layer& L = layerLibrary[l];
+        for (uint8_t k = 0; k < 12; k++) key = fnv(key, (uint8_t)L.instLoadedData.nameShortL[k]);
+        if (full || (key != scr.padKey)) {
+            scr.padKey = key;
+            char name[16];
+            memcpy(name, L.instLoadedData.nameShortL, 12);
+            name[12] = 0;
+            for (int8_t k = 11; (k >= 0) && (name[k] == ' '); k--) name[k] = 0;
+            const char* nm = name;
+            while (*nm == ' ') nm++;
+            if (name_get(l, name)) nm = name;
+            if ((*nm == 0) || (*nm == '-') || !L.samplePlay) nm = "---";
+            char t[24];
+            snprintf(t, sizeof(t), "%02u %-12.12s", (unsigned)(l + 1), nm);
+            lcd.setFont(FONT_07x09);
+            lcd.setSpacing(1);
+            lcd.setAlignment(LEFT);
+            lcd.setBackColor(BLACK);
+            lcd.setForeColor(liveSilent(l) ? kThemeMid : kBankColor[liveBank & 3]);
+            lcd.drawText(t, strlen(t), 146, kTopTextY);
+            snprintf(t, sizeof(t), "%02u", (unsigned)(l + 1));
+            lcd.setFont(FONT_10x14);
+            lcd.setAlignment(CENTER);
+            lcd.setForeColor(kBankColor[liveBank & 3]);
+            lcd.drawText(t, 2, 885, 484);   // drawn in dots on the PAD tab (Db1200Glass.cpp)
+        }
+    }
+    {   // project, and whether it has unsaved changes
+        const uint32_t key = fnv(fnv(2166136261u, (uint32_t)(currentFileNum + 2)), projectDirty);
+        if (full || (key != scr.projKey)) {
+            scr.projKey = key;
+            char t[24];
+            if (currentFileNum >= 0) snprintf(t, sizeof(t), "FILE_%03d", currentFileNum + 1);
+            else snprintf(t, sizeof(t), "NEW     ");
+            lcd.setFont(FONT_07x09);
+            lcd.setSpacing(1);
+            lcd.setAlignment(LEFT);
+            lcd.setBackColor(BLACK);
+            lcd.clearRect(470, 6, 180, 16);
+            lcd.setForeColor(kThemeHeader);
+            lcd.drawText("PROJECT", 7, 480, kTopTextY);
+            lcd.setForeColor(kThemeAccent);
+            lcd.drawText(t, strlen(t), 548, kTopTextY);
+            if (projectDirty) lcd.fillRect(548 + strlen(t) * 8 + 4, kTopTextY + 2, 5, 5);   // unsaved
+        }
+    }
+    if (full || ((now - scr.cpuTick) >= 500)) {   // CPU, right
+        scr.cpuTick = now;
+        char t[16];
+        snprintf(t, sizeof(t), "CPU %3u%%", (unsigned)(cpuLoad * 100.0f + 0.5f));
+        lcd.setFont(FONT_07x09);
+        lcd.setSpacing(1);
+        lcd.setAlignment(RIGHT);
+        lcd.setBackColor(BLACK);
+        lcd.setForeColor((cpuPeak > 0.85f) ? kThemeAccent : ((cpuPeak > 0.65f) ? kThemeAmber : kThemeMid));
+        lcd.drawText(t, strlen(t), 936, kTopTextY);
+    }
+    lcd.setFont(font);
+    lcd.setAlignment(align);
+    lcd.setSpacing(spacing);
+    lcd.setForeColor(fc);
+    lcd.setBackColor(bc);
 }
 
 void Controller::db_drawBall(bool full_) {

@@ -893,7 +893,7 @@ const uint16_t kMenuLineY[]                         = {29, 29, 29, 29, 451, 451,
 const uint16_t kMenuLineHeight                      = 60;
 
 #ifdef DB1200_BUILD   // DB1200 build: right of the knob's number dot (Db1200/Db1200Glass.cpp)
-const uint16_t kMenuHeaderX[]                       = {152, 327, 502, 677, 152, 327, 502, 677};
+const uint16_t kMenuHeaderX[]                       = {155, 330, 505, 680, 155, 330, 505, 680};
 #else
 const uint16_t kMenuHeaderX[]                       = {144, 319, 494, 669, 144, 319, 494, 669};
 #endif

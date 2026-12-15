@@ -192,7 +192,11 @@ struct Screen {
     uint32_t critterKey[kPads];
     uint32_t ballKey;
     uint32_t frameTick, meterTick, rand;
+    uint32_t flash[8];                                       // when each knob readout last changed (its stripe flashes), 0 = settled
+    uint32_t topKey, padKey, projKey, cpuTick, statusTick;   // the status line and the PAD tab
+    uint8_t topDrawn;
 };
+constexpr uint32_t kFlashMs = 320;
 extern Screen scr;                                           // RAM_D2, set up by db_screenInit
 uint8_t glyphRow(char c_, uint8_t r_);                       // a 5 x 7 character's row r_ (bit 4 = left); \x01-\x03 = play, rec, stop
 

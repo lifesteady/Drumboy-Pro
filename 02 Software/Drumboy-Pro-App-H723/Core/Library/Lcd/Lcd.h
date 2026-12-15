@@ -182,6 +182,7 @@ class Lcd {
     bool dbGlassText(const char text_[], uint16_t n_, uint16_t x_, uint16_t y_);
     void dbRepaint(int32_t x_, int32_t y_, int32_t w_, int32_t h_);
     void dbPaintModules();
+    void dbPaintStripe(uint8_t k_);
 #endif
 
     void invertDisplay(bool invert);

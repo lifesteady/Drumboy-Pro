@@ -772,6 +772,9 @@ class Controller {
     void db_drawCritter(uint8_t l_, uint32_t now_, bool full_);
     void db_drawBall(bool full_);
     void db_drawRuler(bool full_);
+    void db_critterPhysics();
+    void db_statusTick();                                               // main loop, every page: status line, PAD tab, knob stripes
+    uint8_t db_focusPad() const;
 #endif
     void vinyl_set(uint8_t effect_, uint8_t k_, uint8_t v_);
     void ext_encode(uint8_t* d_, bool project_);
