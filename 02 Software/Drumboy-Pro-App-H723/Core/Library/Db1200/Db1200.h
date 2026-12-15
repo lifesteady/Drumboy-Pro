@@ -210,6 +210,11 @@ struct Screen {
     int8_t hotKnob;                                          // the knob turned last (its box lights a while)
     uint32_t hotTick;
     uint32_t frameTick, meterTick, rand, keptTick, cpuTick;
+    uint16_t tryMask;                                        // SOUND: pads left with a sound tried but not kept (it stays, for when you come back)
+    int16_t pvInst, pvSample;                                // the sound in the preview buffer, on pad pvLayer
+    uint8_t pvLayer;
+    uint32_t pvCount;                                        // its length (0: none)
+    float pvNorm;
     uint8_t cpuPct;
 };
 extern Screen scr;                                           // RAM_D2, set up by db_screenInit

@@ -116,7 +116,9 @@ Code: `Db1200Frame.cpp` (owning the display, the frame), `Db1200Screen.cpp` (HOM
   front of an LED meter, the sound ON the pad and the one you're TRYING. FOLDER and SOUND lists:
   LEFT / RIGHT (or the INST knob) picks the folder, UP / DOWN (or the SAMPLE knob) the sound, and
   each move plays it. ADD or CENTER keeps it on the pad (you stay), CLEAR goes back to what's on the
-  pad, INST goes back HOME. Tap a pad to assign that one instead (it plays). Along the bottom: the
+  pad, INST goes back HOME. The pad you're assigning plays the sound you're trying; the other pads
+  play their own, so you can hear them together. INST + pad assigns that pad instead; each pad keeps
+  the sound it's trying (and the lists their place) until INST takes you HOME. Along the bottom: the
   10 pads and what's on them.
 - **ADD + INST** (in an INST menu) opens the Sample page.
 

@@ -2083,6 +2083,10 @@ void Controller::keyboard_action() {
                             lfo_select(layerNum);
                         } else if ((keyboard.layerInstKeyPress) && (!alertFlag)) {
                             instKeyUsed = true;
+#ifdef DB1200_BUILD
+                            if (page == PAGE_BROWSE) db_soundSwitch(layerNum);   // DB1200 build: SOUND - INST + pad = assign that pad
+                            else
+#endif
                             layerInst_select(layerNum);
                         } else if ((keyboard.layerSongKeyPress) && (!alertFlag)) {
                             layerSong_select(layerNum, activeSongBank);
@@ -3379,7 +3383,7 @@ void Controller::keyboard_action() {
                                 // Custom: tapping Layer Inst on its own (no pad) in an INST menu toggles the Sample page.
                                 // custom: SYNTH page - INST closes it; ADD + INST opens it on any pad; INST on a SYNTH pad opens it
 #ifdef DB1200_BUILD
-                                if ((!instKeyUsed) && (!alertFlag) && (page == PAGE_BROWSE)) browse_close(false);   // DB1200 build: SOUND -> HOME
+                                if ((!instKeyUsed) && (!alertFlag) && (page == PAGE_BROWSE)) db_soundClose();   // DB1200 build: SOUND -> HOME
                                 else if ((!instKeyUsed) && (!alertFlag) && (page == PAGE_MAIN) && db_mainShown() && !keyboard.shiftKeyPress) db_soundOpen();   // DB1200 build: HOME -> SOUND
                                 else if ((!instKeyUsed) && (!alertFlag) && (page == PAGE_MAIN) && keyboard.shiftKeyPress && ((menu == LAYER_INST_0_MENU) || (menu == LAYER_INST_1_MENU) || (menu == LAYER_INST_2_MENU))) { undo_cancelShiftActions(); page_toggle(PAGE_SAMPLE); }   // DB1200 build: ADD + INST = the Sample page
                                 else
@@ -12191,6 +12195,13 @@ void Controller::preview_play(uint8_t layerNum_) {
 
     // Short fade at the end of the preview window so a cut-off loop doesn't click.
     const float norm = ((mixer.normalize) && (layer.normalize) && (peak > 0.00001f)) ? (1.0f / peak) : 1.0f;
+#ifdef DB1200_BUILD
+    db::scr.pvLayer = layerNum_;   // DB1200 build: SOUND plays it again from the buffer when its pad is tapped
+    db::scr.pvInst = layer.instSelected;
+    db::scr.pvSample = layer.sampleSelected;
+    db::scr.pvCount = outCount;
+    db::scr.pvNorm = norm;
+#endif
     BeatPlayData b;
     memset(&b, 0x00, sizeof(BeatPlayData));
     b.active = true;

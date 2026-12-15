@@ -786,6 +786,10 @@ class Controller {
     void db_soundOpen();                                                // INST on HOME: for the last pad played
     bool db_soundKey(uint8_t key_);
     void db_soundPad(uint8_t l_);
+    void db_soundSwitch(uint8_t l_);                                    // INST + pad on SOUND: assign that pad (each keeps the sound it's trying)
+    void db_soundTry(uint8_t l_);                                       // play the sound being tried on the pad (from the preview buffer when it has it)
+    void db_soundClose();                                               // INST on SOUND: back HOME, tried sounds let go
+    void db_previewAgain(uint8_t l_);
     void db_resetGraph(uint8_t l_);                                     // resetLayerInstGraphCache, in Controller.cpp's copy                                       // a pad: assign that one instead (and hear it)
     void db_drawSound();
     void db_drawSoundPanel(bool full_);

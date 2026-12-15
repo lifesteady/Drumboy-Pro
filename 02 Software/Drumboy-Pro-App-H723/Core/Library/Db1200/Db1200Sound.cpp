@@ -7,7 +7,9 @@
 //   - middle  FOLDER and SOUND lists on green glass. LEFT / RIGHT (or the INST knob) picks the folder,
 //             UP / DOWN (or the SAMPLE knob) the sound; each move plays it.
 //   - right   what to press: ADD (or CENTER) keeps the sound on the pad, CLEAR goes back to what's on
-//             it, INST goes back HOME. A pad: assign that pad instead (and hear it).
+//             it, INST goes back HOME. The pad you're assigning plays the sound you're trying; other
+//             pads play their own (hear them together). INST + pad assigns that pad; each pad keeps
+//             the sound it's trying until INST takes you HOME.
 //   - bottom  the 10 pads and what's on them now.
 // The bottom knobs are the INST menu's: level, pitch ... of the pad, while you listen.
 #ifdef DB1200_BUILD
@@ -69,6 +71,7 @@ void Controller::db_soundOpen() {
     if (!inInst || (selectedLayerNum != (int8_t)f)) layerInst_select(f);
     lastPadLayer = f;
     scr.keptTick = 0;
+    scr.tryMask = 0;
     browse_open();
 }
 
@@ -100,37 +103,104 @@ bool Controller::db_soundKey(uint8_t key_) {
 }
 
 void Controller::db_soundPad(uint8_t l_) {
-    /// @brief A pad on SOUND: assign that pad now (what you were trying on the last one is let go).
+    /// @brief A pad on SOUND. The pad you're assigning plays the sound you're trying; any other pad
+    /// plays its own sound, so you can hear them together. Nothing moves in the lists.
+    if (selectedLayerNum == (int8_t)l_) { db_soundTry(l_); return; }
+    if ((!liveSilent(l_)) && padPlayable(l_)) layer_playBeat(l_, vel_gain(vel_pad()));
+}
+
+void Controller::db_soundTry(uint8_t l_) {
+    const Layer& L = layerLibrary[l_];
+    const bool same = (L.instSelected == L.instLoaded) && (L.sampleSelected == L.sampleLoaded);
+    if (same) {   // trying what's on it: the pad as it is
+        if ((!liveSilent(l_)) && padPlayable(l_)) layer_playBeat(l_, vel_gain(vel_pad()));
+        return;
+    }
+    previewPending = false;
+    if ((scr.pvCount != 0) && (scr.pvLayer == l_) && (scr.pvInst == L.instSelected) && (scr.pvSample == L.sampleSelected)) db_previewAgain(l_);
+    else preview_play(l_);   // (reads it from the card the first time)
+}
+
+void Controller::db_previewAgain(uint8_t l_) {
+    /// @brief The preview buffer still holds this pad's tried sound: play it again now (as preview_play starts it).
+    const Layer& layer = layerLibrary[l_];
+    const uint32_t outCount = scr.pvCount;
+    if ((outCount < 200) || perfBusy || keyboard.fillKeyPress) return;
+    BeatPlayData b;
+    memset(&b, 0x00, sizeof(BeatPlayData));
+    b.active = true;
+    b.ramAddress = RAM_PREVIEW_ADDRESS;
+    b.volumeMultiplier = kLayerVolumeCoef * kNumberDataLibrary[layer.level].powMultiplier * scr.pvNorm * mixer.masterVolumeFloat * vel_gain(vel_pad());
+    b.resolutionCoef = kLayerResolutionDataLibrary[kMaxLayerResolution].data;
+    b.counterMax = outCount;
+    b.counterEnd = outCount;
+    b.fadeFlag = true;
+    b.counterFadeStart = (outCount >= kPreviewMaxSamples) ? (outCount - 2000) : (outCount - 50);
+    b.increment = 1.0f;
+    b.mixerInMode = layer.mixerInMode;
+    LayerPlayData& lD = layerPlayData[l_];
+    const uint32_t primask = __get_PRIMASK();
+    __disable_irq();
+    lD.tempBeatTimingFlag = false;
+    if (lD.activeBeatPlayData.active) {
+        memcpy(&lD.tempBeatPlayData, &b, sizeof(BeatPlayData));
+        lD.activeBeatPlayData.fadeAction = true;
+        lD.activeBeatPlayData.counterFade = 0;
+        lD.activeBeatPlayData.newBeatFlag = true;
+    } else {
+        memcpy(&lD.activeBeatPlayData, &b, sizeof(BeatPlayData));
+    }
+    __set_PRIMASK(primask);
+    scr.hits[l_]++;   // its character hops
+    scr.hitLevel[l_] = 200;
+}
+
+void Controller::db_soundSwitch(uint8_t l_) {
+    /// @brief INST + pad on SOUND: assign that pad now. The pad you leave keeps the sound it is trying
+    /// (until INST takes you HOME), so coming back finds the lists where you were.
     lastPadLayer = l_;
-    if (selectedLayerNum != (int8_t)l_) {
-        if ((selectedLayerNum >= 0) && (selectedLayerNum < kLayerLibrarySize)) {
-            const uint8_t o = (uint8_t)selectedLayerNum;
-            layerInst_setInstSelected(o, layerLibrary[o].instLoaded);
-            layerInst_setSampleSelected(o, layerLibrary[o].sampleLoaded);
-            db_resetGraph(o);   // (its cache lives in Controller.cpp)
-        }
-        Layer& layer = layerLibrary[l_];   // as layerInst_select does, without leaving the page
+    if (selectedLayerNum == (int8_t)l_) return;
+    if ((selectedLayerNum >= 0) && (selectedLayerNum < kLayerLibrarySize)) {
+        const uint8_t o = (uint8_t)selectedLayerNum;
+        const Layer& O = layerLibrary[o];
+        if ((O.instSelected != O.instLoaded) || (O.sampleSelected != O.sampleLoaded)) scr.tryMask |= (uint16_t)(1u << o);
+        else scr.tryMask &= (uint16_t)~(1u << o);
+        db_resetGraph(o);   // (its cache lives in Controller.cpp)
+    }
+    Layer& layer = layerLibrary[l_];
+    if (!(scr.tryMask & (1u << l_))) {   // as layerInst_select does, without leaving the page
         layer.instSelected = layer.instLoaded;
         layer.sampleSelected = layer.sampleLoaded;
         layer.instSelectedData = layer.instLoadedData;
         layer.sampleSelectedData = layer.sampleLoadedData;
         layer.wavSelectedData = layer.wavLoadedData;
-        selectedLayerNum = (int8_t)l_;
-        if ((menu != LAYER_INST_0_MENU) && (menu != LAYER_INST_1_MENU) && (menu != LAYER_INST_2_MENU)) menu = LAYER_INST_0_MENU;
-        page_restoreInstMenu();   // (caught: the knob boxes now show this pad's)
-        encoder_update();
-        ledLayerPlayMode = false;
-        ledLayerSelectFlag = true;
-        ledLayerSelectData = 0x01 << selectedLayerNum;
-        browseInstTop = 0xFFFF;
-        browseSmpTop = 0xFFFF;
-        browseListInst = -2;
-        memset(browseDrawn, 0xFF, sizeof(browseDrawn));
-        scr.keptTick = 0;
-        scr.panelKey = 0;
-        page_markDirty(PAGE_BROWSE);
     }
-    if ((!liveSilent(l_)) && padPlayable(l_)) layer_playBeat(l_, 1.0f);
+    scr.tryMask &= (uint16_t)~(1u << l_);
+    selectedLayerNum = (int8_t)l_;
+    if ((menu != LAYER_INST_0_MENU) && (menu != LAYER_INST_1_MENU) && (menu != LAYER_INST_2_MENU)) menu = LAYER_INST_0_MENU;
+    page_restoreInstMenu();   // (caught: the knob boxes now show this pad's)
+    encoder_update();
+    ledLayerPlayMode = false;
+    ledLayerSelectFlag = true;
+    ledLayerSelectData = 0x01 << selectedLayerNum;
+    browseInstTop = 0xFFFF;
+    browseSmpTop = 0xFFFF;
+    browseListInst = -2;
+    memset(browseDrawn, 0xFF, sizeof(browseDrawn));
+    scr.keptTick = 0;
+    scr.panelKey = 0;
+    page_markDirty(PAGE_BROWSE);
+}
+
+void Controller::db_soundClose() {
+    /// @brief INST on SOUND: back HOME. Sounds tried and not kept are let go, on every pad.
+    for (uint8_t o = 0; o < kLayerLibrarySize; o++) {
+        if (!(scr.tryMask & (1u << o)) || (o == (uint8_t)selectedLayerNum)) continue;
+        layerInst_setInstSelected(o, layerLibrary[o].instLoaded);
+        layerInst_setSampleSelected(o, layerLibrary[o].sampleLoaded);
+    }
+    scr.tryMask = 0;
+    browse_close(false);
 }
 
 // ---- drawing --------------------------------------------------------------------------------------
@@ -160,13 +230,16 @@ void Controller::db_drawSound() {
         dots(lcd, "INST", cx, kNextY + 98, 2, 2, kGood, mix(kPanel, kGood, 0.1f), 1);
         text(lcd, "BACK HOME", cx, kNextY + 116, FONT_07x09, kText, kPanel, CENTER);
         fillRRect(lcd, kTabRX, kTipY, kTabW, kTipH, 6, kPanel);
-        text(lcd, "TAP A PAD", cx, kTipY + 10, FONT_07x09, kLabel, kPanel, CENTER);
-        text(lcd, "TO PICK FOR", cx, kTipY + 24, FONT_07x09, kLabel, kPanel, CENTER);
-        text(lcd, "ANOTHER PAD", cx, kTipY + 38, FONT_07x09, kLabel, kPanel, CENTER);
-        text(lcd, "ARROWS OR", cx, kTipY + 70, FONT_07x09, kDim, kPanel, CENTER);
-        text(lcd, "KNOBS 1-2", cx, kTipY + 84, FONT_07x09, kDim, kPanel, CENTER);
-        text(lcd, "PLAY EACH", cx, kTipY + 98, FONT_07x09, kDim, kPanel, CENTER);
+        text(lcd, "PADS PLAY:", cx, kTipY + 10, FONT_07x09, kLabel, kPanel, CENTER);
+        text(lcd, "THIS ONE THE", cx, kTipY + 24, FONT_07x09, kLabel, kPanel, CENTER);
+        text(lcd, "SOUND TRIED", cx, kTipY + 38, FONT_07x09, kLabel, kPanel, CENTER);
+        text(lcd, "INST + PAD", cx, kTipY + 54, FONT_07x09, kHot, kPanel, CENTER);
+        text(lcd, "ASSIGNS THAT PAD", cx, kTipY + 66, FONT_05x07, kDim, kPanel, CENTER);
+        text(lcd, "ARROWS OR", cx, kTipY + 84, FONT_07x09, kDim, kPanel, CENTER);
+        text(lcd, "KNOBS 1-2", cx, kTipY + 98, FONT_07x09, kDim, kPanel, CENTER);
+        text(lcd, "PLAY EACH", cx, kTipY + 112, FONT_07x09, kDim, kPanel, CENTER);
     }
+    if (perfBusy) scr.pvCount = 0;   // PERFORM took the preview buffer
     if (full || (now - scr.meterTick >= 33)) {
         scr.meterTick = now;
         db_stepMeters();
