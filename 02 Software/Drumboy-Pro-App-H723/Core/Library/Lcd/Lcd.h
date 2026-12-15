@@ -165,6 +165,25 @@ class Lcd {
     void drawColumn(uint16_t x, uint16_t y, uint16_t h, const RGB16Color* colors);   // custom: one column of ready-made pixels
     uint16_t getFontHeight() const { return fontHeight; }
 
+#ifdef DB1200_BUILD
+    /* DB1200 build: the knob modules (Db1200/Db1200Glass.cpp) ---- */
+    // Each knob slot is a module: a dark body, a numbered dot in the knob's colour and a green
+    // LCD readout. Anything the menus draw there is recoloured to match, black fills repaint
+    // the module, and the value text becomes dot-matrix on the glass.
+    enum DbKind : uint8_t { DB_DRAW = 0, DB_FILL_BACK = 1, DB_FILL_FORE = 2 };
+    struct DbGuard {
+        Lcd& l;
+        RGB16Color f, b;
+        int32_t x, y, w, h;
+        bool restore, repaint;
+        DbGuard(Lcd& l_, int32_t x_, int32_t y_, int32_t w_, int32_t h_, DbKind kind_);
+        ~DbGuard();
+    };
+    bool dbGlassText(const char text_[], uint16_t n_, uint16_t x_, uint16_t y_);
+    void dbRepaint(int32_t x_, int32_t y_, int32_t w_, int32_t h_);
+    void dbPaintModules();
+#endif
+
     void invertDisplay(bool invert);
     void displayOn();
     void displayOff();

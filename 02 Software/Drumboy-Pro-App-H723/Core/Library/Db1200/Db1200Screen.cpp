@@ -64,10 +64,10 @@ constexpr float kHopMax = 20.0f;                                 // px
 constexpr float kGravity = 1800.0f;                              // px / s^2
 
 // ---- colours
-constexpr RGB16Color kGlass = rgb(150, 178, 64);                // backlit LCD
-constexpr RGB16Color kGlassDot = rgb(140, 167, 58);             // an unlit dot, just visible
-constexpr RGB16Color kInk = rgb(28, 40, 14);                    // a lit dot
-constexpr RGB16Color kBezel = rgb(26, 28, 24);
+constexpr RGB16Color kGlass = db::kGlass;
+constexpr RGB16Color kGlassDot = db::kGlassDot;
+constexpr RGB16Color kInk = db::kGlassInk;
+constexpr RGB16Color kBezel = db::kBody;
 constexpr RGB16Color kCritterColor[db::kPads] = {
     rgb(255, 122, 47), rgb(248, 212, 68), rgb(76, 141, 246), rgb(143, 209, 106), rgb(242, 123, 160),
     rgb(232, 228, 216), rgb(229, 72, 59), rgb(62, 193, 184), rgb(160, 107, 224), rgb(217, 178, 111)};
@@ -117,6 +117,8 @@ inline bool inShape(uint8_t s_, float u_, float v_) {
 }
 
 }  // namespace
+
+uint8_t db::glyphRow(char c_, uint8_t r_) { return ::glyphRow(c_, r_); }
 
 // =============================================================================================
 

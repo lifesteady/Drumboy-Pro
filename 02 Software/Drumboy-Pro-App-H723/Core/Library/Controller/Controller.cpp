@@ -16456,6 +16456,9 @@ void Controller::lcd_drawPage(bool animate_) {
     } else {
         lcd.drawRGB16Image(indexPtr, dataPtr, 64, kImageMenuBX, kImageMenuBY, kImageMenuBWidth, kImageMenuBHeight);
     }
+#ifdef DB1200_BUILD
+    lcd.dbPaintModules();       // DB1200 build: the knob modules (Db1200/Db1200Glass.cpp)
+#endif
     lcd_drawEncoderBankTab();   // custom: the pad bank corner (over the image's KNOB label)
 
     // 5. LAYER LABEL RENDER

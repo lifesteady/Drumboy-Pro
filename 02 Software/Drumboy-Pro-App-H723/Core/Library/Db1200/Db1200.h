@@ -194,6 +194,17 @@ struct Screen {
     uint32_t frameTick, meterTick, rand;
 };
 extern Screen scr;                                           // RAM_D2, set up by db_screenInit
+uint8_t glyphRow(char c_, uint8_t r_);                       // a 5 x 7 character's row r_ (bit 4 = left); \x01-\x03 = play, rec, stop
+
+// The knob modules (Db1200Glass.cpp): colours shared with the screen
+constexpr uint16_t rgb565(uint8_t r_, uint8_t g_, uint8_t b_) { return (uint16_t)(((r_ >> 3) << 11) | ((g_ >> 2) << 5) | (b_ >> 3)); }
+constexpr uint16_t kGlass = rgb565(150, 178, 64);            // backlit LCD
+constexpr uint16_t kGlassDot = rgb565(140, 167, 58);         // an unlit dot
+constexpr uint16_t kGlassInk = rgb565(28, 40, 14);           // a lit dot
+constexpr uint16_t kGlassHot = rgb565(160, 34, 12);          // a lit dot, highlighted (selection, LOCK, ON)
+constexpr uint16_t kGlassDim = rgb565(104, 126, 42);         // a lit dot, greyed out
+constexpr uint16_t kBody = rgb565(26, 28, 24);               // module bodies, the LCD bezel
+constexpr uint16_t kKnobColor[4] = {rgb565(76, 141, 246), rgb565(143, 209, 106), rgb565(232, 228, 216), rgb565(255, 122, 47)};   // one per knob column (TE style)
 
 }  // namespace db
 
