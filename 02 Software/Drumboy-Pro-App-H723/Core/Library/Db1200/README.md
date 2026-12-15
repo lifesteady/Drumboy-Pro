@@ -93,19 +93,32 @@ pads while the segment loops, and each pass adds to it.
 
 ## Display (step 5)
 
-The main screen is the DB1200's own. Code: `Db1200Screen.cpp`.
+HOME (the main screen) and SOUND (sound assign) are the DB1200's own and own the whole display
+(960 x 540): while one is up, everything the stock firmware draws is dropped (`Lcd::dbOwn`), so none
+of the old look shows through. The stock menus still "draw" their knob boxes as always; their texts
+(name, value, unit) are caught (`Lcd::dbText`) and shown in the DB1200's knob boxes, so every
+menu's knobs read right. Any other page gives the display back and the stock screen is drawn whole.
+Code: `Db1200Frame.cpp` (owning the display, the frame), `Db1200Screen.cpp` (HOME),
+`Db1200Sound.cpp` (SOUND), `Db1200Draw.h` (shared drawing). Mock-ups: `doc/db1200-home.png`,
+`doc/db1200-sound.png`.
 
-- **LCD.** Two lines of 20 characters on a backlit-green dot-matrix panel, like the SP's display.
-  Line 1: transport (play / record / stop), the segment (SNG in song mode), BAR.BEAT / bars in the
-  segment, tempo. Line 2: the last pad you played, its name, DECAY and output channel.
-- **Beside it:** SWING, AUTO-CORRECT, what the REPT key does (TAP or REPEAT) and the time signature.
-- **Meters.** An LED ladder per pad (its level after the output filter, 3 dB a segment, peak hold)
-  and the output, L and R. A muted pad's meter is dimmed. Under each: pad number (the last one
-  played lights up) and name, in the pad bank's colour.
-- **The strip.** Each pad has a little character under its meter. It hops when the pad plays
-  (higher for a harder hit), squashes when it lands and blinks now and then; a muted pad's character
-  sleeps. Over the output meter a ball bounces on every beat, and the ruler under the ground lights
-  the sixteenth of the bar the playhead is on.
+- **Frame.** Status line (DB1200, the focused pad, segment and transport, project, CPU). The eight
+  knob boxes under the real knobs: number in the knob's colour, name, value on green glass; the
+  box of the knob you just turned lights up. Tabs: PAGE (HOME / SOUND and whose knobs these are),
+  SEGMENT, BANK (in the bank's colour), PAD (the focused pad).
+- **HOME.** A 2 x 20 dot-matrix LCD (line 1: transport, segment, BAR.BEAT / bars, tempo; line 2:
+  the last pad you played, its name, DECAY and output channel). Left of it what the REPT key does
+  (TAP / RPT), right of it NEXT: INST picks sounds. A column per pad in its character's colour: an
+  LED meter (after the output filter, 3 dB an LED, peak hold) with the pad's character standing in
+  front of it. It hops when the pad plays, squashes when it lands, blinks; a muted pad's sleeps.
+  Under the pads, an LED per sixteenth of the bar, the playhead's lit.
+- **SOUND.** INST on HOME opens it for the last pad you played. Left: that pad, its character in
+  front of an LED meter, the sound ON the pad and the one you're TRYING. FOLDER and SOUND lists:
+  LEFT / RIGHT (or the INST knob) picks the folder, UP / DOWN (or the SAMPLE knob) the sound, and
+  each move plays it. ADD or CENTER keeps it on the pad (you stay), CLEAR goes back to what's on the
+  pad, INST goes back HOME. Tap a pad to assign that one instead (it plays). Along the bottom: the
+  10 pads and what's on them.
+- **ADD + INST** (in an INST menu) opens the Sample page.
 
-**ADD + FILL** on the main screen steps through: DB1200 screen, lanes (grid), lanes (decay), back to
-the DB1200 screen. The HITS menu always shows the lanes, since you edit hits on them.
+**ADD + FILL** on the main screen steps through: DB1200 HOME, lanes (grid), lanes (decay), back to
+HOME. The HITS menu always shows the lanes, since you edit hits on them.
