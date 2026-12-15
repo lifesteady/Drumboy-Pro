@@ -123,7 +123,7 @@ Code: `Db1200Frame.cpp` (owning the display, the frame), `Db1200Screen.cpp` (HOM
 - **INST.** INST + pad opens the pad's page (it is the stock SP page, drawn the DB1200 way). Left:
   the pad (character, LED meter, its sound and folder). THE SLICE: the whole sound as a strip, the
   part that plays lit (the chop, then START / END inside it), a playhead while it plays, and how
-  long it plays with PITCH and 45 RPM counted. Cards: PITCH (a dial of semitones and the speed),
+  long it plays with PITCH counted. Cards: PITCH (a dial of semitones and the speed),
   DECAY (the fall to silence), CHANNEL (the SP output filter), SPEED (33 / 45 RPM, play direction).
   Knobs 1 FOLDER, 2 SOUND, 3 CHANNEL, 4 SPEED on both rows; knobs 5-8 are VOICE (LEVEL, PITCH, PLAY,
   DECAY) or SLICE (START, END, TIMING, CHANCE): INST + the pad again flips the row. The main

@@ -793,6 +793,16 @@ class Controller {
     void db_resetGraph(uint8_t l_);                                     // resetLayerInstGraphCache, in Controller.cpp's copy                                       // a pad: assign that one instead (and hear it)
     void db_drawSound();
     void db_drawSoundPanel(bool full_, bool inst_ = false);         // (inst_: the INST page's)
+    void db_tuneInit();                                                 // PITCH: semitones + cents (Db1200Tune.cpp)
+    int16_t db_cents(uint8_t l_) const;
+    void db_tuneSet(uint8_t l_, int16_t cents_);
+    void db_tuneStep(uint8_t l_, int8_t dir_, bool fine_);
+    void db_tuneReset(uint8_t l_);
+    void db_pitchLoad(uint8_t l_, uint8_t raw_);
+    uint8_t db_pitchConvert(uint8_t raw_) const;
+    void db_tuneEncode(uint8_t* d_);
+    void db_tuneDecode(const uint8_t* d_, bool ext_);
+    void db_drawPitch(uint8_t l_);
     void db_drawInst();                                                 // INST: a pad's own page (the SP page, Db1200Inst.cpp)
     void db_drawInstSlice(bool full_);
     void db_drawInstCard(uint8_t i_, bool full_);

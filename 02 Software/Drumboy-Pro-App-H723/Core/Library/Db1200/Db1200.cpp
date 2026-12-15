@@ -125,6 +125,7 @@ void Controller::processVoiceDb(uint8_t i, LayerPlayData& lD, float* out_) {
             pitch *= kLayerPitchDataLibrary[now].data / kLayerPitchDataLibrary[v.pitchAtHit].data;
         }
     }
+    if (i < 2 * kLayerLibrarySize) pitch *= db::tune.ratio[i % kLayerLibrarySize];   // the drum's fine tune (cents), live
     if (!(pitch >= db::kPitchMin)) pitch = db::kPitchMin;
     if (pitch > db::kPitchMax) pitch = db::kPitchMax;
     const float step = db::kTicksPerOut * pitch * (v.rpm45 ? (1.0f / db::kRpm45) : 1.0f);   // ...at a slower clock: same pitch                     // the voice's clock: 26.04 kHz x pitch

@@ -221,6 +221,28 @@ struct Screen {
 };
 extern Screen scr;                                           // RAM_D2, set up by db_screenInit
 
+// PITCH: the knob moves whole semitones, -24 .. +12 (steps 26 .. 62, 50 = 0: Db1200Pitch.h). ADD +
+// PITCH fine-tunes the drum by a cent a click and carries into the next semitone (Db1200Tune.cpp).
+// The fine tune is the drum's (not each bank's), saved where the main firmware keeps VINYL SIM
+// (there are no effects here): 10 bytes from kExtVinyl, then kTuneFileMark at kExtVinyl + 11.
+// Files without the mark have the older PITCH steps; they are turned into semitones + cents on load.
+constexpr uint8_t kSemiZero = 50;
+constexpr uint8_t kTuneFileMark = 0x7E;
+struct Tune {
+    int8_t fine[kPads];                                      // cents, -50 .. +49
+    float ratio[kPads];                                      // 2^(fine / 1200), for the engine
+    uint8_t fmt;                                             // the file being loaded: 0 main firmware's steps, 1 older DB1200 steps, 2 semitones
+};
+extern Tune tune;                                            // RAM_D2, set up by db_tuneInit
+
+static inline int16_t oldCents(uint8_t raw_, uint8_t fmt_) {
+    /// @brief An older file's PITCH step in cents: main firmware 0.24 semitone a step down, older
+    /// DB1200 0.48; both 0.12 up.
+    const int16_t d = (int16_t)raw_ - 50;
+    if (d >= 0) return (int16_t)(d * 12);
+    return (int16_t)(d * ((fmt_ == 1) ? 48 : 24));
+}
+
 }  // namespace db
 
 #endif  // DB1200_BUILD

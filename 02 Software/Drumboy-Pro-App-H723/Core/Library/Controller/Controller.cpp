@@ -468,6 +468,7 @@ void Controller::initialize() {
     bank_initAll();                  // custom: pad banks B-D empty
 #ifdef DB1200_BUILD
     db_seqInit();                    // DB1200 build: segment lengths, TAP / REPEAT (RAM_D2)
+    db_tuneInit();                   // DB1200 build: the drums' fine tune (RAM_D2)
     db_screenInit();                 // DB1200 build: the display's state (RAM_D2)
 #endif
     verbPlus.setup((float*)RAM_VERB_FAST_ADDRESS, (float*)RAM_VERB_ADDRESS);
@@ -4812,6 +4813,10 @@ void Controller::encoder_incValue(uint8_t encoderNum_) {
             break;
 
         case ENC_INST_0_PITCH:
+#ifdef DB1200_BUILD
+            if (keyboard.shiftKeyPress && !keyboard.lfoKeyPress) { db_tuneStep((uint8_t)selectedLayerNum, 1, true); break; }   // DB1200 build: ADD + PITCH = fine tune (cents)
+            if (!keyboard.lfoKeyPress) { db_tuneStep((uint8_t)selectedLayerNum, 1, false); break; }                          // a semitone, the cents stay
+#endif
             if (keyboard.shiftKeyPress || keyboard.lfoKeyPress) {  // custom: hold LFO + turn = assign LFO
                 (layerLibrary[selectedLayerNum].lfoPitch < kMaxLfo) ? layerInst_setLfoPitch(selectedLayerNum, layerLibrary[selectedLayerNum].lfoPitch + 1) : layerInst_setLfoPitch(selectedLayerNum, kMinLfo);
                 layerInst_lfoGesture(selectedLayerNum, layerLibrary[selectedLayerNum].lfoPitch);
@@ -5486,6 +5491,10 @@ void Controller::encoder_decValue(uint8_t encoderNum_) {
             break;
 
         case ENC_INST_0_PITCH:
+#ifdef DB1200_BUILD
+            if (keyboard.shiftKeyPress && !keyboard.lfoKeyPress) { db_tuneStep((uint8_t)selectedLayerNum, -1, true); break; }   // DB1200 build: ADD + PITCH = fine tune (cents)
+            if (!keyboard.lfoKeyPress) { db_tuneStep((uint8_t)selectedLayerNum, -1, false); break; }                          // a semitone, the cents stay
+#endif
             if (keyboard.shiftKeyPress || keyboard.lfoKeyPress) {  // custom: hold LFO + turn = assign LFO
                 (layerLibrary[selectedLayerNum].lfoPitch > kMinLfo) ? layerInst_setLfoPitch(selectedLayerNum, layerLibrary[selectedLayerNum].lfoPitch - 1) : layerInst_setLfoPitch(selectedLayerNum, kMaxLfo);
                 layerInst_lfoGesture(selectedLayerNum, layerLibrary[selectedLayerNum].lfoPitch);
@@ -14189,7 +14198,11 @@ SdResult Controller::sd_loadFile(uint8_t fileNum_) {
                     for (uint8_t i = 0; i < kLayerLibrarySize; i++) {
                         uint16_t offset = 240 + (i * 25);
                         layerInst_setLevel(i, data[offset + 0]);
+#ifdef DB1200_BUILD
+                        db_pitchLoad(i, data[offset + 1]);   // DB1200 build: semitones + cents (older files converted)
+#else
                         layerInst_setPitch(i, data[offset + 1]);
+#endif
                         layerInst_setDirection(i, data[offset + 2]);
                         layerInst_setResolution(i, data[offset + 3]);
                         layerInst_setStart(i, data[offset + 4]);
@@ -14712,6 +14725,9 @@ void Controller::ext_encode(uint8_t* d_, bool project_) {
         const uint8_t vals[6] = {vv.aNoise, vv.bCrackle, vv.cWow, vv.dAge, vv.eDry, vv.fWet};
         for (uint8_t k = 0; k < 6; k++) d_[extAddr(kExtVinyl + i * 6 + k)] = vals[k];
     }
+#ifdef DB1200_BUILD
+    db_tuneEncode(d_);   // DB1200 build: the fine tune where VINYL SIM was (no effects here)
+#endif
     d_[extAddr(kExtMetro)] = kMetroRouteFileMark | ((uint8_t)metronome.mixerInMode & 0x0F);
     if (project_) {
         d_[extAddr(kExtSong)] = (uint8_t)((songCount & 0x3F) | (songLoop ? 0x40 : 0) | (songMode ? 0x80 : 0));
@@ -14738,6 +14754,9 @@ void Controller::ext_encode(uint8_t* d_, bool project_) {
 
 void Controller::ext_decodeVinyl(const uint8_t* d_) {
     /// @brief Custom: VINYL SIM settings from the extension area.
+#ifdef DB1200_BUILD
+    if (d_[extAddr(kExtVinyl + 11)] == db::kTuneFileMark) return;   // DB1200 build: these bytes are the fine tune
+#endif
     for (uint8_t i = 0; i < kEffectLibrarySize; i++)
         for (uint8_t k = 0; k < 6; k++) vinyl_set(i, k, d_[extAddr(kExtVinyl + i * 6 + k)]);
 }
@@ -14747,6 +14766,7 @@ void Controller::ext_decode(const uint8_t* d_, bool project_) {
     /// settings and keep what the older places gave for the rest.
 #ifdef DB1200_BUILD
     if (project_) db_seqDecode(d_);   // DB1200 build: the segment lengths
+    db_tuneDecode(d_, d_[extAddr(0)] == kExtFileMark);   // DB1200 build: which PITCH steps the file has, and the cents
 #endif
     if (d_[extAddr(0)] != kExtFileMark) {
         for (uint8_t l = 0; l < kLayerLibrarySize; l++) { layerLibrary[l].spFilter = kSpFilterDefault; layerLibrary[l].spSweep = kSpSweepDefault; layerLibrary[l].poly = false; }
@@ -15287,7 +15307,11 @@ SdResult Controller::sd_loadDrumkit(uint8_t kitNum_) {
                     for (uint8_t i = 0; i < kLayerLibrarySize; i++) {
                         uint16_t offset = 240 + (i * 25);
                         layerInst_setLevel(i, data[offset + 0]);
+#ifdef DB1200_BUILD
+                        db_pitchLoad(i, data[offset + 1]);   // DB1200 build: semitones + cents (older files converted)
+#else
                         layerInst_setPitch(i, data[offset + 1]);
+#endif
                         layerInst_setDirection(i, data[offset + 2]);
                         layerInst_setResolution(i, data[offset + 3]);
                         layerInst_setStart(i, data[offset + 4]);
@@ -20828,7 +20852,11 @@ void Controller::lcd_drawLayerInst_PitchData(uint8_t layerNum_) {
     // 2. PITCH VALUE DRAW
     // Draw pitch value text.
     lcd_setMenuDataState(WHITE);
+#ifdef DB1200_BUILD
+    db_drawPitch(layerNum_);   // DB1200 build: semitones and cents
+#else
     lcd.drawText(kLayerPitchDataLibrary[layerLibrary[layerNum_].pitch].nameLongR, kMenuDataTextSize, kMenuDataX[5], kMenuDataY[5]);
+#endif
 
     // 3. LFO LABEL DRAW
     // Draw assigned LFO short label.
@@ -30850,6 +30878,9 @@ void Controller::bank_loadSidecar(bool kit_, uint8_t num_) {
             if (bank_loadByName(l, inst, smp)) {
                 Layer& L = layerLibrary[l];
                 L.level = r[65]; L.pitch = r[66]; L.direction = r[67]; L.resolution = r[68];
+#ifdef DB1200_BUILD
+                L.pitch = db_pitchConvert(r[66]);   // DB1200 build: whole semitones (older files converted)
+#endif
                 L.start = r[69]; L.end = r[70]; L.normalize = r[71];
                 L.envAttack = (uint16_t)(r[72] * 10 + (r[32] & 0x0F)); L.envHold = (uint16_t)(r[73] * 10 + (r[32] >> 4)); L.envDecay = (uint16_t)(r[74] * 10 + (r[64] & 0x0F));
                 if (L.envAttack > kEnvFull) L.envAttack = kEnvFull;
@@ -31030,7 +31061,11 @@ void Controller::layer_playBeat(uint8_t layerNum_, float fillVolMultiplier_) {
                         Lfo& lfo = lfoLibrary[(layer.lfoPitch - 1)];
                         float lfoData = lfo.value();
                         float lfoDepth = kNumberDataLibrary[lfo.depth].stdMultiplier;
+#ifdef DB1200_BUILD
+                        nPitch = layer.pitch + round(25 * (lfoData - 0.5) * lfoDepth);   // DB1200 build: steps are semitones (up to +-12)
+#else
                         nPitch = layer.pitch + round(100 * (lfoData - 0.5) * lfoDepth);
+#endif
                         nPitch = clamp(nPitch, (int16_t)kMinLayerPitch, (int16_t)kMaxLayerPitch);
                     } else {
                         nPitch = layer.pitch;
@@ -31381,6 +31416,9 @@ void Controller::layerInst_reset(uint8_t layerNum_) {
     layerInst_setSampleLoaded(layerNum_);
     layerInst_setLevel(layerNum_, kInitialLayerLevel);
     layerInst_setPitch(layerNum_, kInitialLayerPitch);
+#ifdef DB1200_BUILD
+    db_tuneReset(layerNum_);
+#endif
     layerInst_setDirection(layerNum_, kInitialLayerDirection);
     layerInst_setResolution(layerNum_, kInitialLayerResolution);
     layerInst_setStart(layerNum_, kInitialLayerStart);
@@ -31505,6 +31543,10 @@ void Controller::layerInst_menuUp() {
         case 5:
             switch (menu) {
                 case LAYER_INST_0_MENU:
+#ifdef DB1200_BUILD
+                    db_tuneStep((uint8_t)selectedLayerNum, 1, keyboard.shiftKeyPress);   // DB1200 build: a semitone, or with ADD a cent
+                    break;
+#endif
                     if (keyboard.shiftKeyPress) {
                         (layer.lfoPitch < kMaxLfo) ? layerInst_setLfoPitch(selectedLayerNum, layer.lfoPitch + 1) : layerInst_setLfoPitch(selectedLayerNum, kMinLfo);
                     } else if (layer.pitch < kMaxLayerPitch)
@@ -31620,6 +31662,10 @@ void Controller::layerInst_menuDown() {
         case 5:
             switch (menu) {
                 case LAYER_INST_0_MENU:
+#ifdef DB1200_BUILD
+                    db_tuneStep((uint8_t)selectedLayerNum, -1, keyboard.shiftKeyPress);   // DB1200 build: a semitone, or with ADD a cent
+                    break;
+#endif
                     if (keyboard.shiftKeyPress) {
                         (layer.lfoPitch > kMinLfo) ? layerInst_setLfoPitch(selectedLayerNum, layer.lfoPitch - 1) : layerInst_setLfoPitch(selectedLayerNum, kMaxLfo);
                     } else if (layer.pitch > kMinLayerPitch)

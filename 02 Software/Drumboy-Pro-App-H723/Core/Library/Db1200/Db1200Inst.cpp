@@ -4,7 +4,7 @@
 // Inside the frame (Db1200Frame.cpp):
 //   - left    the pad: its character over its LED meter, the sound and its folder (as on SOUND)
 //   - top     THE SLICE: the whole sound as a strip, the part that plays lit, a playhead while it
-//             plays, where it starts and ends and how long it plays (PITCH and 45 RPM counted)
+//             plays, where it starts and ends and how long it plays (PITCH and its cents counted)
 //   - cards   PITCH (a dial of semitones), DECAY (the fall to silence), CHANNEL (the SP output
 //             filter), SPEED (33 / 45 RPM and the play direction)
 //   - right   which row knobs 5-8 are on (VOICE / SLICE: INST + the pad again flips it), and NEXT
@@ -28,7 +28,6 @@ constexpr int16_t kSlots = kTrackW / kSlot;
 constexpr int16_t kCardX0 = 232, kCardPitch = 151, kCardY = 224, kCardW = 143, kCardH = 172;
 constexpr int16_t kRowsY = kMidY, kRowsH = 184, kNextY = 296, kNextH = 100;
 constexpr float kSrcRate = 44100.0f;
-constexpr float kRpmSpeed = 33.3333f / 45.0f;                  // 45 RPM: plays this much slower
 
 inline int16_t cardX(uint8_t i_) { return kCardX0 + i_ * kCardPitch; }
 
@@ -41,12 +40,6 @@ void centred(char* o_, size_t n_, const char* s_, uint8_t w_) {
     memset(o_, ' ', w_);
     memcpy(o_ + left, s_, len);
     o_[w_] = 0;
-}
-
-int16_t semis100(uint8_t pitch_) {
-    /// @brief PITCH in hundredths of a semitone (Db1200Pitch.h: 0.48 a step below 50, 0.12 above).
-    const int16_t d = (int16_t)pitch_ - 50;
-    return (d < 0) ? (int16_t)(d * 48) : (int16_t)(d * 12);
 }
 
 void secs(char* o_, size_t n_, uint32_t ms_) {
@@ -146,7 +139,7 @@ void Controller::db_drawInstSlice(bool full_) {
     };
 
     uint32_t key = fnv(fnv(fnv(fnv(kFnv0, l + 1), w.size), w.a), w.e);
-    key = fnv(fnv(fnv(key, L.pitch), L.rpm45), menu);
+    key = fnv(fnv(key, (uint32_t)(db_cents(l) + 5000)), menu);
     if (full_ || (key != scr.sliceKey)) {
         const bool whole = full_ || (scr.sliceKey == 0);
         scr.sliceKey = key;
@@ -157,10 +150,10 @@ void Controller::db_drawInstSlice(bool full_) {
         }
         for (int16_t k = 0; k < kSlots; k++) slot(k, k == ph);
         scr.playSlot = ph;
-        // how long it plays (PITCH and 45 RPM count), where it starts and ends
+        // how long it plays (PITCH and its cents count), where it starts and ends
         char t[32], v[16], c[32];
         if (w.size) {
-            const float ratio = exp2f((float)semis100(L.pitch) * (1.0f / 1200.0f)) * (L.rpm45 ? kRpmSpeed : 1.0f);
+            const float ratio = exp2f((float)db_cents(l) * (1.0f / 1200.0f));   // (45 RPM: the same pitch, so the same length)
             secs(v, sizeof(v), (uint32_t)((float)(w.e - w.a) * 1000.0f / (kSrcRate * ratio) + 0.5f));
             snprintf(t, sizeof(t), "%cPLAYS %s", kGlyphPlay, v);
         } else snprintf(t, sizeof(t), "NO SOUND");
@@ -201,7 +194,7 @@ void Controller::db_drawInstCard(uint8_t i_, bool full_) {
     const uint8_t dir = (L.direction < 4) ? L.direction : 0;
     uint32_t key = fnv(kFnv0, i_ + 1);
     switch (i_) {
-        case 0: key = fnv(key, L.pitch); break;
+        case 0: key = fnv(key, (uint32_t)(db_cents(l) + 5000)); break;
         case 1: key = fnv(key, dec); break;
         case 2: key = fnv(key, ch); break;
         default: key = fnv(fnv(key, L.rpm45), dir); break;
@@ -218,7 +211,7 @@ void Controller::db_drawInstCard(uint8_t i_, bool full_) {
     char t[40];
     switch (i_) {
         case 0: {   // PITCH: a dial of semitones, -24 .. +12 (the needle), and the speed it plays at
-            const int16_t st = semis100(L.pitch);
+            const int16_t st = db_cents(l);
             const int16_t dcx = cx, dcy = y + 88;
             lcd.setForeColor(kPanel);
             lcd.fillRect(x + 6, y + 28, kCardW - 12, 82);
