@@ -760,6 +760,18 @@ class Controller {
     uint8_t db_quantStep(uint8_t q_, bool up_) const;
     void db_tapToggle();
     void db_tapHit();
+    // DB1200 build, step 5: the display (Db1200/Db1200Screen.cpp)
+    void db_screenInit();
+    bool db_mainShown() const;                                          // the page shows the DB1200 screen (not the lanes)
+    void db_mainCycle();                                                // ADD + FILL on the main screen
+    void db_drawMain();
+    void db_drawLcd(bool full_);
+    void db_drawInfo(bool full_);
+    void db_drawMeters(bool full_);
+    void db_drawStrip(bool full_);
+    void db_drawCritter(uint8_t l_, uint32_t now_, bool full_);
+    void db_drawBall(bool full_);
+    void db_drawRuler(bool full_);
 #endif
     void vinyl_set(uint8_t effect_, uint8_t k_, uint8_t v_);
     void ext_encode(uint8_t* d_, bool project_);

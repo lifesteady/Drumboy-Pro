@@ -135,6 +135,13 @@ void Controller::processVoiceDb(uint8_t i, LayerPlayData& lD, float* out_) {
         v.tick = 0;
         v.held = 0.0f;
         io.midi.txTriggerNoteOn[i] = true;
+        if (i < db::kPads) {   // step 5: the screen's character for this pad hops (higher for a harder hit)
+            const float mv = (mixer.masterVolumeFloat > 0.01f) ? mixer.masterVolumeFloat : 0.01f;
+            float lv = b.volumeMultiplier / (kLayerVolumeCoef * mv);
+            if (!(lv > 0.0f)) lv = 0.0f;
+            db::scr.hitLevel[i] = (uint8_t)((lv >= 1.0f) ? 255 : (lv * 255.0f));
+            db::scr.hits[i] = (uint8_t)(db::scr.hits[i] + 1);
+        }
     }
     if (loop && (v.tick >= cycle)) v.tick %= cycle;                  // the slice got shorter under the loop
 

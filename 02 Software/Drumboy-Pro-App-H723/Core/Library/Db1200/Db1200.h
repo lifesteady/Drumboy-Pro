@@ -162,6 +162,39 @@ struct Seq {
 };
 extern Seq seq;                                              // RAM_D2 (RAM_D1 is full), set up in Controller::initialize
 
+// Step 5, the display (Db1200Screen.cpp). The main screen becomes the DB1200's own: an SP-style
+// 2 x 20 character LCD, a level meter per pad plus the output, and an animated strip where each
+// pad has a little character that hops when it plays. ADD + FILL steps DB1200 -> lanes (grid) ->
+// lanes (decay) -> DB1200; the HITS menu always shows the lanes (it edits on them).
+constexpr uint8_t kLcdCols = 20;
+constexpr uint8_t kPads = 10;                                // = kLayerLibrarySize (checked in Db1200Screen.cpp)
+constexpr uint8_t kMeterCount = kPads + 2;                  // the pads, then OUT L / R
+
+struct Screen {
+    // written by the audio interrupt, read (and cleared) by the screen
+    volatile float padPeak[kPads];               // each drum after its output filter, since the last read
+    volatile float outPeak[2];                               // the output, after master volume
+    volatile uint8_t hits[kPads];                // counts up on every hit that starts
+    volatile uint8_t hitLevel[kPads];            // the last hit's level, 0..255
+    // the screen's own
+    uint8_t view;                                            // 0 = DB1200 screen, 1 = lanes
+    uint8_t shown;                                           // the DB1200 screen is what is on the page now
+    uint8_t drawn;                                           // its static parts are drawn
+    uint8_t seenHits[kPads];
+    char lcd[2][kLcdCols];                                   // what the LCD shows now
+    uint32_t infoKey, labelKey, rulerKey;
+    int16_t rulerStep;
+    float meterDb[kMeterCount], holdDb[kMeterCount];
+    uint32_t holdTick[kMeterCount];
+    uint8_t meterSeg[kMeterCount], holdSeg[kMeterCount];
+    float hop[kPads], hopV[kPads];   // each character's height above the ground, px and px/s
+    uint32_t landTick[kPads], blinkTick[kPads];
+    uint32_t critterKey[kPads];
+    uint32_t ballKey;
+    uint32_t frameTick, meterTick, rand;
+};
+extern Screen scr;                                           // RAM_D2, set up by db_screenInit
+
 }  // namespace db
 
 #endif  // DB1200_BUILD

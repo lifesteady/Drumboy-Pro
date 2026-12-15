@@ -118,6 +118,14 @@ void Controller::db_outputFilters() {
         if (!(z0 > -8.0f && z0 < 8.0f) || !(z3 > -8.0f && z3 < 8.0f)) z0 = z1 = z2 = z3 = 0.0f;   // never let it run away
         L.z[0] = z0; L.z[1] = z1; L.z[2] = z2; L.z[3] = z3;
     }
+
+    // step 5: each drum's level for its meter on the screen (the screen reads and clears it)
+    for (uint8_t i = 0; i < kLayerLibrarySize; i++) {
+        const float* b = audioLayer[i];
+        float p = 0.0f;
+        for (uint16_t k = 0; k < I2S_BLOCK_SIZE; k++) { const float a = fabsf(b[k]); if (a > p) p = a; }
+        if (p > db::scr.padPeak[i]) db::scr.padPeak[i] = p;
+    }
 }
 
 #endif  // DB1200_BUILD

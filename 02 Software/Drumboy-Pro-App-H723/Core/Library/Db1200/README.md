@@ -90,3 +90,22 @@ SP-1200's ways on top. Code: `Db1200Seq.cpp`.
 
 Tap-in recording itself is as before: press REC (with or without the metronome count-in), play
 pads while the segment loops, and each pass adds to it.
+
+## Display (step 5)
+
+The main screen is the DB1200's own. Code: `Db1200Screen.cpp`.
+
+- **LCD.** Two lines of 20 characters on a backlit-green dot-matrix panel, like the SP's display.
+  Line 1: transport (play / record / stop), the segment (SNG in song mode), BAR.BEAT / bars in the
+  segment, tempo. Line 2: the last pad you played, its name, DECAY and output channel.
+- **Beside it:** SWING, AUTO-CORRECT, what the REPT key does (TAP or REPEAT) and the time signature.
+- **Meters.** An LED ladder per pad (its level after the output filter, 3 dB a segment, peak hold)
+  and the output, L and R. A muted pad's meter is dimmed. Under each: pad number (the last one
+  played lights up) and name, in the pad bank's colour.
+- **The strip.** Each pad has a little character under its meter. It hops when the pad plays
+  (higher for a harder hit), squashes when it lands and blinks now and then; a muted pad's character
+  sleeps. Over the output meter a ball bounces on every beat, and the ruler under the ground lights
+  the sixteenth of the bar the playhead is on.
+
+**ADD + FILL** on the main screen steps through: DB1200 screen, lanes (grid), lanes (decay), back to
+the DB1200 screen. The HITS menu always shows the lanes, since you edit hits on them.

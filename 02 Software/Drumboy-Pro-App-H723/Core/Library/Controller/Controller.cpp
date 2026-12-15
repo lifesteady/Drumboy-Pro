@@ -468,6 +468,7 @@ void Controller::initialize() {
     bank_initAll();                  // custom: pad banks B-D empty
 #ifdef DB1200_BUILD
     db_seqInit();                    // DB1200 build: segment lengths, TAP / REPEAT (RAM_D2)
+    db_screenInit();                 // DB1200 build: the display's state (RAM_D2)
 #endif
     verbPlus.setup((float*)RAM_VERB_FAST_ADDRESS, (float*)RAM_VERB_ADDRESS);
     verbPlus.clear();
@@ -2963,7 +2964,11 @@ void Controller::keyboard_action() {
                                 fillKeyUsed = false;   // custom
                                 perfFillTick = HAL_GetTick();   // custom: PERFORM page after a short hold
                                 if (keyboard.shiftKeyPress && (page == PAGE_MAIN) && !alertFlag) {   // custom: ADD + FILL = grid style
+#ifdef DB1200_BUILD
+                                    db_mainCycle(); fillKeyUsed = true;   // DB1200 build: DB1200 screen -> lanes (grid) -> lanes (decay)
+#else
                                     mainStyle ^= 1; page_markDirty(PAGE_MAIN); fillKeyUsed = true;
+#endif
                                 }
                                 encoderFastMode = true;
                                 break;
@@ -10478,6 +10483,10 @@ void Controller::main_drawStripColumn(uint16_t c) {
 void Controller::page_drawMain() {
     /// @brief Custom main screen. Incremental: full sweep when the layout/window changes, single
     /// lanes when their hits change, two columns when only the playhead moves.
+#ifdef DB1200_BUILD
+    if (db_mainShown()) { db_drawMain(); return; }   // DB1200 build: its own screen (Db1200/Db1200Screen.cpp)
+    if (db::scr.shown) { db::scr.shown = 0; pageFullRedraw = true; }   // back to the lanes: draw them whole
+#endif
     // ---- window: the whole song if it is 2 bars or less, else 2 bars that follow the playhead
     const uint32_t song = songInterval ? songInterval : kMeasureInterval;
     const uint32_t twoBars = (uint32_t)barInterval * 2;
@@ -36186,6 +36195,10 @@ void Controller::processAudioSend(uint32_t* outputBuffer) {
         float absAudioMax_R = fabsf(outR);
         if (absAudioMax_L > audioPeak_L) audioPeak_L = absAudioMax_L;
         if (absAudioMax_R > audioPeak_R) audioPeak_R = absAudioMax_R;
+#ifdef DB1200_BUILD
+        if (absAudioMax_L > db::scr.outPeak[0]) db::scr.outPeak[0] = absAudioMax_L;   // the screen's OUT meter
+        if (absAudioMax_R > db::scr.outPeak[1]) db::scr.outPeak[1] = absAudioMax_R;
+#endif
 
         // Apply soft knee clipping to prevent digital distortion
         outL = softKneeClip(outL);
