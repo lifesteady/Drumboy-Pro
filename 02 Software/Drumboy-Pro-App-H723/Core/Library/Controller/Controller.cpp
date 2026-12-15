@@ -16659,7 +16659,7 @@ void Controller::lcd_clearAlert() {
     // Redraw song lane that can be overlapped by alert box.
 #ifdef DB1200_BUILD
     if (db::scr.own) {   // DB1200 build: HOME / SOUND draw themselves back
-        pageFullRedraw = true;
+        db::scr.full = 1;
         page_draw();
         return;
     }

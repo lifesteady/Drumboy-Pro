@@ -331,7 +331,7 @@ bool Controller::db_drawFrame(uint8_t mode_) {
     const uint32_t mk = fnv(fnv(fnv(fnv(fnv(kFnv0, menu), (uint8_t)selectedLayerNum), (uint8_t)selectedLfoNum), activeEncoderBank), page);
     if (mk != scr.menuKey) { scr.menuKey = mk; scr.refill = 1; }
     if (mode_ != scr.mode) { scr.mode = mode_; scr.full = 1; }
-    if (pageFullRedraw) { pageFullRedraw = false; scr.full = 1; }
+    pageFullRedraw = false;   // (the stock code asks for it a lot; a DB1200 screen redraws only what changed)
     if (scr.refill) { scr.refill = 0; db_refillKnobs(); }
     if (scr.full) {
         lcd.setBackColor(BLACK);
@@ -371,11 +371,8 @@ void Controller::db_drawStatus() {
     const bool all = (scr.statusKey == 0);
     scr.statusKey = key;
     lcd.setBackColor(BLACK);
-    if (all) {
-        lcd.clearRect(0, 0, kLCD_HEIGHT, kStatusH);
-        dots(lcd, "DB1200", 22, 6, 2, 2, kHot, kHot);
-    }
-    lcd.clearRect(98, 0, 840, kStatusH);
+    if (all) dots(lcd, "DB1200", 22, 6, 2, 2, kHot, kHot);
+    // every field is written over in place, at a fixed width (no clearing: no flicker)
     // the focused pad: its character and name
     Bg bg{};
     bg.base = kBg;
@@ -387,23 +384,28 @@ void Controller::db_drawStatus() {
     p.sx = p.sy = 1.0f;
     drawCritter(lcd, p, 102, 122, 2, 22, bg);
     char t[40];
-    snprintf(t, sizeof(t), "%02u %s", (unsigned)(f + 1), name[0] ? name : "EMPTY");
+    snprintf(t, sizeof(t), "%02u %-13.13s", (unsigned)(f + 1), name[0] ? name : "EMPTY");
     text(lcd, t, 128, 6, FONT_10x14, name[0] ? kHot : kDim, kBg, LEFT, 16);
     // segment and transport
-    if (songMode) snprintf(t, sizeof(t), "SONG");
+    if (songMode) snprintf(t, sizeof(t), "SONG ");
     else snprintf(t, sizeof(t), "SEG %u", (unsigned)(activeSongBank + 1));
     text(lcd, t, 330, 6, FONT_10x14, kLabel, kBg);
     const RGB16Color tc = (tr == 2) ? kHot : ((tr == 1) ? kGood : kDim);
+    lcd.setForeColor(kBg);
+    lcd.fillRect(398, 6, 14, 14);
     lcd.setForeColor(tc);
     if (tr == 1) lcd.fillTriangle(400, 8, 400, 18, 409, 13);
     else if (tr == 2) lcd.fillCircle(405, 13, 5);
     else lcd.fillRect(400, 8, 10, 10);
-    text(lcd, (tr == 2) ? "REC" : ((tr == 1) ? "PLAY" : "STOP"), 416, 6, FONT_10x14, tc, kBg);
+    text(lcd, (tr == 2) ? "REC " : ((tr == 1) ? "PLAY" : "STOP"), 416, 6, FONT_10x14, tc, kBg);
     // project
-    if (currentFileNum >= 0) snprintf(t, sizeof(t), "PROJECT FILE_%03d%s", currentFileNum + 1, projectDirty ? " *" : "");
-    else snprintf(t, sizeof(t), "PROJECT NEW%s", projectDirty ? " *" : "");
-    text(lcd, t, 560, 6, FONT_10x14, kLabel, kBg);
-    snprintf(t, sizeof(t), "CPU %u%%", (unsigned)scr.cpuPct);
+    char pr[24];
+    if (currentFileNum >= 0) snprintf(pr, sizeof(pr), "PROJECT FILE_%03d%s", currentFileNum + 1, projectDirty ? " *" : "");
+    else snprintf(pr, sizeof(pr), "PROJECT NEW%s", projectDirty ? " *" : "");
+    snprintf(t, sizeof(t), "%-18.18s", pr);
+    text(lcd, t, 560, 6, FONT_10x14, kLabel, kBg, LEFT, 18);
+    snprintf(pr, sizeof(pr), "CPU %u%%", (unsigned)scr.cpuPct);
+    snprintf(t, sizeof(t), "%8s", pr);
     text(lcd, t, 938, 6, FONT_10x14, (scr.cpuPct > 85) ? kHot : kDim, kBg, RIGHT);
 }
 
@@ -421,8 +423,6 @@ void Controller::db_drawKnob(uint8_t k_) {
     const RGB16Color kc = kKnobColor[k_ & 3];
     const int16_t gx = x + 10, gy = y + 32, gw = kKnobW - 20, gh = 24;
     if (all) {
-        lcd.setBackColor(BLACK);
-        lcd.clearRect(x, y, kKnobW, kKnobH);
         fillRRect(lcd, x, y, kKnobW, kKnobH, 6, kPanel);
     } else {   // just the parts that change
         lcd.setForeColor(kPanel);

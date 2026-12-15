@@ -202,6 +202,7 @@ struct Screen {
     float meterDb[kPads], holdDb[kPads];
     uint32_t holdTick[kPads];
     uint8_t meterSeg[kPads], holdSeg[kPads];
+    uint8_t focusMark[kPads];                                // HOME: how each pad's number was drawn (1 plain, 2 focus)
     float hop[kPads], hopV[kPads];                           // each character's height above the ground, px and px/s
     uint32_t landTick[kPads], blinkTick[kPads];
     uint32_t critterKey[kPads];

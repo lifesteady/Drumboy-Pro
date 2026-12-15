@@ -292,7 +292,7 @@ void Controller::db_drawSoundLists(bool full_) {
         }
         browseInstTop = it;
         memset(browseDrawn, 0xFF, kRows);
-        panel(kFolderX, kFolderW, "FOLDER", "LEFT / RIGHT");
+        if (full_) panel(kFolderX, kFolderW, "FOLDER", "LEFT / RIGHT");   // (scrolling repaints just the rows)
         scroll(kFolderX, kFolderW, it, instLibrarySize);
     }
     if (full_ || (st != browseSmpTop) || (browseListInst != si)) {   // sound names for the visible rows
@@ -304,15 +304,16 @@ void Controller::db_drawSoundLists(bool full_) {
         browseSmpTop = st;
         browseListInst = si;
         memset(browseDrawn + kRows, 0xFF, kRows);
+        if (full_) panel(kSoundX, kSoundW, "", "UP / DOWN");
+        scroll(kSoundX, kSoundW, st, nS);
+    }
+    if (full_ || (scr.sideKey != fnv(fnv(kFnv0, (uint32_t)ss), nS))) {   // the title, with where you are in the folder (written over in place)
+        scr.sideKey = fnv(fnv(kFnv0, (uint32_t)ss), nS);
         if (ss >= 0) snprintf(t, sizeof(t), "SOUND  %u OF %u", (unsigned)(ss + 1), (unsigned)nS);
         else snprintf(t, sizeof(t), "SOUND");
-        panel(kSoundX, kSoundW, t, "UP / DOWN");
-        scroll(kSoundX, kSoundW, st, nS);
-    } else if (ss >= 0) {   // the count in the title
-        snprintf(t, sizeof(t), "SOUND  %u OF %u   ", (unsigned)(ss + 1), (unsigned)nS);
-        lcd.setForeColor(kPanel);
-        lcd.fillRect(kSoundX + 10, kListY + 5, 200, 13);
-        text(lcd, t, kSoundX + 12, kListY + 7, FONT_07x09, kLabel, kPanel);
+        char padT[32];
+        snprintf(padT, sizeof(padT), "%-22.22s", t);
+        text(lcd, padT, kSoundX + 12, kListY + 7, FONT_07x09, kLabel, kPanel, LEFT, 22);
     }
     keyboard_enable();
 
@@ -329,15 +330,20 @@ void Controller::db_drawSoundLists(bool full_) {
             const uint8_t dk = (uint8_t)((nm[0] ? 1 : 0) | (sel ? 2 : 0) | (cur ? 4 : 0) | ((k & 0x1F) << 3));
             uint8_t& dd = browseDrawn[c * kRows + r];
             if (dd == dk) continue;
+            const bool repaint = (dd == 0xFF) || ((dd & 2) != (dk & 2)) || !nm[0];   // the bar comes or goes
             dd = dk;
             const int16_t ry = kListGlassY + 4 + r * kRowH;
-            lcd.setForeColor(kGlass);
-            lcd.fillRect(gx + 2, ry - 1, gw - 4, kRowH - 2);
-            if (!nm[0]) continue;
-            if (sel) fillRRect(lcd, gx + 4, ry, gw - 8, 24, 3, kInk);
-            char row[40];
-            snprintf(row, sizeof(row), "%c%s", cur ? kGlyphPlay : ' ', nm);
-            dots(lcd, row, gx + 6, ry + 5, 2, 2, sel ? kGlass : kInk, sel ? kGlass : kInk, 0, cols);
+            if (repaint) {
+                lcd.setForeColor(kGlass);
+                lcd.fillRect(gx + 2, ry - 1, gw - 4, kRowH - 2);
+                if (!nm[0]) continue;
+                if (sel) fillRRect(lcd, gx + 4, ry, gw - 8, 24, 3, kInk);
+            }
+            // the whole row's dots, unlit ones in the background colour: it writes over the old name in place
+            char row[48];
+            snprintf(row, sizeof(row), "%c%-40s", cur ? kGlyphPlay : ' ', nm);
+            const RGB16Color bgc = sel ? kInk : kGlass;
+            dots(lcd, row, gx + 6, ry + 5, 2, 2, sel ? kGlass : kInk, bgc, 0, cols);
         }
     }
 }

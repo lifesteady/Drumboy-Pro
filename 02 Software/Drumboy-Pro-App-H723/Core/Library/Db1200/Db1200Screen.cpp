@@ -211,21 +211,28 @@ void Controller::db_drawPads(bool full_) {
         const int16_t x = colX(l), cx = x + 45;
         const bool sleeping = liveSilent(l);
         const bool isFocus = (l == focus);
-        const RGB16Color tint = mix(kBg, kCritterColor[l], isFocus ? 0.22f : 0.10f);
+        const RGB16Color tint = mix(kBg, kCritterColor[l], 0.13f);   // (the same for the focus: a hit repaints only its labels)
         char name[24];
         db_padName(l, name, sizeof(name));
-        // the column itself and its labels (when the focus, a mute or the sound changes)
-        uint32_t ck = fnvs(fnv(fnv(fnv(kFnv0, isFocus), sleeping), liveBank), name);
+        // the column itself (when a mute or the sound changes)
+        const uint32_t ck = fnvs(fnv(fnv(kFnv0, sleeping), liveBank), name);
         const bool col = full_ || (ck != scr.chipKey[l]);
         if (col) {
             scr.chipKey[l] = ck;
             fillRRect(lcd, x + 2, kColY, 87, kColH, 8, tint);
-            char num[4];
-            snprintf(num, sizeof(num), "%02u", (unsigned)(l + 1));
-            text(lcd, num, cx, kNumY, FONT_07x09, isFocus ? kHot : kLabel, tint, CENTER);
             text(lcd, name[0] ? name : "---", cx, kNameY, FONT_07x09, (!name[0] || sleeping) ? kDim : kText, tint, CENTER, 8);
             scr.meterSeg[l] = 0xFF;
             scr.critterKey[l] = 0;
+        }
+        // the number, lit (with a bar over the column) on the focused pad
+        const uint8_t fk = (uint8_t)(1 + isFocus);
+        if (col || (scr.focusMark[l] != fk)) {
+            scr.focusMark[l] = fk;
+            char num[4];
+            snprintf(num, sizeof(num), "%02u", (unsigned)(l + 1));
+            text(lcd, num, cx, kNumY, FONT_07x09, isFocus ? kHot : kLabel, tint, CENTER);
+            lcd.setForeColor(isFocus ? kHot : tint);
+            lcd.fillRect(x + kSegX, kColY + 4, kSegW, 4);
         }
         // the LEDs above the character's box
         const uint8_t n = segOf(scr.meterDb[l]);
