@@ -3385,7 +3385,9 @@ void Controller::keyboard_action() {
 #ifdef DB1200_BUILD
                                 if ((!instKeyUsed) && (!alertFlag) && (page == PAGE_BROWSE)) db_soundClose();   // DB1200 build: SOUND -> HOME
                                 else if ((!instKeyUsed) && (!alertFlag) && (page == PAGE_MAIN) && db_mainShown() && !keyboard.shiftKeyPress) db_soundOpen();   // DB1200 build: HOME -> SOUND
-                                else if ((!instKeyUsed) && (!alertFlag) && (page == PAGE_MAIN) && keyboard.shiftKeyPress && ((menu == LAYER_INST_0_MENU) || (menu == LAYER_INST_1_MENU) || (menu == LAYER_INST_2_MENU))) { undo_cancelShiftActions(); page_toggle(PAGE_SAMPLE); }   // DB1200 build: ADD + INST = the Sample page
+                                else if ((!instKeyUsed) && (!alertFlag) && (page == PAGE_SP) && !keyboard.shiftKeyPress) db_soundOpen();   // DB1200 build: INST page -> SOUND
+                                else if ((!instKeyUsed) && (!alertFlag) && ((page == PAGE_MAIN) || (page == PAGE_SP)) && keyboard.shiftKeyPress && ((menu == LAYER_INST_0_MENU) || (menu == LAYER_INST_1_MENU) || (menu == LAYER_INST_2_MENU)) &&
+                                         (selectedLayerNum >= 0) && (selectedLayerNum < kLayerLibrarySize)) { undo_cancelShiftActions(); earKnobsDrawn = false; earDrum = selectedLayerNum; page_open(PAGE_EAR); }   // DB1200 build: ADD + INST = chop by ear
                                 else
 #endif
                                 if ((!instKeyUsed) && (!alertFlag) && (page == PAGE_SYNTH)) page_close();
@@ -3397,7 +3399,7 @@ void Controller::keyboard_action() {
                                 else if ((!instKeyUsed) && (!alertFlag) && (page == PAGE_CHOP)) page_close();   // custom: editor -> closed
 #ifdef DB1200_BUILD
                                 else if ((!instKeyUsed) && (!alertFlag) && (page == PAGE_SP) && (menu == LAYER_INST_0_MENU)) { earKnobsDrawn = false; earDrum = selectedLayerNum; page_open(PAGE_EAR); }   // DB1200 build: SP page -> chop by ear
-                                else if ((!instKeyUsed) && (!alertFlag) && (page == PAGE_EAR)) page_close();   // DB1200 build: chop by ear -> closed
+                                else if ((!instKeyUsed) && (!alertFlag) && (page == PAGE_EAR)) { page_close(); spKnobsDrawn = false; page_open(PAGE_SP); }   // DB1200 build: chop by ear -> back to the INST page
 #endif
                                 else if ((!instKeyUsed) && (!alertFlag) && (page == PAGE_SP)) page_close();   // custom: SP page -> closed
                                 else if ((!instKeyUsed) && (!alertFlag) && (page == PAGE_SAMPLE) && (sampState == 0) && (selectedLayerNum >= 0)) {   // custom: Sample page -> editor
@@ -10661,13 +10663,14 @@ void Controller::main_update() {
     if (page == PAGE_NONE) { page_open(PAGE_MAIN); return; }
 #ifdef DB1200_BUILD
     db_frameSync();
-    if (db::scr.own && (page == PAGE_BROWSE)) {   // DB1200 build: SOUND keeps moving (meter, character, knobs)
+    if (db::scr.own && ((page == PAGE_BROWSE) || (page == PAGE_SP))) {   // DB1200 build: SOUND / INST keep moving (meter, character, knobs)
         if ((HAL_GetTick() - mainLastTick) < kMainFrameMs) return;
         mainLastTick = HAL_GetTick();
         const LcdFont f = lcd.getFont();
         const LcdAlign a = lcd.getAlignment();
         lcd.setProtect(false);
-        db_drawSound();
+        if (page == PAGE_SP) db_drawInst();
+        else db_drawSound();
         lcd.setProtect(true, kPageX, kPageY, kPageWidth, kPageHeight);
         lcd.setFont(f);
         lcd.setAlignment(a);
@@ -23866,7 +23869,7 @@ void Controller::sp_watch() {
     const int8_t s = selectedLayerNum;
     const bool inst0 = (menu == LAYER_INST_0_MENU) && (s >= 0) && (s < kLayerLibrarySize);
 #ifdef DB1200_BUILD
-    if ((page == PAGE_SP) && !inst0) page_close();
+    if ((page == PAGE_SP) && !((menu == LAYER_INST_0_MENU) || (menu == LAYER_INST_1_MENU) || (menu == LAYER_INST_2_MENU))) page_close();   // the INST page: on every knob row
 #else
     if ((page == PAGE_SP) && (!inst0 || (layerLibrary[s].resolution != kLayerResolutionSp1200))) page_close();
 #endif
@@ -23952,7 +23955,7 @@ void Controller::sp_drawKnobs() {
     snprintf(t, sizeof(t), "%13s", kSpFilterName[(L.spFilter < kSpFilterCount) ? L.spFilter : kSpFilterDefault]);
     lcd.drawText(t, 13, kMenuDataX[2], kMenuDataY[2]);
 #ifdef DB1200_BUILD
-    snprintf(t, sizeof(t), "%13s", L.rpm45 ? "ON 19.3 KHZ" : "OFF");
+    snprintf(t, sizeof(t), "%13s", L.rpm45 ? "45 RPM" : "33 RPM");
 #else
     if (L.spFilter == SP_CH12) snprintf(t, sizeof(t), "%12u%%", L.spSweep); else snprintf(t, sizeof(t), "%13s", "-");
 #endif
@@ -23963,6 +23966,10 @@ void Controller::page_drawSp() {
     /// @brief Custom SP page: a real slice of the drum's sound as it is stored (dim) and as the SP plays
     /// it at the current TUNE (orange: 12-bit, held at 26.04 kHz, no smoothing between samples),
     /// and the three SP output filters with the chosen one picked out.
+#ifdef DB1200_BUILD
+    db_drawInst();   // DB1200 build: INST, its own screen (Db1200/Db1200Inst.cpp)
+    return;
+#endif
     if ((selectedLayerNum < 0) || (selectedLayerNum >= kLayerLibrarySize)) return;
     const Layer& L = layerLibrary[selectedLayerNum];
     const bool full = pageFullRedraw;
@@ -31330,6 +31337,15 @@ void Controller::layerInst_select(uint8_t layerNum_) {
             // Refresh encoder bindings for new page.
             encoder_update();
         } else if (menu == LAYER_INST_1_MENU) {
+#ifdef DB1200_BUILD
+            // DB1200 build: two knob rows, VOICE and SLICE (the sends row is gone with the effects)
+            preMenu = menu;
+            menu = LAYER_INST_0_MENU;
+            lcd_transitionMenu();
+            lcd_drawLayerInst0Menu(layerNum_, false);
+            encoder_update();
+            return;
+#endif
             preMenu = menu;
             menu = LAYER_INST_2_MENU;
 

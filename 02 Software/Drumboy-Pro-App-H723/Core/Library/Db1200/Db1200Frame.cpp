@@ -1,7 +1,7 @@
 // DB1200 build: the frame every DB1200 screen shares, and how a DB1200 screen owns the display.
 // Compiles to nothing in the main firmware (no DB1200_BUILD).
 //
-// While HOME (the main screen) or SOUND (sound assign) is up, the DB1200 screen owns all 960 x 540
+// While HOME (the main screen), SOUND (sound assign) or INST (a pad's page) is up, the DB1200 screen owns all 960 x 540
 // pixels (Lcd::dbOwn): everything the stock firmware draws is dropped, so nothing of the old look
 // shows through or overlaps. The stock menus still "draw" their knob boxes as they always do; their
 // texts (name, value, unit) are caught here and shown in the DB1200's own knob boxes, so every menu's
@@ -9,7 +9,7 @@
 //
 //   y   0..25   status line: DB1200, the focused pad, segment + transport, project, CPU
 //   y  30..95   PAGE tab | knob boxes 1-4 | SEGMENT tab
-//   y 104..447  the screen's own (HOME / SOUND)
+//   y 104..447  the screen's own (HOME / SOUND / INST)
 //   y 452..517  BANK tab | knob boxes 5-8 | PAD tab
 #ifdef DB1200_BUILD
 
@@ -213,9 +213,9 @@ void catchText(const char* t_, uint16_t len_, uint16_t x_, uint16_t y_) {
 
 // a few stock knob names read better as the DB1200 says them
 const char* knobName(const char* l_) {
-    static const char* const kFrom[] = {"INST", "SAMPLE", "RESOLUTION", "QUANTIZE"};
-    static const char* const kTo[] = {"FOLDER", "SOUND", "CHANNEL", "AUTO-COR"};
-    for (uint8_t i = 0; i < 4; i++)
+    static const char* const kFrom[] = {"INST", "SAMPLE", "RESOLUTION", "QUANTIZE", "SP FILTER", "45 RPM", "DIRECTION", "PROBABILITY"};
+    static const char* const kTo[] = {"FOLDER", "SOUND", "DECAY", "AUTO-COR", "CHANNEL", "SPEED", "PLAY", "CHANCE"};
+    for (uint8_t i = 0; i < 8; i++)
         if (strcmp(l_, kFrom[i]) == 0) return kTo[i];
     return l_;
 }
@@ -228,7 +228,7 @@ using namespace db;
 // ---- owning the display -------------------------------------------------------------------------
 
 bool Controller::db_ownWanted() const {
-    return ((page == PAGE_MAIN) && db_mainShown()) || (page == PAGE_BROWSE);
+    return ((page == PAGE_MAIN) && db_mainShown()) || (page == PAGE_BROWSE) || (page == PAGE_SP);
 }
 
 void Controller::db_frameSync() {
@@ -292,6 +292,10 @@ void Controller::db_refillKnobs() {
     lcd.dbPass = false;   // the stock drawing is caught, not drawn
     perform_restoreKnobs();
     lcd_drawMenuLabel(menu, -1);
+    if (page == PAGE_SP) {   // INST: knobs 3-4 are CHANNEL and SPEED (the SP page's)
+        memset((void*)&scr.knob[2], 0, 2 * sizeof(Knob));
+        sp_drawKnobs();
+    }
     lcd.dbPass = pass;
     lcd.setFont(font);
     lcd.setAlignment(align);
@@ -301,7 +305,7 @@ void Controller::db_refillKnobs() {
 }
 
 uint8_t Controller::db_focusPad() const {
-    if (page == PAGE_BROWSE) return ((selectedLayerNum >= 0) && (selectedLayerNum < kLayerLibrarySize)) ? (uint8_t)selectedLayerNum : 0;
+    if ((page == PAGE_BROWSE) || (page == PAGE_SP)) return ((selectedLayerNum >= 0) && (selectedLayerNum < kLayerLibrarySize)) ? (uint8_t)selectedLayerNum : 0;
     if (lastPadLayer < kLayerLibrarySize) return lastPadLayer;
     return ((selectedLayerNum >= 0) && (selectedLayerNum < kLayerLibrarySize)) ? (uint8_t)selectedLayerNum : 0;
 }
@@ -460,7 +464,7 @@ void Controller::db_drawTabs(uint8_t mode_) {
             scr.tabKey[0] = key;
             fillRRect(lcd, kTabLX, kKnobTopY, kTabW, kKnobH, 6, kPanel);
             text(lcd, "PAGE", kTabLX + kTabW / 2, kKnobTopY + 5, FONT_07x09, kLabel, kPanel, CENTER);
-            const char* w = (mode_ == 1) ? "SOUND" : "HOME";
+            const char* w = (mode_ == 2) ? "INST" : ((mode_ == 1) ? "SOUND" : "HOME");
             dots(lcd, w, kTabLX + kTabW / 2, kKnobTopY + 19, 3, 2, kHot, mix(kPanel, kHot, 0.12f), 1);
             snprintf(t, sizeof(t), "KNOBS %s", scr.menuWord);
             text(lcd, t, kTabLX + kTabW / 2, kKnobTopY + 50, FONT_05x07, kDim, kPanel, CENTER, 16);

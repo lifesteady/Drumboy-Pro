@@ -792,7 +792,11 @@ class Controller {
     void db_previewAgain(uint8_t l_);
     void db_resetGraph(uint8_t l_);                                     // resetLayerInstGraphCache, in Controller.cpp's copy                                       // a pad: assign that one instead (and hear it)
     void db_drawSound();
-    void db_drawSoundPanel(bool full_);
+    void db_drawSoundPanel(bool full_, bool inst_ = false);         // (inst_: the INST page's)
+    void db_drawInst();                                                 // INST: a pad's own page (the SP page, Db1200Inst.cpp)
+    void db_drawInstSlice(bool full_);
+    void db_drawInstCard(uint8_t i_, bool full_);
+    void db_drawInstSide(bool full_);
     void db_drawSoundLists(bool full_);
     void db_drawSoundChips(bool full_);
 #endif

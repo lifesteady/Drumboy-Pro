@@ -216,6 +216,8 @@ struct Screen {
     uint32_t pvCount;                                        // its length (0: none)
     float pvNorm;
     uint8_t cpuPct;
+    uint32_t sliceKey, cardKey[4];                           // INST: what its slice strip and cards show
+    int16_t playSlot;                                        // INST: the strip's slot the playhead is on (-1: none)
 };
 extern Screen scr;                                           // RAM_D2, set up by db_screenInit
 

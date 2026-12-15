@@ -1,7 +1,7 @@
 // DB1200 build, step 2: chop by ear. No waveforms: the chop loops and the knobs move its start and
 // end while you listen. Compiles to nothing in the main firmware (no DB1200_BUILD).
 //
-// The page: on a drum's SP page (INST menu), tap INST. Top knobs:
+// The page: ADD + INST on a pad's INST page (INST on it goes back). Top knobs:
 //   1 START   2 END   3 SLIDE (both, the length stays)   4 LOOP (right = on, left = off)
 //   hold ADD while turning 1-3 for the finest steps (one SP tick); faster turns take bigger steps.
 // The bottom row stays LEVEL / PITCH / DIRECTION / RESOLUTION, so PITCH can be tuned while it loops.
@@ -197,8 +197,8 @@ void Controller::ear_watch() {
     /// @brief Main loop: the page follows the selected drum, closes when the INST menu (page 1) goes,
     /// stops the loop when the page goes, and moves the play marker while it loops.
     const int8_t s = selectedLayerNum;
-    const bool inst0 = (menu == LAYER_INST_0_MENU) && (s >= 0) && (s < kLayerLibrarySize);
-    if ((page == PAGE_EAR) && !inst0) page_close();
+    const bool inst = ((menu == LAYER_INST_0_MENU) || (menu == LAYER_INST_1_MENU) || (menu == LAYER_INST_2_MENU)) && (s >= 0) && (s < kLayerLibrarySize);
+    if ((page == PAGE_EAR) && !inst) page_close();
     if (page != PAGE_EAR) {
         if (earLoop >= 0) ear_loop(false);
         earDrum = -1;

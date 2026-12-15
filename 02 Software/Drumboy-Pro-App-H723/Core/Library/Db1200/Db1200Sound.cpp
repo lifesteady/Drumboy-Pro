@@ -193,13 +193,23 @@ void Controller::db_soundSwitch(uint8_t l_) {
 }
 
 void Controller::db_soundClose() {
-    /// @brief INST on SOUND: back HOME. Sounds tried and not kept are let go, on every pad.
+    /// @brief INST on SOUND: back HOME (or to the INST page, if it opened from there). Sounds tried
+    /// and not kept are let go, on every pad.
     for (uint8_t o = 0; o < kLayerLibrarySize; o++) {
         if (!(scr.tryMask & (1u << o)) || (o == (uint8_t)selectedLayerNum)) continue;
         layerInst_setInstSelected(o, layerLibrary[o].instLoaded);
         layerInst_setSampleSelected(o, layerLibrary[o].sampleLoaded);
     }
     scr.tryMask = 0;
+    if ((browsePrev == PAGE_SP) && (selectedLayerNum >= 0) && (selectedLayerNum < kLayerLibrarySize)) {
+        // straight back to the INST page (no HOME in between): as browse_close(false), then the page
+        const uint8_t l = (uint8_t)selectedLayerNum;
+        layerInst_setInstSelected(l, layerLibrary[l].instLoaded);
+        layerInst_setSampleSelected(l, layerLibrary[l].sampleLoaded);
+        spKnobsDrawn = false;
+        page_open(PAGE_SP);
+        return;
+    }
     browse_close(false);
 }
 
@@ -228,7 +238,7 @@ void Controller::db_drawSound() {
         dots(lcd, "CLEAR", cx, kNextY + 60, 2, 2, kText, mix(kPanel, kText, 0.1f), 1);
         text(lcd, "UNDO", cx, kNextY + 78, FONT_07x09, kText, kPanel, CENTER);
         dots(lcd, "INST", cx, kNextY + 98, 2, 2, kGood, mix(kPanel, kGood, 0.1f), 1);
-        text(lcd, "BACK HOME", cx, kNextY + 116, FONT_07x09, kText, kPanel, CENTER);
+        text(lcd, (browsePrev == PAGE_SP) ? "BACK TO INST" : "BACK HOME", cx, kNextY + 116, FONT_07x09, kText, kPanel, CENTER);
         fillRRect(lcd, kTabRX, kTipY, kTabW, kTipH, 6, kPanel);
         text(lcd, "PADS PLAY:", cx, kTipY + 10, FONT_07x09, kLabel, kPanel, CENTER);
         text(lcd, "THIS ONE THE", cx, kTipY + 24, FONT_07x09, kLabel, kPanel, CENTER);
@@ -250,7 +260,8 @@ void Controller::db_drawSound() {
     db_drawSoundChips(full);
 }
 
-void Controller::db_drawSoundPanel(bool full_) {
+void Controller::db_drawSoundPanel(bool full_, bool inst_) {
+    /// @brief The pad's panel: SOUND (what's on it, what's tried) or INST (inst_: its sound and folder).
     const uint8_t l = (uint8_t)selectedLayerNum;
     const Layer& L = layerLibrary[l];
     const uint32_t now = HAL_GetTick();
@@ -258,13 +269,13 @@ void Controller::db_drawSoundPanel(bool full_) {
     const bool kept = (scr.keptTick != 0) && (now - scr.keptTick < 1500);
     const RGB16Color tint = mix(kBg, kCritterColor[l], 0.22f);
     uint32_t key = fnv(fnv(fnv(fnv(fnv(kFnv0, l), L.instSelected), L.sampleSelected), L.instLoaded), L.sampleLoaded);
-    key = fnv(fnv(key, kept), same);
+    key = fnv(fnv(fnv(key, kept), same), inst_);
     const bool texts = full_ || (key != scr.panelKey);
     const bool whole = full_ || (scr.panelKey == 0) || ((scr.panelKey >> 24) != (uint32_t)(l + 1));
     if (texts) {
         if (whole) {
             fillRRect(lcd, kPadX, kPadY, kPadW, kPadH, 8, tint);
-            text(lcd, "ASSIGNING", kPadCx, kPadY + 8, FONT_07x09, kLabel, tint, CENTER);
+            text(lcd, inst_ ? "PAD" : "ASSIGNING", kPadCx, kPadY + 8, FONT_07x09, kLabel, tint, CENTER);
             char n[4];
             snprintf(n, sizeof(n), "%02u", (unsigned)(l + 1));
             dots(lcd, n, kPadCx, kPadY + 24, 3, 3, kCritterColor[l], mix(tint, kCritterColor[l], 0.15f), 1);
@@ -273,6 +284,17 @@ void Controller::db_drawSoundPanel(bool full_) {
         }
         scr.panelKey = (key & 0x00FFFFFFu) | ((uint32_t)(l + 1) << 24);
         char on[40], nm[24], t[48];
+        if (inst_) {   // INST: the pad's sound, big, and its folder
+            lcd.setForeColor(tint);
+            lcd.fillRect(kPadX + 4, kPGround + 6, kPadW - 8, 44);
+            db_padName(l, nm, sizeof(nm));
+            text(lcd, nm[0] ? nm : "NO SOUND", kPadCx, kPGround + 8, FONT_10x14, nm[0] ? kHot : kDim, tint, CENTER, 16);
+            snprintf(on, sizeof(on), "%.20s", L.instLoadedData.nameLong);
+            cutExt(on);
+            snprintf(t, sizeof(t), "IN %s", (L.instLoaded >= 0) ? on : "-");
+            text(lcd, t, kPadCx, kPGround + 30, FONT_07x09, kDim, tint, CENTER, 23);
+        }
+        if (!inst_) {
         snprintf(nm, sizeof(nm), "%.20s", L.sampleLoadedData.nameLong);
         cutExt(nm);
         snprintf(on, sizeof(on), "%s", (L.instLoaded >= 0) ? nm : "NOTHING");
@@ -286,6 +308,7 @@ void Controller::db_drawSoundPanel(bool full_) {
         text(lcd, t, kPadCx, kPGround + 22, FONT_07x09, same ? kDim : kHot, tint, CENTER, 23);
         const char* st = kept ? "KEPT ON THE PAD" : (same ? "THIS IS ON THE PAD" : "ADD KEEPS IT");
         text(lcd, st, kPadCx, kPGround + 36, FONT_07x09, kept ? kGood : (same ? kDim : kAmber), tint, CENTER);
+        }
     }
     if (kept && (now - scr.keptTick >= 1500)) { scr.keptTick = 0; scr.panelKey ^= 1; }   // the KEPT word goes
 
