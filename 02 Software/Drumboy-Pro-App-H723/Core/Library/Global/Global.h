@@ -749,11 +749,7 @@ typedef enum {
 
 // Custom: draw all text in smooth Liberation Sans (false = the stock pixel fonts).
 const bool kSansText                                = true;
-#ifdef DB1200_BUILD
-const bool kSansMixedCase                           = false;  // DB1200 build: all caps, like the SP
-#else
 const bool kSansMixedCase                           = true;   // custom: smooth text in normal capitals, not all caps
-#endif
 
 // Custom: velocity levels 1..16 -> gain. 16 = full, each step -2 dB (level 1 = -30 dB), like MPC 16 levels.
 const float kVelGain[17] = {0.0f, 0.03162f, 0.03981f, 0.05012f, 0.06310f, 0.07943f, 0.10000f, 0.12589f, 0.15849f, 0.19953f, 0.25119f, 0.31623f, 0.39811f, 0.50119f, 0.63096f, 0.79433f, 1.00000f};
@@ -892,11 +888,7 @@ const uint16_t kMenuLineX[]                         = {130, 305, 480, 655, 130, 
 const uint16_t kMenuLineY[]                         = {29, 29, 29, 29, 451, 451, 451, 451};
 const uint16_t kMenuLineHeight                      = 60;
 
-#ifdef DB1200_BUILD   // DB1200 build: right of the knob's number dot (Db1200/Db1200Glass.cpp)
-const uint16_t kMenuHeaderX[]                       = {155, 330, 505, 680, 155, 330, 505, 680};
-#else
 const uint16_t kMenuHeaderX[]                       = {144, 319, 494, 669, 144, 319, 494, 669};
-#endif
 const uint16_t kMenuHeaderY[]                       = {34, 34, 34, 34, 456, 456, 456, 456};
 
 const uint16_t kMenuDataX[]                         = {293, 468, 643, 818, 293, 468, 643, 818};

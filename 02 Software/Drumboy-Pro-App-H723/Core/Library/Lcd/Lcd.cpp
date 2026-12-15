@@ -955,9 +955,6 @@ void Lcd::fillScreen(RGB16Color color) {
 
 void Lcd::drawPixel(uint16_t x, uint16_t y) {
     if (isProtected(x, y, 1, 1)) return;  // custom: protected page area
-#ifdef DB1200_BUILD
-    DbGuard dbg(*this, x, y, 1, 1, DB_DRAW);   // DB1200 build: knob modules
-#endif
     /// @brief Draws a single pixel at the given coordinates.
 
     // 1. SINGLE PIXEL DRAW
@@ -975,9 +972,6 @@ void Lcd::drawPixel(uint16_t x, uint16_t y) {
 
 void Lcd::drawHLine(uint16_t x, uint16_t y, int16_t l) {
     if (isProtected((l < 0) ? (int32_t)x + l : x, y, (l < 0) ? -l : l, 1)) return;  // custom: protected page area
-#ifdef DB1200_BUILD
-    DbGuard dbg(*this, (l < 0) ? (int32_t)x + l : x, y, (l < 0) ? -l : l, 1, DB_DRAW);   // DB1200 build: knob modules
-#endif
     /// @brief Draws a horizontal line with clipping support.
 
     if (l == 0 || y >= height) return;
@@ -1004,9 +998,6 @@ void Lcd::drawHLine(uint16_t x, uint16_t y, int16_t l) {
 
 void Lcd::drawVLine(uint16_t x, uint16_t y, int16_t l) {
     if (isProtected(x, (l < 0) ? (int32_t)y + l : y, 1, (l < 0) ? -l : l)) return;  // custom: protected page area
-#ifdef DB1200_BUILD
-    DbGuard dbg(*this, x, (l < 0) ? (int32_t)y + l : y, 1, (l < 0) ? -l : l, DB_DRAW);   // DB1200 build: knob modules
-#endif
     /// @brief Draws a vertical line with clipping support.
 
     if (l == 0 || x >= width) return;
@@ -1081,9 +1072,6 @@ void Lcd::drawRect(uint16_t x, uint16_t y, uint32_t w, uint32_t h) {
 
 void Lcd::fillRect(uint16_t x, uint16_t y, uint32_t w, uint32_t h) {
     if (isProtected(x, y, (w > 2000) ? 2000 : w, (h > 2000) ? 2000 : h)) return;  // custom: protected page area
-#ifdef DB1200_BUILD
-    DbGuard dbg(*this, x, y, (w > 2000) ? 2000 : w, (h > 2000) ? 2000 : h, DB_FILL_FORE);   // DB1200 build: knob modules
-#endif
     /// @brief Fills a rectangular area with foreground color.
 
     // 1. RECTANGLE AREA FILL
@@ -1432,10 +1420,6 @@ void Lcd::drawText(const char text[], uint16_t textLength, uint16_t x, uint16_t 
     }
 
     if (isProtected(xPos, y, wText, hText)) return;  // custom: protected page area
-#ifdef DB1200_BUILD
-    if (dbGlassText(text, textLength, x, y)) return;          // DB1200 build: a knob readout, in dots
-    DbGuard dbg(*this, xPos, y, wText, hText, DB_DRAW);       // DB1200 build: knob modules
-#endif
 
     // Custom: smooth Liberation Sans. Same box as the pixel font (so layouts and overwrites are
     // unchanged); every pixel of the box is written once, blended from back to fore colour.
@@ -1629,9 +1613,6 @@ void Lcd::drawNumber(int32_t num, uint8_t numSize, uint16_t x, uint16_t y) {
 
 void Lcd::clearHLine(uint16_t x, uint16_t y, uint16_t l) {
     if (isProtected(x, y, l, 1)) return;  // custom: protected page area
-#ifdef DB1200_BUILD
-    DbGuard dbg(*this, x, y, l, 1, DB_FILL_BACK);   // DB1200 build: knob modules
-#endif
     /// @brief Clears a horizontal segment using background color.
 
     // 1. HORIZONTAL CLEAR
@@ -1646,9 +1627,6 @@ void Lcd::clearHLine(uint16_t x, uint16_t y, uint16_t l) {
 
 void Lcd::clearVLine(uint16_t x, uint16_t y, uint16_t l) {
     if (isProtected(x, y, 1, l)) return;  // custom: protected page area
-#ifdef DB1200_BUILD
-    DbGuard dbg(*this, x, y, 1, l, DB_FILL_BACK);   // DB1200 build: knob modules
-#endif
     /// @brief Clears a vertical segment using background color.
 
     // 1. VERTICAL CLEAR
@@ -1663,9 +1641,6 @@ void Lcd::clearVLine(uint16_t x, uint16_t y, uint16_t l) {
 
 void Lcd::clearRect(uint16_t x, uint16_t y, uint32_t w, uint32_t h) {
     if (isProtected(x, y, (w > 2000) ? 2000 : w, (h > 2000) ? 2000 : h)) return;  // custom: protected page area
-#ifdef DB1200_BUILD
-    DbGuard dbg(*this, x, y, (w > 2000) ? 2000 : w, (h > 2000) ? 2000 : h, DB_FILL_BACK);   // DB1200 build: knob modules
-#endif
     /// @brief Clears a rectangular region using background color.
 
     // 1. RECTANGLE CLEAR
