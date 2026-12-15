@@ -157,7 +157,17 @@ class Lcd {
     uint8_t accentChars = 0;
     bool sansForce = false;   // custom: smooth font for the next texts even outside the page area
     RGB16Color accentColor = 0;
+#ifdef DB1200_BUILD
+    // DB1200 build: a DB1200 screen owns the whole display. While dbOwn is on, all other drawing is
+    // dropped; the texts others draw go to dbText instead (the knob boxes' names and values, which
+    // the DB1200 screen shows its own way). The DB1200 screen draws with dbPass on.
+    bool dbOwn = false, dbPass = false;
+    void (*dbText)(const char* text_, uint16_t len_, uint16_t x_, uint16_t y_) = nullptr;
+#endif
     bool isProtected(int32_t x_, int32_t y_, int32_t w_, int32_t h_) const {
+#ifdef DB1200_BUILD
+        if (dbOwn) return !dbPass;   // (the page's protection doesn't apply to the DB1200 screen)
+#endif
         if (!protectActive || (w_ <= 0) || (h_ <= 0)) return false;
         return !((x_ + w_ - 1 < protectX0) || (x_ > protectX1) || (y_ + h_ - 1 < protectY0) || (y_ > protectY1));
     }

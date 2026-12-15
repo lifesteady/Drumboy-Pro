@@ -468,6 +468,7 @@ void Controller::initialize() {
     bank_initAll();                  // custom: pad banks B-D empty
 #ifdef DB1200_BUILD
     db_seqInit();                    // DB1200 build: segment lengths, TAP / REPEAT (RAM_D2)
+    db_screenInit();                 // DB1200 build: the display's state (RAM_D2)
 #endif
     verbPlus.setup((float*)RAM_VERB_FAST_ADDRESS, (float*)RAM_VERB_ADDRESS);
     verbPlus.clear();
@@ -2082,6 +2083,10 @@ void Controller::keyboard_action() {
                             lfo_select(layerNum);
                         } else if ((keyboard.layerInstKeyPress) && (!alertFlag)) {
                             instKeyUsed = true;
+#ifdef DB1200_BUILD
+                            if (page == PAGE_BROWSE) db_soundSwitch(layerNum);   // DB1200 build: SOUND - INST + pad = assign that pad
+                            else
+#endif
                             layerInst_select(layerNum);
                         } else if ((keyboard.layerSongKeyPress) && (!alertFlag)) {
                             layerSong_select(layerNum, activeSongBank);
@@ -2125,6 +2130,10 @@ void Controller::keyboard_action() {
                             lfo_toggleTarget(layerNum);
                             Layer& layer = layerLibrary[layerNum];
                             if ((!liveSilent(layerNum)) && (padPlayable(layerNum))) layer_playBeat(layerNum, 1.0f);
+#ifdef DB1200_BUILD
+                        } else if ((page == PAGE_BROWSE) && !alertFlag) {
+                            db_soundPad(layerNum);   // DB1200 build: SOUND - a pad picks the pad to assign (and plays it)
+#endif
                         } else if (padBankKeyPress && !alertFlag) {
                             // custom: KNOB + pad 1-4 = bank A-D
                             padBankKeyUsed = true;
@@ -2192,7 +2201,11 @@ void Controller::keyboard_action() {
                         if (i != KEY_ADD) songAddTap = false;
                         if ((page == PAGE_CHOP) && !alertFlag && chop_key(i)) break;   // custom: Chop page keys
                         if ((page == PAGE_NEW) && !alertFlag) { newSong_key(i); break; }   // custom: New song choices
+#ifdef DB1200_BUILD
+                        if ((page == PAGE_BROWSE) && !alertFlag && db_soundKey(i)) break;   // DB1200 build: SOUND keeps / undoes and stays
+#else
                         if ((page == PAGE_BROWSE) && !alertFlag && browse_key(i)) break;   // custom: sound browser
+#endif
                         if ((page == PAGE_MIX) && !alertFlag && mix_key(i)) break;   // custom: Mix / Sync page
                         if ((page == PAGE_SYNTH) && !alertFlag && synth_key(i)) break;   // custom: SYNTH presets
                         if ((page == PAGE_RENAME) && !alertFlag && rename_key(i)) break;   // custom: RENAME
@@ -2963,7 +2976,11 @@ void Controller::keyboard_action() {
                                 fillKeyUsed = false;   // custom
                                 perfFillTick = HAL_GetTick();   // custom: PERFORM page after a short hold
                                 if (keyboard.shiftKeyPress && (page == PAGE_MAIN) && !alertFlag) {   // custom: ADD + FILL = grid style
+#ifdef DB1200_BUILD
+                                    db_mainCycle(); fillKeyUsed = true;   // DB1200 build: DB1200 screen -> lanes (grid) -> lanes (decay)
+#else
                                     mainStyle ^= 1; page_markDirty(PAGE_MAIN); fillKeyUsed = true;
+#endif
                                 }
                                 encoderFastMode = true;
                                 break;
@@ -3365,6 +3382,12 @@ void Controller::keyboard_action() {
                                 keyboard.layerInstKeyPress = false;
                                 // Custom: tapping Layer Inst on its own (no pad) in an INST menu toggles the Sample page.
                                 // custom: SYNTH page - INST closes it; ADD + INST opens it on any pad; INST on a SYNTH pad opens it
+#ifdef DB1200_BUILD
+                                if ((!instKeyUsed) && (!alertFlag) && (page == PAGE_BROWSE)) db_soundClose();   // DB1200 build: SOUND -> HOME
+                                else if ((!instKeyUsed) && (!alertFlag) && (page == PAGE_MAIN) && db_mainShown() && !keyboard.shiftKeyPress) db_soundOpen();   // DB1200 build: HOME -> SOUND
+                                else if ((!instKeyUsed) && (!alertFlag) && (page == PAGE_MAIN) && keyboard.shiftKeyPress && ((menu == LAYER_INST_0_MENU) || (menu == LAYER_INST_1_MENU) || (menu == LAYER_INST_2_MENU))) { undo_cancelShiftActions(); page_toggle(PAGE_SAMPLE); }   // DB1200 build: ADD + INST = the Sample page
+                                else
+#endif
                                 if ((!instKeyUsed) && (!alertFlag) && (page == PAGE_SYNTH)) page_close();
                                 else if ((!instKeyUsed) && (!alertFlag) && ((menu == LAYER_INST_0_MENU) || (menu == LAYER_INST_1_MENU) || (menu == LAYER_INST_2_MENU)) && (selectedLayerNum >= 0) && (selectedLayerNum < kLayerLibrarySize) &&
                                          (keyboard.shiftKeyPress || ((page != PAGE_SAMPLE) && (page != PAGE_CHOP) && synth_on((uint8_t)selectedLayerNum, layerLive[selectedLayerNum])))) {
@@ -10478,6 +10501,10 @@ void Controller::main_drawStripColumn(uint16_t c) {
 void Controller::page_drawMain() {
     /// @brief Custom main screen. Incremental: full sweep when the layout/window changes, single
     /// lanes when their hits change, two columns when only the playhead moves.
+#ifdef DB1200_BUILD
+    if (db_mainShown()) { db_drawMain(); return; }   // DB1200 build: its own screen (Db1200/Db1200Screen.cpp)
+    if (db::scr.shown) { db::scr.shown = 0; pageFullRedraw = true; }   // back to the lanes: draw them whole
+#endif
     // ---- window: the whole song if it is 2 bars or less, else 2 bars that follow the playhead
     const uint32_t song = songInterval ? songInterval : kMeasureInterval;
     const uint32_t twoBars = (uint32_t)barInterval * 2;
@@ -10632,6 +10659,21 @@ void Controller::main_update() {
     if (!kMainView) return;
     if (alertFlag) return;
     if (page == PAGE_NONE) { page_open(PAGE_MAIN); return; }
+#ifdef DB1200_BUILD
+    db_frameSync();
+    if (db::scr.own && (page == PAGE_BROWSE)) {   // DB1200 build: SOUND keeps moving (meter, character, knobs)
+        if ((HAL_GetTick() - mainLastTick) < kMainFrameMs) return;
+        mainLastTick = HAL_GetTick();
+        const LcdFont f = lcd.getFont();
+        const LcdAlign a = lcd.getAlignment();
+        lcd.setProtect(false);
+        db_drawSound();
+        lcd.setProtect(true, kPageX, kPageY, kPageWidth, kPageHeight);
+        lcd.setFont(f);
+        lcd.setAlignment(a);
+        return;
+    }
+#endif
     if (page != PAGE_MAIN) { main_stripTick(); return; }   // custom: the strip moves on every page
     if ((HAL_GetTick() - mainLastTick) < kMainFrameMs) return;
     mainLastTick = HAL_GetTick();
@@ -12153,6 +12195,13 @@ void Controller::preview_play(uint8_t layerNum_) {
 
     // Short fade at the end of the preview window so a cut-off loop doesn't click.
     const float norm = ((mixer.normalize) && (layer.normalize) && (peak > 0.00001f)) ? (1.0f / peak) : 1.0f;
+#ifdef DB1200_BUILD
+    db::scr.pvLayer = layerNum_;   // DB1200 build: SOUND plays it again from the buffer when its pad is tapped
+    db::scr.pvInst = layer.instSelected;
+    db::scr.pvSample = layer.sampleSelected;
+    db::scr.pvCount = outCount;
+    db::scr.pvNorm = norm;
+#endif
     BeatPlayData b;
     memset(&b, 0x00, sizeof(BeatPlayData));
     b.active = true;
@@ -12236,6 +12285,9 @@ void Controller::page_draw() {
     /// @brief Draws the current page with protection lifted, then restores protection and text state.
     pageDirty = false;
     pageLastDrawTick = HAL_GetTick();
+#ifdef DB1200_BUILD
+    db_frameSync();   // DB1200 build: HOME / SOUND own the whole display; other pages give it back
+#endif
     const LcdFont font = lcd.getFont();
     const LcdAlign align = lcd.getAlignment();
     lcd.setProtect(false);
@@ -16475,7 +16527,14 @@ void Controller::lcd_drawAlert() {
     }
     const bool overMain = (page == PAGE_MAIN);
     if (overMain) lcd.setProtect(false);
+#ifdef DB1200_BUILD
+    const bool pass = lcd.dbPass;
+    lcd.dbPass = true;   // DB1200 build: an alert shows over HOME too
     lcd_drawAlertBox();
+    lcd.dbPass = pass;
+#else
+    lcd_drawAlertBox();
+#endif
     if (overMain) lcd.setProtect(true, kPageX, kPageY, kPageWidth, kPageHeight);
 }
 
@@ -16609,6 +16668,13 @@ void Controller::lcd_clearAlert() {
 
     // 2. CONTENT RESTORE
     // Redraw song lane that can be overlapped by alert box.
+#ifdef DB1200_BUILD
+    if (db::scr.own) {   // DB1200 build: HOME / SOUND draw themselves back
+        db::scr.full = 1;
+        page_draw();
+        return;
+    }
+#endif
     if (page == PAGE_MAIN) {   // custom: the main screen draws itself back
         pageFullRedraw = true;
         page_draw();
@@ -16772,6 +16838,10 @@ void Controller::lcd_clearSdData() {
 
 void Controller::lcd_drawSdAlert(SdResult result_) {
     /// @brief Draws SD-card alert message based on SD operation result.
+#ifdef DB1200_BUILD
+    struct DbPass { Lcd& l; bool o; ~DbPass() { l.dbPass = o; } } dbPass{lcd, lcd.dbPass};
+    lcd.dbPass = true;   // DB1200 build: it shows over a DB1200 screen too
+#endif
 
     // 1. ALERT FRAME SETUP
     // Configure style and draw SD alert frame.
@@ -21903,6 +21973,10 @@ void Controller::lcd_clearInterval(uint8_t layerNum_, uint8_t bankNum_, uint16_t
 /* Menu Functions ------------------------------------------------------------*/
 ////////////////////////////////////////////////////////////////////////////////
 
+#ifdef DB1200_BUILD
+void Controller::db_resetGraph(uint8_t l_) { resetLayerInstGraphCache(l_); }   // DB1200 build: for SOUND (Db1200Sound.cpp)
+#endif
+
 void Controller::preMenuLayerClear() {
     /// @brief Clears pre-menu layer-related selections and restores LED layer state.
 
@@ -24193,6 +24267,10 @@ void Controller::page_drawEcho() {
 void Controller::page_drawBrowse() {
     /// @brief Custom sound browser: the folder list and the selected folder's sounds, 9 rows each,
     /// the highlighted row lit, the drum's current sound in amber. Names are read only when a list scrolls.
+#ifdef DB1200_BUILD
+    db_drawSound();   // DB1200 build: SOUND, its own screen (Db1200/Db1200Sound.cpp)
+    return;
+#endif
     const uint8_t l = (uint8_t)selectedLayerNum;
     const Layer& L = layerLibrary[l];
     const uint8_t rows = 9;
@@ -36186,6 +36264,10 @@ void Controller::processAudioSend(uint32_t* outputBuffer) {
         float absAudioMax_R = fabsf(outR);
         if (absAudioMax_L > audioPeak_L) audioPeak_L = absAudioMax_L;
         if (absAudioMax_R > audioPeak_R) audioPeak_R = absAudioMax_R;
+#ifdef DB1200_BUILD
+        if (absAudioMax_L > db::scr.outPeak[0]) db::scr.outPeak[0] = absAudioMax_L;   // the screen's OUT meter
+        if (absAudioMax_R > db::scr.outPeak[1]) db::scr.outPeak[1] = absAudioMax_R;
+#endif
 
         // Apply soft knee clipping to prevent digital distortion
         outL = softKneeClip(outL);

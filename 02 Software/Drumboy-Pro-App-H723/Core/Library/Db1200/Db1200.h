@@ -162,6 +162,63 @@ struct Seq {
 };
 extern Seq seq;                                              // RAM_D2 (RAM_D1 is full), set up in Controller::initialize
 
+// Step 5, the display. The DB1200 screens own the whole display (960 x 540): a status line, the
+// eight knob boxes (top and bottom rows, under the real knobs) and side tabs (PAGE, SEGMENT, PAD,
+// BANK) round a middle that is each screen's own (Db1200Frame.cpp draws the frame).
+//   HOME   (Db1200Screen.cpp) a 2 x 20 dot-matrix LCD, one LED meter per pad with its character in
+//          front of it (it hops when the pad plays), and a ruler of the bar's sixteenths.
+//   SOUND  (Db1200Sound.cpp) sound assign: INST on HOME opens it for the last pad played.
+// The knob boxes show what the current menu would draw in them: while a DB1200 screen owns the
+// display, the stock drawing is dropped and its knob texts are caught (Lcd::dbText). ADD + FILL
+// steps HOME -> lanes (grid) -> lanes (decay) -> HOME; the HITS menu always shows the lanes.
+constexpr uint8_t kLcdCols = 20;
+constexpr uint8_t kPads = 10;                                // = kLayerLibrarySize (checked in Db1200Screen.cpp)
+constexpr uint8_t kKnobs = 8;
+
+struct Knob {                                                // what the menu drew in one knob box
+    char label[12], tag[12], unit[4], value[12];
+};
+
+struct Screen {
+    // written by the audio interrupt, read (and cleared) by the screen
+    volatile float padPeak[kPads];                           // each drum after its output filter, since the last read
+    volatile float outPeak[2];                               // the output, after master volume
+    volatile uint8_t hits[kPads];                            // counts up on every hit that starts
+    volatile uint8_t hitLevel[kPads];                        // the last hit's level, 0..255
+    // the screens' own
+    uint8_t view;                                            // 0 = DB1200 HOME, 1 = lanes
+    uint8_t shown;                                           // HOME is what is on the page now
+    uint8_t own;                                             // a DB1200 screen owns the display
+    uint8_t mode;                                            // the one drawn: 0 HOME, 1 SOUND (0xFF: none yet)
+    uint8_t full;                                            // the frame is to be drawn whole
+    uint8_t refill;                                          // the knob texts are to be caught again
+    uint8_t seenHits[kPads];
+    char lcd[2][kLcdCols];                                   // what the LCD shows now
+    Knob knob[kKnobs];
+    char menuWord[12];                                       // the menu's name (INST3, RHYTHM ...)
+    uint32_t menuKey;                                        // menu + drum + LFO: a change catches the texts again
+    uint32_t knobKey[kKnobs], tabKey[4], statusKey, sideKey, rulerKey, panelKey, chipKey[kPads];
+    int16_t rulerStep;
+    float meterDb[kPads], holdDb[kPads];
+    uint32_t holdTick[kPads];
+    uint8_t meterSeg[kPads], holdSeg[kPads];
+    uint8_t focusMark[kPads];                                // HOME: how each pad's number was drawn (1 plain, 2 focus)
+    float hop[kPads], hopV[kPads];                           // each character's height above the ground, px and px/s
+    uint32_t landTick[kPads], blinkTick[kPads];
+    uint32_t critterKey[kPads];
+    uint32_t encSeen[kKnobs];                                // each knob's last move (Encoder::millisCurrent) seen
+    int8_t hotKnob;                                          // the knob turned last (its box lights a while)
+    uint32_t hotTick;
+    uint32_t frameTick, meterTick, rand, keptTick, cpuTick;
+    uint16_t tryMask;                                        // SOUND: pads left with a sound tried but not kept (it stays, for when you come back)
+    int16_t pvInst, pvSample;                                // the sound in the preview buffer, on pad pvLayer
+    uint8_t pvLayer;
+    uint32_t pvCount;                                        // its length (0: none)
+    float pvNorm;
+    uint8_t cpuPct;
+};
+extern Screen scr;                                           // RAM_D2, set up by db_screenInit
+
 }  // namespace db
 
 #endif  // DB1200_BUILD

@@ -1381,6 +1381,13 @@ void Lcd::fillTriangle(uint16_t x0, uint16_t y0, uint16_t x1, uint16_t y1, uint1
 
 void Lcd::drawText(const char text[], uint16_t textLength, uint16_t x, uint16_t y) {
     /// @brief Renders text at the specified position using current font settings.
+#ifdef DB1200_BUILD
+    if (dbOwn && !dbPass) {   // DB1200 build: the DB1200 screen owns the display; it may want the words
+        accentChars = 0;
+        if (dbText) dbText(text, textLength, x, y);
+        return;
+    }
+#endif
 
     const uint8_t accentN = accentChars;   // custom: one-shot highlighted prefix
     accentChars = 0;

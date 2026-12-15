@@ -90,3 +90,37 @@ SP-1200's ways on top. Code: `Db1200Seq.cpp`.
 
 Tap-in recording itself is as before: press REC (with or without the metronome count-in), play
 pads while the segment loops, and each pass adds to it.
+
+## Display (step 5)
+
+HOME (the main screen) and SOUND (sound assign) are the DB1200's own and own the whole display
+(960 x 540): while one is up, everything the stock firmware draws is dropped (`Lcd::dbOwn`), so none
+of the old look shows through. The stock menus still "draw" their knob boxes as always; their texts
+(name, value, unit) are caught (`Lcd::dbText`) and shown in the DB1200's knob boxes, so every
+menu's knobs read right. Any other page gives the display back and the stock screen is drawn whole.
+Code: `Db1200Frame.cpp` (owning the display, the frame), `Db1200Screen.cpp` (HOME),
+`Db1200Sound.cpp` (SOUND), `Db1200Draw.h` (shared drawing). Mock-ups: `doc/db1200-home.png`,
+`doc/db1200-sound.png`.
+
+- **Frame.** Status line (DB1200, the focused pad, segment and transport, project, CPU). The eight
+  knob boxes under the real knobs: number in the knob's colour, name, value on green glass; the
+  box of the knob you just turned lights up. Tabs: PAGE (HOME / SOUND and whose knobs these are),
+  SEGMENT, BANK (in the bank's colour), PAD (the focused pad).
+- **HOME.** A 2 x 20 dot-matrix LCD (line 1: transport, segment, BAR.BEAT / bars, tempo; line 2:
+  the last pad you played, its name, DECAY and output channel). Left of it what the REPT key does
+  (TAP / RPT), right of it NEXT: INST picks sounds. A column per pad in its character's colour: an
+  LED meter (after the output filter, 3 dB an LED, peak hold) with the pad's character standing in
+  front of it. It hops when the pad plays, squashes when it lands, blinks; a muted pad's sleeps.
+  Under the pads, an LED per sixteenth of the bar, the playhead's lit.
+- **SOUND.** INST on HOME opens it for the last pad you played. Left: that pad, its character in
+  front of an LED meter, the sound ON the pad and the one you're TRYING. FOLDER and SOUND lists:
+  LEFT / RIGHT (or the INST knob) picks the folder, UP / DOWN (or the SAMPLE knob) the sound, and
+  each move plays it. ADD or CENTER keeps it on the pad (you stay), CLEAR goes back to what's on the
+  pad, INST goes back HOME. The pad you're assigning plays the sound you're trying; the other pads
+  play their own, so you can hear them together. INST + pad assigns that pad instead; each pad keeps
+  the sound it's trying (and the lists their place) until INST takes you HOME. Along the bottom: the
+  10 pads and what's on them.
+- **ADD + INST** (in an INST menu) opens the Sample page.
+
+**ADD + FILL** on the main screen steps through: DB1200 HOME, lanes (grid), lanes (decay), back to
+HOME. The HITS menu always shows the lanes, since you edit hits on them.

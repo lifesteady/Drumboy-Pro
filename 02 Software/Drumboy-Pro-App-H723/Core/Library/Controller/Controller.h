@@ -760,6 +760,41 @@ class Controller {
     uint8_t db_quantStep(uint8_t q_, bool up_) const;
     void db_tapToggle();
     void db_tapHit();
+    // DB1200 build, step 5: the display. The frame and owning the display (Db1200/Db1200Frame.cpp)
+    bool db_ownWanted() const;                                          // HOME or SOUND is up: a DB1200 screen owns the display
+    void db_frameSync();                                                // take the display / give it back
+    void db_ownRelease();                                               // the stock screen, drawn whole again
+    void db_refillKnobs();                                              // catch the menu's knob texts again
+    uint8_t db_focusPad() const;
+    void db_padName(uint8_t l_, char* out_, uint8_t n_);
+    bool db_drawFrame(uint8_t mode_);                                   // status line, knob boxes, tabs (true: drawn whole)
+    void db_drawStatus();
+    void db_drawKnob(uint8_t k_);
+    void db_drawTabs(uint8_t mode_);
+    // HOME (Db1200/Db1200Screen.cpp)
+    void db_screenInit();
+    bool db_mainShown() const;                                          // the page shows the DB1200 screen (not the lanes)
+    void db_mainCycle();                                                // ADD + FILL on the main screen
+    void db_drawMain();
+    void db_drawLcd(bool full_);
+    void db_drawSide(bool full_);                                       // the boxes either side of the LCD
+    void db_stepMeters();                                               // the pads' levels (about 30 times a second)
+    void db_stepCritters();                                             // hop physics (every frame)
+    void db_drawPads(bool full_);                                       // a column per pad: LED meter + character
+    void db_drawRuler(bool full_);
+    // SOUND, sound assign (Db1200/Db1200Sound.cpp)
+    void db_soundOpen();                                                // INST on HOME: for the last pad played
+    bool db_soundKey(uint8_t key_);
+    void db_soundPad(uint8_t l_);
+    void db_soundSwitch(uint8_t l_);                                    // INST + pad on SOUND: assign that pad (each keeps the sound it's trying)
+    void db_soundTry(uint8_t l_);                                       // play the sound being tried on the pad (from the preview buffer when it has it)
+    void db_soundClose();                                               // INST on SOUND: back HOME, tried sounds let go
+    void db_previewAgain(uint8_t l_);
+    void db_resetGraph(uint8_t l_);                                     // resetLayerInstGraphCache, in Controller.cpp's copy                                       // a pad: assign that one instead (and hear it)
+    void db_drawSound();
+    void db_drawSoundPanel(bool full_);
+    void db_drawSoundLists(bool full_);
+    void db_drawSoundChips(bool full_);
 #endif
     void vinyl_set(uint8_t effect_, uint8_t k_, uint8_t v_);
     void ext_encode(uint8_t* d_, bool project_);
