@@ -823,6 +823,7 @@ class Controller {
     void db_rowKnob(uint8_t k_, int8_t dir_);                           // knobs 5-8 on SLICE / ENV / FEEL
     void db_rowFillKnobs();                                             // their knob boxes
     void db_drawRowCard(uint8_t i_, bool full_);
+    void db_drawEnvWindow(bool full_);                                  // ENV: one envelope window with a playhead
 #endif
     void vinyl_set(uint8_t effect_, uint8_t k_, uint8_t v_);
     void ext_encode(uint8_t* d_, bool project_);

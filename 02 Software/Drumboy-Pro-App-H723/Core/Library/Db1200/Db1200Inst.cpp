@@ -90,6 +90,7 @@ void Controller::db_drawInst() {
         scr.sliceKey = 0;
         for (uint8_t i = 0; i < 4; i++) scr.cardKey[i] = 0;
         scr.playSlot = -1;
+        scr.envKey = 0;
         scr.frameTick = now;
         scr.meterTick = 0;
         for (uint8_t l = 0; l < kPads; l++) scr.chipKey[l] = 0;
@@ -101,6 +102,11 @@ void Controller::db_drawInst() {
     db_stepCritters();
     db_drawSoundPanel(full, true);
     db_drawInstSlice(full);
+    if (scr.clearMid) {   // left the ENV window: its panel goes before the cards (the gaps between them)
+        scr.clearMid = 0;
+        lcd.setForeColor(kBg);
+        lcd.fillRect(232, 224, 596, 172);
+    }
     for (uint8_t i = 0; i < 4; i++) db_drawInstCard(i, full);
     db_drawInstSide(full);
     db_drawSoundChips(full);

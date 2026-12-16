@@ -132,7 +132,9 @@ drawing). Mock-ups: `doc/db1200-home.png`, `doc/db1200-sound.png`, `doc/db1200-i
   - VOICE: LEVEL, PITCH, PLAY, DECAY (the cards above).
   - SLICE: START, END, SLIDE, LOOP, the chop by ear (step 2 above). Its edges on THE SLICE take
     the knobs' colours.
-  - ENV: ATTACK, DECAY (the same as VOICE's), SUSTAIN, RELEASE. After the attack and DECAY the
+  - ENV: one window, the envelope as set (each part in its knob's colour) with a playhead that
+    runs along it while the pad sounds, the part and level it is at, and a PAD HELD / LET GO bar.
+    ATTACK, DECAY (the same as VOICE's), SUSTAIN, RELEASE. After the attack and DECAY the
     sound stays at SUSTAIN while you hold the pad, and RELEASE fades it when you let go. A hit
     from the sequencer is let go at once: attack, decay to SUSTAIN, release. RELEASE OFF (the
     default) is the old one-shot: letting go does nothing. Saved per drum in spare bits of the
