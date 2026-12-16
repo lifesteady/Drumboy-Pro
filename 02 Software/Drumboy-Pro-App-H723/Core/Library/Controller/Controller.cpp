@@ -469,6 +469,7 @@ void Controller::initialize() {
 #ifdef DB1200_BUILD
     db_seqInit();                    // DB1200 build: segment lengths, TAP / REPEAT (RAM_D2)
     db_tuneInit();                   // DB1200 build: the drums' fine tune (RAM_D2)
+    db_envInit();                    // DB1200 build: SUSTAIN / RELEASE, the INST page's row (RAM_D2)
     db_screenInit();                 // DB1200 build: the display's state (RAM_D2)
 #endif
     verbPlus.setup((float*)RAM_VERB_FAST_ADDRESS, (float*)RAM_VERB_ADDRESS);
@@ -2311,6 +2312,9 @@ void Controller::keyboard_action() {
                                     // custom: Song page: + / - = this step's sequence (ADD held: its repeats)
                                     if (page == PAGE_SONG) { song_knob(keyboard.shiftKeyPress ? 2 : 1, 1); break; }
                                     if (page == PAGE_MIX) { mix_change(1); break; }   // custom
+#ifdef DB1200_BUILD
+                                    if (page == PAGE_SP) { db_rowStep(-1, false); break; }   // DB1200 build: INST page, the row above
+#endif
                                     switch (menu) {
                                         case FILE_MENU:
                                             file_menuUp();
@@ -2384,6 +2388,9 @@ void Controller::keyboard_action() {
                                     }
                                     if (page == PAGE_SONG) { song_knob(keyboard.shiftKeyPress ? 2 : 1, -1); break; }   // custom
                                     if (page == PAGE_MIX) { mix_change(-1); break; }   // custom
+#ifdef DB1200_BUILD
+                                    if (page == PAGE_SP) { db_rowStep(1, false); break; }   // DB1200 build: INST page, the row below
+#endif
                                     switch (menu) {
                                         case FILE_MENU:
                                             file_menuDown();
@@ -3388,7 +3395,7 @@ void Controller::keyboard_action() {
                                 else if ((!instKeyUsed) && (!alertFlag) && (page == PAGE_MAIN) && db_mainShown() && !keyboard.shiftKeyPress) db_soundOpen();   // DB1200 build: HOME -> SOUND
                                 else if ((!instKeyUsed) && (!alertFlag) && (page == PAGE_SP) && !keyboard.shiftKeyPress) db_soundOpen();   // DB1200 build: INST page -> SOUND
                                 else if ((!instKeyUsed) && (!alertFlag) && ((page == PAGE_MAIN) || (page == PAGE_SP)) && keyboard.shiftKeyPress && ((menu == LAYER_INST_0_MENU) || (menu == LAYER_INST_1_MENU) || (menu == LAYER_INST_2_MENU)) &&
-                                         (selectedLayerNum >= 0) && (selectedLayerNum < kLayerLibrarySize)) { undo_cancelShiftActions(); earKnobsDrawn = false; earDrum = selectedLayerNum; page_open(PAGE_EAR); }   // DB1200 build: ADD + INST = chop by ear
+                                         (selectedLayerNum >= 0) && (selectedLayerNum < kLayerLibrarySize)) { undo_cancelShiftActions(); db_rowChop(); }   // DB1200 build: ADD + INST = chop by ear (the INST page's SLICE row)
                                 else
 #endif
                                 if ((!instKeyUsed) && (!alertFlag) && (page == PAGE_SYNTH)) page_close();
@@ -3557,6 +3564,9 @@ void Controller::keyboard_upLong() {
     /// Skips non-scrollable tabs and dispatches to the active menu handler.
     if (page == PAGE_SONG) { song_knob(keyboard.shiftKeyPress ? 2 : 1, 1); return; }   // custom
     if (page == PAGE_MIX) { mix_change(1); return; }   // custom
+#ifdef DB1200_BUILD
+    if (page == PAGE_SP) return;   // DB1200 build: UP picks a row, holding it does nothing more
+#endif
 
     // 1. MENU DISPATCH
     switch (menu) {
@@ -3636,6 +3646,9 @@ void Controller::keyboard_downLong() {
     // 1. MENU DISPATCH
     if (page == PAGE_SONG) { song_knob(keyboard.shiftKeyPress ? 2 : 1, -1); return; }   // custom
     if (page == PAGE_MIX) { mix_change(-1); return; }   // custom
+#ifdef DB1200_BUILD
+    if (page == PAGE_SP) return;   // DB1200 build: DOWN picks a row, holding it does nothing more
+#endif
     switch (menu) {
         case FILE_MENU:
             file_menuDown();
@@ -4211,6 +4224,7 @@ void Controller::encoder_setGlobalFunction(uint8_t bankNum_, uint8_t encoderNum_
 void Controller::encoder_incValue(uint8_t encoderNum_) {
 #ifdef DB1200_BUILD
     if ((page == PAGE_EAR) && (encoderNum_ < 4)) { ear_knob(encoderNum_, 1); return; }   // DB1200 build: chop by ear
+    if ((page == PAGE_SP) && (encoderNum_ >= 4) && (db::env.row != db::kRowVoice)) { db_rowKnob(encoderNum_ - 4, 1); return; }   // DB1200 build: INST rows
 #endif
     if ((page == PAGE_SP) && ((encoderNum_ == 2) || (encoderNum_ == 3))) { sp_knob(encoderNum_, 1); return; }   // custom: SP FILTER / SWEEP
     if (page == PAGE_SYNTH) { synth_knob(encoderNum_, 1); return; }   // custom: SYNTH knobs
@@ -4919,6 +4933,7 @@ void Controller::encoder_incValue(uint8_t encoderNum_) {
 void Controller::encoder_decValue(uint8_t encoderNum_) {
 #ifdef DB1200_BUILD
     if ((page == PAGE_EAR) && (encoderNum_ < 4)) { ear_knob(encoderNum_, -1); return; }   // DB1200 build: chop by ear
+    if ((page == PAGE_SP) && (encoderNum_ >= 4) && (db::env.row != db::kRowVoice)) { db_rowKnob(encoderNum_ - 4, -1); return; }   // DB1200 build: INST rows
 #endif
     if ((page == PAGE_SP) && ((encoderNum_ == 2) || (encoderNum_ == 3))) { sp_knob(encoderNum_, -1); return; }   // custom: SP FILTER / SWEEP
     if (page == PAGE_SYNTH) { synth_knob(encoderNum_, -1); return; }   // custom: SYNTH knobs
@@ -14728,6 +14743,7 @@ void Controller::ext_encode(uint8_t* d_, bool project_) {
     }
 #ifdef DB1200_BUILD
     db_tuneEncode(d_);   // DB1200 build: the fine tune where VINYL SIM was (no effects here)
+    db_envEncode(d_);    // DB1200 build: SUSTAIN / RELEASE in spare bits
 #endif
     d_[extAddr(kExtMetro)] = kMetroRouteFileMark | ((uint8_t)metronome.mixerInMode & 0x0F);
     if (project_) {
@@ -14768,6 +14784,7 @@ void Controller::ext_decode(const uint8_t* d_, bool project_) {
 #ifdef DB1200_BUILD
     if (project_) db_seqDecode(d_);   // DB1200 build: the segment lengths
     db_tuneDecode(d_, d_[extAddr(0)] == kExtFileMark);   // DB1200 build: which PITCH steps the file has, and the cents
+    db_envDecode(d_, d_[extAddr(0)] == kExtFileMark);    // DB1200 build: SUSTAIN / RELEASE
 #endif
     if (d_[extAddr(0)] != kExtFileMark) {
         for (uint8_t l = 0; l < kLayerLibrarySize; l++) { layerLibrary[l].spFilter = kSpFilterDefault; layerLibrary[l].spSweep = kSpSweepDefault; layerLibrary[l].poly = false; }
@@ -14793,7 +14810,12 @@ void Controller::ext_decode(const uint8_t* d_, bool project_) {
 #ifdef DB1200_BUILD
         L.rpm45 = (x & 0x08) != 0;
 #endif
+#ifdef DB1200_BUILD
+        const uint8_t sw = d_[extAddr(kExtSweep + l)] & 0x7F;   // DB1200 build: bit 7 is SUSTAIN's
+        if (d_[extAddr(kExtVinyl + 10)] == db::kEnvFileMark) L.revSend = 0;   // (and the reverb send nibble: no sends here)
+#else
         const uint8_t sw = d_[extAddr(kExtSweep + l)];
+#endif
         L.spSweep = (sw <= 100) ? sw : kSpSweepDefault;
         extMuteBanks[l] = d_[extAddr(kExtMuteBanks + l)] & 0x0F;
         L.chokeCuts = (d_[extAddr(kExtMuteBanks + l)] & 0x80) != 0;   // custom: one-way choke
@@ -31201,6 +31223,8 @@ void Controller::layer_playBeat(uint8_t layerNum_, float fillVolMultiplier_) {
                 tBD.db.live = true;
                 tBD.db.rpm45 = layer.rpm45;
                 tBD.db.pitchAtHit = (layer.pitch <= kMaxLayerPitch) ? layer.pitch : kInitialLayerPitch;
+                tBD.db.sus = db::env.sus[layerNum_ % db::kPads];   // ENV: SUSTAIN / RELEASE, as they are at the hit
+                tBD.db.rel = db::env.rel[layerNum_ % db::kPads];
 #endif
 
                 // Custom: per-drum envelope (attack / hold / decay), counted in output samples.
@@ -31362,6 +31386,9 @@ void Controller::layerInst_select(uint8_t layerNum_) {
     } else if (selectedLayerNum == layerNum_) {
         // 6. SUB-MENU CYCLING
         // Repeated layer press rotates Layer Inst pages 0 -> 1 -> 2 -> 0.
+#ifdef DB1200_BUILD
+        if (page == PAGE_SP) { db_rowStep(1, true); return; }   // DB1200 build: INST + the pad again on its page: the next row
+#endif
         if (menu == LAYER_INST_0_MENU) {
             preMenu = menu;
             menu = LAYER_INST_1_MENU;
@@ -31419,6 +31446,7 @@ void Controller::layerInst_reset(uint8_t layerNum_) {
     layerInst_setPitch(layerNum_, kInitialLayerPitch);
 #ifdef DB1200_BUILD
     db_tuneReset(layerNum_);
+    db_envReset(layerNum_);
 #endif
     layerInst_setDirection(layerNum_, kInitialLayerDirection);
     layerInst_setResolution(layerNum_, kInitialLayerResolution);
@@ -35501,6 +35529,10 @@ void Controller::processVoice(uint8_t i, LayerPlayData& lD, float* targetBuffer)
 #endif  // DB1200_BUILD
 
     // custom: smooth note-off. Curved fade over ~16 ms, then the voice ends.
+#ifdef DB1200_BUILD
+    if (lD.relActive && db_releaseBlock(i, lD, targetBuffer)) {}   // DB1200 build: ENV RELEASE (the pad let go)
+    else
+#endif
     if (lD.relActive) {
         const float kRelStep = 1.0f / 768.0f;
         for (uint16_t j = 0; j < I2S_BLOCK_SIZE; j++) {

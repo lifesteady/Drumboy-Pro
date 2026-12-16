@@ -295,6 +295,7 @@ void Controller::db_refillKnobs() {
     if (page == PAGE_SP) {   // INST: knobs 3-4 are CHANNEL and SPEED (the SP page's)
         memset((void*)&scr.knob[2], 0, 2 * sizeof(Knob));
         sp_drawKnobs();
+        db_rowFillKnobs();   // knobs 5-8 on SLICE / ENV / FEEL (Db1200Rows.cpp)
     }
     if (page == PAGE_EAR) {   // CHOP: knobs 1-4 are START, END, SLIDE, LOOP (chop by ear's)
         memset((void*)&scr.knob[0], 0, 4 * sizeof(Knob));
@@ -421,7 +422,8 @@ void Controller::db_drawKnob(uint8_t k_) {
     const Knob& kb = scr.knob[k_];
     const bool hot = (scr.hotKnob == (int8_t)k_);
     const bool used = (encoder[k_].function != ENC_FNC_NONE) || kb.label[0] || kb.value[0];
-    uint32_t key = fnv(fnv(kFnv0, hot), used);
+    const uint8_t rowTag = ((page == PAGE_SP) && (k_ >= 4)) ? (uint8_t)(env.row + 1) : 0;   // INST: the row knobs 5-8 are on
+    uint32_t key = fnv(fnv(fnv(kFnv0, hot), used), rowTag);
     key = fnvs(fnvs(fnvs(fnvs(key, kb.label), kb.tag), kb.unit), kb.value);
     if (key == scr.knobKey[k_]) return;
     const bool all = (scr.knobKey[k_] == 0);
@@ -442,8 +444,12 @@ void Controller::db_drawKnob(uint8_t k_) {
     lcd.fillCircle(x + 16, y + 16, 10);
     text(lcd, n, x + 16, y + 9, FONT_10x14, kBg, used ? kc : kLine, CENTER);
     // name (and a tag, if the menu put one in the box)
-    text(lcd, knobName(kb.label), x + 32, y + 9, FONT_10x14, used ? kLabel : kLine, kPanel, LEFT, 11);
-    if (kb.tag[0]) text(lcd, kb.tag, x + kKnobW - 8, y + 11, FONT_07x09, kDim, kPanel, RIGHT, 6);
+    text(lcd, knobName(kb.label), x + 32, y + 9, FONT_10x14, used ? kLabel : kLine, kPanel, LEFT, rowTag ? 7 : 11);
+    if (rowTag) {
+        static constexpr const char* kRowTag[kRowCount] = {"VOICE", "SLICE", "ENV", "FEEL"};
+        fillRRect(lcd, x + kKnobW - 56, y + 6, 50, 16, 3, kHot);
+        text(lcd, kRowTag[(rowTag - 1) % kRowCount], x + kKnobW - 31, y + 10, FONT_05x07, kBg, kHot, CENTER);
+    } else if (kb.tag[0]) text(lcd, kb.tag, x + kKnobW - 8, y + 11, FONT_07x09, kDim, kPanel, RIGHT, 6);
     // the value on the green glass
     fillRRect(lcd, gx, gy, gw, gh, 3, used ? kGlass : mix(kPanel, kGlass, 0.25f));
     char v[24];

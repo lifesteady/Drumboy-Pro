@@ -810,6 +810,19 @@ class Controller {
     void db_drawInstSide(bool full_);
     void db_drawSoundLists(bool full_);
     void db_drawSoundChips(bool full_);
+    // the INST page's rows (VOICE / SLICE / ENV / FEEL) and ENV's SUSTAIN / RELEASE (Db1200/Db1200Rows.cpp)
+    void db_envInit();
+    void db_envReset(uint8_t l_);
+    void db_envEncode(uint8_t* d_);
+    void db_envDecode(const uint8_t* d_, bool ext_);
+    bool db_releaseBlock(uint8_t i, LayerPlayData& lD, float* out_);   // (Db1200.cpp, the audio interrupt)
+    uint8_t db_attack(uint8_t l_) const;                                // ATTACK step 0..kAtkMax
+    void db_rowSet(uint8_t row_);
+    void db_rowStep(int8_t dir_, bool wrap_);                           // UP / DOWN (INST + pad again: wraps)
+    void db_rowChop();                                                  // ADD + INST: the SLICE row (and back)
+    void db_rowKnob(uint8_t k_, int8_t dir_);                           // knobs 5-8 on SLICE / ENV / FEEL
+    void db_rowFillKnobs();                                             // their knob boxes
+    void db_drawRowCard(uint8_t i_, bool full_);
 #endif
     void vinyl_set(uint8_t effect_, uint8_t k_, uint8_t v_);
     void ext_encode(uint8_t* d_, bool project_);

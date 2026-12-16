@@ -57,6 +57,9 @@ struct Voice {
     bool live;          // a pad hit: PITCH follows the drum's knob while it plays
     uint8_t pitchAtHit; // the drum's PITCH (index) when it was hit
     bool rpm45;         // the 45 RPM trick: read as if sampled at 45 and played at 33 1/3
+    uint8_t sus;        // ENV: the drum's SUSTAIN (0..kSusMax) and RELEASE (0..kRelOff) when it was hit
+    uint8_t rel;        //   (these three fill the padding after rpm45: BeatPlayData keeps its size)
+    bool envRel;        // ENV: the voice is in its RELEASE (the pad was let go)
     float relA, relB;   // step 2: where the hit's START / END (INST page 2, LFO) sit inside the chop, 0..1
 };
 
@@ -243,6 +246,34 @@ static inline int16_t oldCents(uint8_t raw_, uint8_t fmt_) {
     if (d >= 0) return (int16_t)(d * 12);
     return (int16_t)(d * ((fmt_ == 1) ? 48 : 24));
 }
+
+// The INST page's rows: UP / DOWN pick what knobs 5-8 do there (Db1200Rows.cpp).
+//   VOICE  LEVEL  PITCH  PLAY  DECAY          (the stock INST menu's knobs)
+//   SLICE  START  END    SLIDE LOOP           the chop (chop by ear, Db1200Chop.cpp)
+//   ENV    ATTACK DECAY  SUSTAIN RELEASE      the drum's envelope (DECAY is the same as VOICE's)
+//   FEEL   TIMING CHANCE  -     -
+constexpr uint8_t kRowVoice = 0, kRowSlice = 1, kRowEnv = 2, kRowFeel = 3, kRowCount = 4;
+
+// ENV. ATTACK is the drum's envelope attack (Layer::envAttack, in every file already) in 31 steps.
+// SUSTAIN and RELEASE are new: after the attack and DECAY the sound stays at SUSTAIN while the pad
+// is held, and RELEASE fades it once the pad is let go (a hit from the sequencer is let go at once:
+// attack, decay to SUSTAIN, then the release). RELEASE OFF (the default) keeps the old one-shot
+// behaviour: letting go does nothing. Saved per drum in spare bits of the extension area:
+//   SUSTAIN bits 0-3 in kExtRevSend's low nibble (no sends here), bit 4 in kExtSweep bit 7;
+//   RELEASE in kExtVoice bits 4-7; kEnvFileMark at kExtVinyl + 10 says they are there.
+constexpr uint8_t kAtkMax = 30;                              // 00 none, 01-30 = 1 ms .. 1 s
+constexpr uint8_t kSusMax = 20;                              // x 5 %
+constexpr uint8_t kRelOff = 15;                              // 00-14 = 20 ms .. 4 s, 15 = OFF
+constexpr uint8_t kEnvFileMark = 0xE5;
+static inline float attackMs(uint8_t n_) { return n_ ? powf(1000.0f, (float)(n_ - 1) / 29.0f) : 0.0f; }
+static inline float releaseMs(uint8_t n_) { return 20.0f * powf(200.0f, (float)n_ / 14.0f); }
+
+struct Env {
+    uint8_t sus[kPads];
+    uint8_t rel[kPads];
+    uint8_t row;                                             // the INST page's row (kRowVoice ..)
+};
+extern Env env;                                              // RAM_D2, set up by db_envInit
 
 }  // namespace db
 

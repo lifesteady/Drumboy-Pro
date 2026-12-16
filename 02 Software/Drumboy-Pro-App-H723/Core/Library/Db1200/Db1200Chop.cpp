@@ -1,10 +1,10 @@
 // DB1200 build, step 2: chop by ear. No waveforms: the chop loops and the knobs move its start and
 // end while you listen. Compiles to nothing in the main firmware (no DB1200_BUILD).
 //
-// The page: ADD + INST on a pad's INST page (INST on it goes back). Top knobs:
-//   1 START   2 END   3 SLIDE (both, the length stays)   4 LOOP (right = on, left = off)
-//   hold ADD while turning 1-3 for the finest steps (one SP tick); faster turns take bigger steps.
-// The bottom row stays LEVEL / PITCH / DIRECTION / RESOLUTION, so PITCH can be tuned while it loops.
+// Where: the INST page's SLICE row (UP / DOWN, or ADD + INST; Db1200Rows.cpp). Knobs 5-8:
+//   5 START   6 END   7 SLIDE (both, the length stays)   8 LOOP (right = on, left = off)
+//   hold ADD while turning 5-7 for the finest steps (one SP tick); faster turns take bigger steps.
+// (ear_knob counts them 0-3. The older tape-loop page, PAGE_EAR, used knobs 1-4; it is not opened now.)
 //
 // The chop is kept per drum and per pad bank (Layer / Sound::dbChopA / dbChopB), saved with the
 // project or kit (bank A in the extension area, banks B-D at the end of the banks file). A hit
@@ -199,7 +199,8 @@ void Controller::ear_watch() {
     const int8_t s = selectedLayerNum;
     const bool inst = ((menu == LAYER_INST_0_MENU) || (menu == LAYER_INST_1_MENU) || (menu == LAYER_INST_2_MENU)) && (s >= 0) && (s < kLayerLibrarySize);
     if ((page == PAGE_EAR) && !inst) page_close();
-    if (page != PAGE_EAR) {
+    const bool up = (page == PAGE_EAR) || ((page == PAGE_SP) && (db::env.row == db::kRowSlice) && inst);   // (the INST page's SLICE row is chop by ear too)
+    if (!up) {
         if (earLoop >= 0) ear_loop(false);
         earDrum = -1;
         return;
@@ -209,16 +210,16 @@ void Controller::ear_watch() {
         earDrum = s;
         pageFullRedraw = true;
         earKnobsDrawn = false;
-        page_markDirty(PAGE_EAR);
+        page_markDirty(page);
     }
     // a new sound or a pitch change: redraw
     static uint32_t sig = 0;
     const Layer& L = layerLibrary[s];
     const uint32_t g = (uint32_t)(uint8_t)L.playSampleSector ^ (earSize(L, sampleSectorLibrary) << 8) ^ ((uint32_t)L.pitch << 1) ^ (L.dbChopA * 7u) ^ (L.dbChopB * 13u);
-    if (g != sig) { sig = g; earKnobsDrawn = false; page_markDirty(PAGE_EAR); }
+    if (g != sig) { sig = g; earKnobsDrawn = false; page_markDirty(page); }
     if (earLoop >= 0) {
         const uint32_t now = HAL_GetTick();
-        if ((now - earLastDraw) >= kPageRedrawIntervalMs) { earLastDraw = now; page_markDirty(PAGE_EAR); }
+        if ((now - earLastDraw) >= kPageRedrawIntervalMs) { earLastDraw = now; page_markDirty(page); }
     }
 }
 
