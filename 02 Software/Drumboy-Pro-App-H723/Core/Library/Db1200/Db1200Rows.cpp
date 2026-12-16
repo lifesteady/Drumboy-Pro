@@ -314,11 +314,12 @@ void Controller::db_drawRowCard(uint8_t i_, bool full_) {
 namespace {
 
 constexpr int16_t kEnvX = 232, kEnvY = kMidY + 120, kEnvW = 596, kEnvH = 172;
-constexpr int16_t kGraphX = kEnvX + 10, kGraphY = kEnvY + 24, kGraphW = kEnvW - 20, kGraphH = 96;
-constexpr int16_t kCurveX = kGraphX + 14, kCurveW = kGraphW - 28;         // the shape's columns
-constexpr int16_t kCurveBot = kGraphY + kGraphH - 10, kCurveTop = kGraphY + 10;
-constexpr RGB16Color kDark = rgb(18, 19, 17), kGrid = rgb(32, 34, 30);
-
+constexpr int16_t kGlassEX = kEnvX + 8, kGlassEY = kEnvY + 22, kGlassEW = kEnvW - 16, kGlassEH = kEnvH - 30;
+constexpr int16_t kCurveX = kGlassEX + 16, kCols = (kGlassEW - 32) / 4, kCurveW = kCols * 4;   // a dot column every 4 px
+constexpr int16_t kColY = kEnvY + 44, kColH = 90;                     // the columns (and the playhead)
+constexpr int16_t kRowDy = 6;                                          // the top dot (level 100%) below kColY
+constexpr uint8_t kRows = 20;                                          // dots high: 100% .. 0
+constexpr RGB16Color kUnder = rgb(83, 102, 36);                        // under the line, already played (glass + 55% ink)
 struct Shape {
     int16_t w[4];                                             // ATTACK, DECAY, SUSTAIN (held), RELEASE: columns
     float s;                                                  // the level it holds at, 0..1
@@ -357,26 +358,33 @@ float curveAt(const Shape& h_, int16_t px_, uint8_t& part_) {
     return 0.0f;
 }
 
-int16_t curveY(float v_) { return (int16_t)((float)kCurveBot - (float)(kCurveBot - kCurveTop) * v_); }
+uint8_t curveRow(float v_) {
+    int16_t r = (int16_t)((1.0f - v_) * (float)(kRows - 1) + 0.5f);
+    return (uint8_t)((r < 0) ? 0 : ((r >= kRows) ? (kRows - 1) : r));
+}
+int16_t rowY(uint8_t r_) { return kColY + kRowDy + 4 * r_ + 1; }
 
-void envColumn(Lcd& l_, const Shape& h_, int16_t px_, bool played_, bool head_) {
-    /// @brief One column of the graph, drawn whole (background, grid, the fill, the line, the playhead).
-    const int16_t x = kCurveX + px_;
-    l_.setForeColor(kDark);
-    l_.fillRect(x, kGraphY + 4, 1, kGraphH - 8);
-    l_.setForeColor(kGrid);
-    if (((px_ + 14) % 48) == 0) l_.fillRect(x, kGraphY + 4, 1, kGraphH - 8);
-    for (uint8_t k = 1; k < 4; k++) l_.fillRect(x, kGraphY + k * kGraphH / 4, 1, 1);
-    uint8_t part;
-    const float v = curveAt(h_, px_, part);
-    if (part < 4) {
-        const RGB16Color c = kKnobColor[part];
-        const int16_t y = curveY(v);
-        if (kCurveBot - y > 2) { l_.setForeColor(mix(kDark, c, played_ ? 0.40f : 0.16f)); l_.fillRect(x, y + 2, 1, kCurveBot - y - 2); }
-        l_.setForeColor(c);
-        l_.fillRect(x, y - 1, 1, 3);
+void envColumn(Lcd& l_, const Shape& h_, int16_t c_, bool played_, bool head_) {
+    /// @brief One dot column, drawn whole: the line 2 dots thick in ink, under it played / not yet.
+    const int16_t x = kCurveX + c_ * 4;
+    if (head_) {
+        l_.setForeColor(kHot);
+        l_.fillRect(x, kColY, 3, kColH);
+        l_.setForeColor(kGlass);
+        l_.fillRect(x + 3, kColY, 1, kColH);
+        return;
     }
-    if (head_) { l_.setForeColor(kHot); l_.fillRect(x, kCurveTop - 4, 2, kCurveBot - kCurveTop + 8); }
+    uint8_t part;
+    const float v = curveAt(h_, (int16_t)(c_ * 4 + 1), part);
+    const uint8_t cr = (part < 4) ? curveRow(v) : (kRows - 1);
+    RGB16Color dot[kRows];
+    for (uint8_t r = 0; r < kRows; r++) {
+        if (part >= 4) dot[r] = (r == cr) ? kGhost : kGlass;
+        else if ((r == cr) || (r == cr + 1)) dot[r] = kInk;
+        else if (r > cr) dot[r] = played_ ? kUnder : kGhost;
+        else dot[r] = kGlass;
+    }
+    dotColumn(l_, x, kColY, kColH, kGlass, dot, kRows, kRowDy);
 }
 
 }  // namespace
@@ -426,85 +434,74 @@ void Controller::db_drawEnvWindow(bool full_) {
         }
     }
 
-    auto joints = [&]() {   // a dot in each knob's colour where its part starts / sits
+    // numbered badges in the knobs' colours where each knob's part is: 5 the peak, 6 the decay's end,
+    // 7 the sustain, 8 where the release starts
+    auto badges = [&]() {
+        const uint8_t sr = curveRow(h.s);
         for (uint8_t k = 0; k < 4; k++) {
             const int16_t jx = (k == 0) ? start[1] : ((k == 1) ? start[2] : ((k == 2) ? (int16_t)(start[2] + h.w[2] / 2) : start[3]));
-            uint8_t pp;
-            const float v = (k == 0) ? 1.0f : curveAt(h, (int16_t)((k == 2) ? jx : (jx - 1)), pp);
-            const int16_t cx = kCurveX + jx, cy = curveY(v);
+            int16_t cx = kCurveX + jx + ((k == 0) ? 16 : 0);
+            int16_t cy = (k == 0) ? rowY(0) : (int16_t)(rowY(sr) - 14);
+            if (cx < kCurveX + 9) cx = kCurveX + 9;
+            if (cx > kCurveX + kCurveW - 10) cx = kCurveX + kCurveW - 10;
+            if (cy < kColY + 9) cy = kColY + 9;
+            if (cy > kColY + kColH - 10) cy = kColY + kColH - 10;
+            const char num[2] = {(char)('5' + k), 0};
             lcd.setForeColor(kKnobColor[k]);
-            lcd.fillCircle(cx, cy, 6);
-            lcd.setForeColor(kDark);
-            lcd.fillCircle(cx, cy, 2);
+            lcd.fillCircle(cx, cy, 8);
+            text(lcd, num, cx + 1, cy - 4, FONT_07x09, kEye, kKnobColor[k], CENTER);
         }
     };
+    const int16_t phc = (ph >= 0) ? (int16_t)(ph / 4) : -1;   // the playhead's dot column
     const uint32_t key = fnv(fnv(fnv(fnv(fnv(kFnv0, l + 1), atk), dec), sus), rel);
     const bool whole = full_ || (scr.envKey == 0);
     if (whole || (key != scr.envKey)) {
         if (whole) {
             fillRRect(lcd, kEnvX, kEnvY, kEnvW, kEnvH, 8, kPanel);
             text(lcd, "ENVELOPE", kEnvX + 12, kEnvY + 7, FONT_07x09, kLabel, kPanel);
-            text(lcd, "KNOBS 5-8", kEnvX + 300, kEnvY + 7, FONT_07x09, kHot, kPanel, CENTER);
-            fillRRect(lcd, kGraphX, kGraphY, kGraphW, kGraphH, 4, kDark);
+            text(lcd, "KNOBS 5-8", kEnvX + kEnvW - 12, kEnvY + 7, FONT_07x09, kHot, kPanel, RIGHT);
+            fillRRect(lcd, kGlassEX, kGlassEY, kGlassEW, kGlassEH, 4, kGlass);
         }
         scr.envKey = key;
-        for (int16_t px = 0; px < kCurveW; px++) envColumn(lcd, h, px, (ph >= 0) && (px <= ph), px == ph);
-        joints();
-        // the four values along the bottom, in the knobs' colours
-        static constexpr const char* kName[4] = {"5 ATTACK", "6 DECAY", "7 SUSTAIN", "8 RELEASE"};
-        char v[12], t[32];
+        for (int16_t c = 0; c < kCols; c++) envColumn(lcd, h, c, (phc >= 0) && (c <= phc), c == phc);
+        badges();
+        // the four values along the bottom, as dots
+        char v[4][12], t[64], c[48];
         for (uint8_t k = 0; k < 4; k++) {
-            if (k == 0) msText(v, sizeof(v), attackMs(atk));
-            else if (k == 1) { if (dec >= kDecayMax) snprintf(v, sizeof(v), "FULL"); else msText(v, sizeof(v), decayMs(dec)); }
-            else if (k == 2) snprintf(v, sizeof(v), "%u%%", (unsigned)(sus * 5));
-            else { if (rel >= kRelOff) snprintf(v, sizeof(v), "OFF"); else msText(v, sizeof(v), releaseMs(rel)); }
-            snprintf(t, sizeof(t), "%s %-7s", kName[k], v);
-            const int16_t xx = kEnvX + 12 + k * 146;
-            lcd.setForeColor(kKnobColor[k]);
-            lcd.fillRect(xx, kEnvY + kEnvH - 14, 10, 4);
-            text(lcd, t, xx + 14, kEnvY + kEnvH - 18, FONT_07x09, kText, kPanel, LEFT, 17);
+            if (k == 0) msText(v[k], sizeof(v[k]), attackMs(atk));
+            else if (k == 1) { if (dec >= kDecayMax) snprintf(v[k], sizeof(v[k]), "FULL"); else msText(v[k], sizeof(v[k]), decayMs(dec)); }
+            else if (k == 2) snprintf(v[k], sizeof(v[k]), "%u%%", (unsigned)(sus * 5));
+            else { if (rel >= kRelOff) snprintf(v[k], sizeof(v[k]), "OFF"); else msText(v[k], sizeof(v[k]), releaseMs(rel)); }
+            char* o = v[k];   // "2 MS" -> "2MS"
+            for (const char* q = v[k]; *q; q++) if (*q != ' ') *o++ = *q;
+            *o = 0;
         }
-        scr.envGateKey = 0;
+        snprintf(t, sizeof(t), "A %s  D %s  S %s  R %s", v[0], v[1], v[2], v[3]);
+        centredIn(c, sizeof(c), t, 42);
+        dots(lcd, c, kGlassEX + kGlassEW / 2, kEnvY + kEnvH - 30, 2, 2, kInk, kGlass, 1);
         scr.envReadKey = 0;
-        scr.envPh = ph;
-    } else if (ph != scr.envPh) {
+        scr.envPh = phc;
+    } else if (phc != scr.envPh) {
         // only the playhead moved: from where it was (or the start, for a new hit / when it stops) to where it is
         const int16_t old = scr.envPh;
-        scr.envPh = ph;
-        const int16_t lo = ((old >= 0) && (ph >= old)) ? old : 0;
-        int16_t hi = ((old > ph) ? old : ph) + 1;
-        if (hi >= kCurveW) hi = kCurveW - 1;
-        for (int16_t px = lo; px <= hi; px++) envColumn(lcd, h, px, (ph >= 0) && (px <= ph), px == ph);
-        joints();
+        scr.envPh = phc;
+        const int16_t lo = ((old >= 0) && (phc >= old)) ? old : 0;
+        int16_t hi = ((old > phc) ? old : phc);
+        if (hi >= kCols) hi = kCols - 1;
+        for (int16_t c = lo; c <= hi; c++) envColumn(lcd, h, c, (phc >= 0) && (c <= phc), c == phc);
+        badges();
     }
 
-    // the gate: pad held, then let go
-    const bool held = (noteRepeatPads & (1u << l)) != 0;
-    const uint32_t gk = fnv(fnv(key, held), part == 3);
-    if (gk != scr.envGateKey) {
-        scr.envGateKey = gk;
-        const int16_t gy = kGraphY + kGraphH + 6, rel0 = start[3];
-        lcd.setForeColor(kPanel);
-        lcd.fillRect(kCurveX, gy, kCurveW, 22);
-        lcd.setForeColor(held ? kGood : mix(kPanel, kGood, 0.45f));
-        lcd.fillRect(kCurveX, gy, rel0, 6);
-        lcd.setForeColor((part == 3) ? mix(kPanel, kHot, 0.6f) : rgb(60, 64, 56));
-        lcd.fillRect(kCurveX + rel0, gy, h.w[3], 6);
-        text(lcd, "PAD HELD", kCurveX + rel0 / 2, gy + 9, FONT_05x07, held ? kGood : kDim, kPanel, CENTER);
-        text(lcd, "LET GO", kCurveX + rel0 + h.w[3] / 2, gy + 9, FONT_05x07, (part == 3) ? kHot : kDim, kPanel, CENTER);
-    }
-
-    // the readout (top right): which part it is in, and how loud
-    static constexpr const char* kStage[5] = {"ATTACK ", "DECAY  ", "SUSTAIN", "RELEASE", "       "};
+    // the readout (top right of the glass): which part it is in, and how loud
+    static constexpr const char* kStage[4] = {"ATK", "DEC", "SUS", "REL"};
     const uint8_t st = (part < 4) ? part : 4;
     const uint8_t pct = (uint8_t)((level <= 0.0f) ? 0 : ((level >= 1.0f) ? 100 : (level * 100.0f + 0.5f)));
     const uint32_t rk = fnv(fnv(kFnv0, st + 1), pct);
     if (rk != scr.envReadKey) {
         scr.envReadKey = rk;
-        char t[24];
-        if (st < 4) snprintf(t, sizeof(t), "LEVEL %3u%%", (unsigned)pct); else snprintf(t, sizeof(t), "%10s", "");
-        text(lcd, t, kEnvX + kEnvW - 12, kEnvY + 7, FONT_07x09, kText, kPanel, RIGHT);
-        text(lcd, kStage[st], kEnvX + kEnvW - 104, kEnvY + 7, FONT_07x09, (st < 4) ? kKnobColor[st] : kPanel, kPanel, RIGHT);
+        char t[16];
+        if (st < 4) snprintf(t, sizeof(t), "%s %3u%%", kStage[st], (unsigned)pct); else snprintf(t, sizeof(t), "%8s", "");
+        dots(lcd, t, kGlassEX + kGlassEW - 12, kEnvY + 28, 2, 2, kInk, kGlass, 2);
     }
 }
 

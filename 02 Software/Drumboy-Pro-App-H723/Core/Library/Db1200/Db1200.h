@@ -223,8 +223,10 @@ struct Screen {
     uint32_t sliceKey, cardKey[4];                           // INST: what its slice strip and cards show
     int16_t playSlot;                                        // INST / CHOP: the strip's slot the playhead is on (-1: none)
     int16_t reelAng;                                         // CHOP: the reels' angle (degrees)
-    uint32_t envKey, envGateKey, envReadKey;                 // INST ENV row: the graph's shape, the gate bar, the readout
+    uint32_t envKey, envReadKey;                             // INST EDIT row: the envelope's shape, the readout
     int16_t envPh;                                           // ENV: the playhead's column (-1: none)
+    uint32_t ampKey;                                         // INST: the sound sliceAmp was measured from
+    uint8_t sliceAmp[140];                                   // INST: THE SLICE's picture, loudness per dot column (0..5)
     uint8_t clearMid;                                        // INST: the cards' area is to be cleared (left the ENV window)
 };
 extern Screen scr;                                           // RAM_D2, set up by db_screenInit

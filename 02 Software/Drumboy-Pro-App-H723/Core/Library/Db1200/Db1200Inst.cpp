@@ -3,7 +3,7 @@
 // INST + pad (on HOME) opens it for that pad; it is the stock SP page (PAGE_SP) drawn the DB1200 way.
 // Inside the frame (Db1200Frame.cpp):
 //   - left    the pad: its character over its LED meter, the sound and its folder (as on SOUND)
-//   - top     THE SLICE: the whole sound as a strip, the part that plays lit, a playhead while it
+//   - top     THE SLICE: the whole sound as dots on the green glass (look C), the chop as the inverted band, a playhead while it
 //             plays, where it starts and ends and how long it plays (PITCH and its cents counted)
 //   - cards   PITCH (a dial of semitones), DECAY (the fall to silence), CHANNEL (the SP output
 //             filter), SPEED (33 / 45 RPM and the play direction)
@@ -23,9 +23,15 @@ namespace {
 
 constexpr int16_t kSliceX = 232, kSliceY = kMidY, kSliceW = 596, kSliceH = 112;
 constexpr int16_t kGlassX = kSliceX + 8, kGlassY = kSliceY + 22, kGlassW = kSliceW - 16, kGlassH = 82;
-constexpr int16_t kTrackX = kGlassX + 14, kTrackY = kGlassY + 30, kTrackW = kGlassW - 28, kTrackH = 14;
-constexpr int16_t kSlot = 4;                                   // the strip: a bar every 4 px
+constexpr int16_t kTrackX = kGlassX + 14, kTrackW = kGlassW - 28;
+constexpr int16_t kSlot = 4;                                   // the picture: a dot column every 4 px
 constexpr int16_t kSlots = kTrackW / kSlot;
+constexpr int16_t kBadgeY = kGlassY + 8;                       // EDIT: knob 1 / 2 badges on the chop's edges
+constexpr int16_t kWaveY = kGlassY + 16, kWaveH = 46, kWaveDy = 1;   // the dot columns (and the playhead)
+constexpr uint8_t kWaveDots = 11, kWaveMid = 5;                // 11 dots high, the middle one always lit
+constexpr int16_t kTextY = kGlassY + 66;
+constexpr RGB16Color kBandOff = rgb(50, 65, 23);             // an unlit dot inside the chop (ink 82% + glass)
+static_assert(kSlots <= (int16_t)sizeof(db::Screen::sliceAmp), "one loudness per dot column");
 constexpr int16_t kCardX0 = 232, kCardPitch = 151, kCardY = 224, kCardW = 143, kCardH = 172;
 constexpr int16_t kRowsY = kMidY, kRowsH = 184, kNextY = 296, kNextH = 100;
 constexpr float kSrcRate = 44100.0f;
@@ -112,7 +118,7 @@ void Controller::db_drawInst() {
     db_drawSoundChips(full);
 }
 
-// ---- THE SLICE ------------------------------------------------------------------------------------
+// ---- THE SLICE: the sound as dots on the glass (look C), the chop as the inverted band --------------
 
 void Controller::db_drawInstSlice(bool full_) {
     const uint8_t l = (uint8_t)selectedLayerNum;
@@ -121,6 +127,30 @@ void Controller::db_drawInstSlice(bool full_) {
     const int16_t s0 = w.size ? (int16_t)(((uint64_t)w.a * kSlots) / w.size) : 0;
     int16_t s1 = w.size ? (int16_t)(((uint64_t)w.e * kSlots + w.size - 1) / w.size) : 0;
     if (w.size && (s1 <= s0)) s1 = s0 + 1;
+
+    // the picture: how loud each dot column is (measured once per sound, 16-bit pad sector)
+    if (w.size) {
+        const SampleSector& sec = sampleSectorLibrary[L.playSampleSector];
+        const uint32_t ak = fnv(fnv(fnv(kFnv0, (uint32_t)L.playSampleSector + 1), sec.startBlock), w.size);
+        if (ak != scr.ampKey) {
+            scr.ampKey = ak;
+            const volatile int16_t* d = (const volatile int16_t*)sectorAddr((uint8_t)L.playSampleSector);
+            int32_t top = 1;   // (the peaks / 256 first, in sliceAmp itself: no big buffer on the stack)
+            for (int16_t k = 0; k < kSlots; k++) {
+                const uint32_t a = (uint32_t)(((uint64_t)w.size * k) / kSlots), e = (uint32_t)(((uint64_t)w.size * (k + 1)) / kSlots);
+                const uint32_t step = ((e - a) > 64) ? ((e - a) / 64) : 1;   // a long sound: 64 looks per column
+                int32_t m = 0;
+                for (uint32_t n = a; n < e; n += step) { int32_t v = d[n]; if (v < 0) v = -v; if (v > m) m = v; }
+                m >>= 8;
+                scr.sliceAmp[k] = (uint8_t)m;
+                if (m > top) top = m;
+            }
+            for (int16_t k = 0; k < kSlots; k++) {
+                int32_t lv = (int32_t)(((float)scr.sliceAmp[k] * 5.5f) / (float)top + 0.5f);
+                scr.sliceAmp[k] = (uint8_t)((lv > kWaveMid) ? kWaveMid : lv);
+            }
+        }
+    }
 
     // the playhead: where the pad's voice is now (while it plays this bank's sound)
     int16_t ph = -1;
@@ -131,23 +161,29 @@ void Controller::db_drawInstSlice(bool full_) {
             if (ph >= kSlots) ph = kSlots - 1;
         }
     }
-    const bool sliceRow = (env.row == kRowEdit);
+    const bool editRow = (env.row == kRowEdit);
     auto slot = [&](int16_t k_, bool play_) {
         const int16_t x = kTrackX + k_ * kSlot;
-        lcd.setForeColor(kGlass);
-        lcd.fillRect(x, kTrackY - 5, kSlot, kTrackH + 10);
-        if (!w.size) return;
-        const bool in = (k_ >= s0) && (k_ < s1);
-        lcd.setForeColor(play_ ? kHot : (in ? kInk : kGhost));
-        if (play_) lcd.fillRect(x, kTrackY - 5, kSlot - 1, kTrackH + 10);
-        else lcd.fillRect(x, kTrackY, kSlot - 1, kTrackH);
-        if (in && ((k_ == s0) || (k_ == s1 - 1)) && !play_) {   // the edges, taller (on SLICE: the knobs' colours)
-            lcd.setForeColor(sliceRow ? kKnobColor[(k_ == s0) ? 0 : 1] : kInk);
-            lcd.fillRect((k_ == s0) ? x : (x + kSlot - 3), kTrackY - 5, 2, kTrackH + 10);
+        const bool in = w.size && (k_ >= s0) && (k_ < s1);
+        const RGB16Color bg = in ? kInk : kGlass;
+        if (play_) {
+            lcd.setForeColor(kHot);
+            lcd.fillRect(x, kWaveY, kSlot - 1, kWaveH);
+            lcd.setForeColor(bg);
+            lcd.fillRect(x + kSlot - 1, kWaveY, 1, kWaveH);
+            return;
         }
+        RGB16Color dot[kWaveDots];
+        const uint8_t lv = w.size ? scr.sliceAmp[k_] : 0;
+        for (uint8_t r = 0; r < kWaveDots; r++) {
+            const uint8_t dist = (r > kWaveMid) ? (r - kWaveMid) : (kWaveMid - r);
+            const bool lit = w.size && (dist <= lv);
+            dot[r] = in ? (lit ? kGlass : kBandOff) : (lit ? kInk : kGhost);
+        }
+        dotColumn(lcd, x, kWaveY, kWaveH, bg, dot, kWaveDots, kWaveDy);
     };
 
-    uint32_t key = fnv(fnv(fnv(fnv(kFnv0, l + 1), w.size), w.a), w.e);
+    uint32_t key = fnv(fnv(fnv(fnv(fnv(kFnv0, l + 1), w.size), w.a), w.e), scr.ampKey);
     key = fnv(fnv(fnv(key, (uint32_t)(db_cents(l) + 5000)), menu), env.row);
     if (full_ || (key != scr.sliceKey)) {
         const bool whole = full_ || (scr.sliceKey == 0);
@@ -159,33 +195,47 @@ void Controller::db_drawInstSlice(bool full_) {
         }
         for (int16_t k = 0; k < kSlots; k++) slot(k, k == ph);
         scr.playSlot = ph;
-        // how long it plays (PITCH and its cents count), where it starts and ends
+        // EDIT: knob 1 sits on the start, knob 2 on the end
+        lcd.setForeColor(kGlass);
+        lcd.fillRect(kGlassX + 2, kGlassY + 1, kGlassW - 4, kWaveY - kGlassY - 1);
+        if (editRow && w.size) {
+            for (uint8_t n = 0; n < 2; n++) {
+                int16_t cx = kTrackX + ((n == 0) ? s0 : s1) * kSlot;
+                if (cx < kGlassX + 10) cx = kGlassX + 10;
+                if (cx > kGlassX + kGlassW - 10) cx = kGlassX + kGlassW - 10;
+                const char num[2] = {(char)('1' + n), 0};
+                lcd.setForeColor(kKnobColor[n]);
+                lcd.fillCircle(cx, kBadgeY, 7);
+                text(lcd, num, cx + 1, kBadgeY - 4, FONT_07x09, kEye, kKnobColor[n], CENTER);
+            }
+        }
+        // where it starts, how long it plays (PITCH and its cents count), where it ends
         char t[32], v[16], c[32];
-        if (w.size) {
-            const float ratio = exp2f((float)db_cents(l) * (1.0f / 1200.0f));   // (45 RPM: the same pitch, so the same length)
-            secs(v, sizeof(v), (uint32_t)((float)(w.e - w.a) * 1000.0f / (kSrcRate * ratio) + 0.5f));
-            snprintf(t, sizeof(t), "%cPLAYS %s", kGlyphPlay, v);
-        } else snprintf(t, sizeof(t), "NO SOUND");
-        centred(c, sizeof(c), t, 18);
-        dots(lcd, c, kGlassX + kGlassW / 2, kGlassY + 8, 2, 2, kInk, kGlass, 1);
         if (w.size) {
             secs(v, sizeof(v), (uint32_t)((float)w.a * 1000.0f / kSrcRate + 0.5f));
             snprintf(t, sizeof(t), "START %-7s", v);
         } else snprintf(t, sizeof(t), "%13s", "");
-        dots(lcd, t, kTrackX, kGlassY + 58, 2, 2, kInk, kGlass);
+        dots(lcd, t, kTrackX, kTextY, 2, 2, kInk, kGlass);
+        if (w.size) {
+            const float ratio = exp2f((float)db_cents(l) * (1.0f / 1200.0f));   // (45 RPM: the same pitch, so the same length)
+            secs(v, sizeof(v), (uint32_t)((float)(w.e - w.a) * 1000.0f / (kSrcRate * ratio) + 0.5f));
+            snprintf(t, sizeof(t), "PLAYS %s", v);
+        } else snprintf(t, sizeof(t), "NO SOUND");
+        centred(c, sizeof(c), t, 13);
+        dots(lcd, c, kGlassX + kGlassW / 2, kTextY, 2, 2, kInk, kGlass, 1);
         if (w.size) {
             secs(v, sizeof(v), (uint32_t)((float)w.e * 1000.0f / kSrcRate + 0.5f));
             snprintf(t, sizeof(t), "  END %s", v);
         } else snprintf(t, sizeof(t), "%13s", "");
         char r[16];
         snprintf(r, sizeof(r), "%13.13s", t);
-        dots(lcd, r, kTrackX + kTrackW, kGlassY + 58, 2, 2, kInk, kGlass, 2);
-        // which row knobs 5-8 are on
+        dots(lcd, r, kTrackX + kTrackW, kTextY, 2, 2, kInk, kGlass, 2);
+        // which row the knobs are on
         static constexpr const char* kOn[kRowCount] = {"KNOBS 5-8 ON VOICE", "  KNOBS 1-4 = CHOP", " KNOBS 5-8 ON FEEL"};
-        text(lcd, kOn[(env.row < kRowCount) ? env.row : 0], kSliceX + kSliceW - 12, kSliceY + 6, FONT_07x09, (env.row == kRowEdit) ? kHot : kDim, kPanel, RIGHT);
+        text(lcd, kOn[(env.row < kRowCount) ? env.row : 0], kSliceX + kSliceW - 12, kSliceY + 6, FONT_07x09, editRow ? kHot : kDim, kPanel, RIGHT);
         return;
     }
-    if (ph != scr.playSlot) {   // only the playhead moved: two slots
+    if (ph != scr.playSlot) {   // only the playhead moved: two columns
         const int16_t old = scr.playSlot;
         scr.playSlot = ph;
         if (old >= 0) slot(old, false);

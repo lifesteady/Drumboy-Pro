@@ -147,6 +147,21 @@ void drawCritter(Lcd& l_, const Pose& p_, int16_t x0_, int16_t x1_, int16_t y0_,
     }
 }
 
+void dotColumn(Lcd& l_, int16_t x_, int16_t y0_, int16_t h_, RGB16Color bg_, const RGB16Color* dot_, uint8_t n_, int16_t dy_) {
+    constexpr int16_t kMax = 120;
+    if (h_ > kMax) h_ = kMax;
+    if (h_ <= 0) return;
+    RGB16Color col[kMax];
+    for (int16_t r = 0; r < h_; r++) col[r] = bg_;
+    for (uint8_t i = 0; i < n_; i++) {
+        const int16_t y = dy_ + 4 * i;
+        for (int16_t k = 0; k < 3; k++) if ((y + k >= 0) && (y + k < h_)) col[y + k] = dot_[i];
+    }
+    for (int16_t k = 0; k < 3; k++) l_.drawColumn((uint16_t)(x_ + k), (uint16_t)y0_, (uint16_t)h_, col);
+    for (int16_t r = 0; r < h_; r++) col[r] = bg_;
+    l_.drawColumn((uint16_t)(x_ + 3), (uint16_t)y0_, (uint16_t)h_, col);
+}
+
 namespace {
 inline uint32_t rnd() {
     scr.rand = scr.rand * 1664525u + 1013904223u;
