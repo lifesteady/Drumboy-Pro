@@ -1,10 +1,10 @@
 // DB1200 build, step 2: chop by ear. No waveforms: the chop loops and the knobs move its start and
 // end while you listen. Compiles to nothing in the main firmware (no DB1200_BUILD).
 //
-// Where: the INST page's SLICE row (UP / DOWN, or ADD + INST; Db1200Rows.cpp). Knobs 5-8:
-//   5 START   6 END   7 SLIDE (both, the length stays)   8 LOOP (right = on, left = off)
-//   hold ADD while turning 5-7 for the finest steps (one SP tick); faster turns take bigger steps.
-// (ear_knob counts them 0-3. The older tape-loop page, PAGE_EAR, used knobs 1-4; it is not opened now.)
+// Where: the INST page's EDIT row (UP / DOWN, or ADD + INST; Db1200Rows.cpp). Knobs 1-4:
+//   1 START   2 END   3 SLIDE (both, the length stays)   4 LOOP (right = on, left = off)
+//   hold ADD while turning 1-3 for the finest steps (one SP tick); faster turns take bigger steps.
+// (The older tape-loop page, PAGE_EAR, used the same knobs; it is not opened now.)
 //
 // The chop is kept per drum and per pad bank (Layer / Sound::dbChopA / dbChopB), saved with the
 // project or kit (bank A in the extension area, banks B-D at the end of the banks file). A hit
@@ -199,7 +199,7 @@ void Controller::ear_watch() {
     const int8_t s = selectedLayerNum;
     const bool inst = ((menu == LAYER_INST_0_MENU) || (menu == LAYER_INST_1_MENU) || (menu == LAYER_INST_2_MENU)) && (s >= 0) && (s < kLayerLibrarySize);
     if ((page == PAGE_EAR) && !inst) page_close();
-    const bool up = (page == PAGE_EAR) || ((page == PAGE_SP) && (db::env.row == db::kRowSlice) && inst);   // (the INST page's SLICE row is chop by ear too)
+    const bool up = (page == PAGE_EAR) || ((page == PAGE_SP) && (db::env.row == db::kRowEdit) && inst);   // (the INST page's EDIT row is chop by ear too)
     if (!up) {
         if (earLoop >= 0) ear_loop(false);
         earDrum = -1;

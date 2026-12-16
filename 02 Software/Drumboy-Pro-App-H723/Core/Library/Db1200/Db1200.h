@@ -251,12 +251,12 @@ static inline int16_t oldCents(uint8_t raw_, uint8_t fmt_) {
     return (int16_t)(d * ((fmt_ == 1) ? 48 : 24));
 }
 
-// The INST page's rows: UP / DOWN pick what knobs 5-8 do there (Db1200Rows.cpp).
-//   VOICE  LEVEL  PITCH  PLAY  DECAY          (the stock INST menu's knobs)
-//   SLICE  START  END    SLIDE LOOP           the chop (chop by ear, Db1200Chop.cpp)
-//   ENV    ATTACK DECAY  SUSTAIN RELEASE      the drum's envelope (DECAY is the same as VOICE's)
-//   FEEL   TIMING CHANCE  -     -
-constexpr uint8_t kRowVoice = 0, kRowSlice = 1, kRowEnv = 2, kRowFeel = 3, kRowCount = 4;
+// The INST page's rows: UP / DOWN pick them (Db1200Rows.cpp).
+//   VOICE  knobs 5-8 LEVEL PITCH PLAY DECAY           (the stock INST menu's knobs)
+//   EDIT   knobs 1-4 START END SLIDE LOOP             the chop (chop by ear, Db1200Chop.cpp)
+//          knobs 5-8 ATTACK DECAY SUSTAIN RELEASE     the envelope (DECAY is the same as VOICE's)
+//   FEEL   knobs 5-8 TIMING CHANCE  -  -
+constexpr uint8_t kRowVoice = 0, kRowEdit = 1, kRowFeel = 2, kRowCount = 3;
 
 // ENV. ATTACK is the drum's envelope attack (Layer::envAttack, in every file already) in 31 steps.
 // SUSTAIN and RELEASE are new: after the attack and DECAY the sound stays at SUSTAIN while the pad

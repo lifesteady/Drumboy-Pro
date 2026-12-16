@@ -7,11 +7,11 @@
 //             plays, where it starts and ends and how long it plays (PITCH and its cents counted)
 //   - cards   PITCH (a dial of semitones), DECAY (the fall to silence), CHANNEL (the SP output
 //             filter), SPEED (33 / 45 RPM and the play direction)
-//   - right   which row knobs 5-8 are on (VOICE / SLICE / ENV / FEEL, UP / DOWN: Db1200Rows.cpp), and NEXT
+//   - right   the row (VOICE / EDIT / FEEL, UP / DOWN: Db1200Rows.cpp), and NEXT
 //   - bottom  the 10 pads (as on SOUND)
-// On the SLICE / ENV / FEEL rows the four cards are that row's (Db1200Rows.cpp draws them).
-// Knobs: 1 FOLDER  2 SOUND  3 CHANNEL  4 SPEED (45 RPM), the same on every row.
-// Keys: INST = SOUND (pick sounds), ADD + INST = the SLICE row (chop by ear).
+// On EDIT the cards are one envelope window, on FEEL its own cards (Db1200Rows.cpp draws them).
+// Knobs: 1 FOLDER  2 SOUND  3 CHANNEL  4 SPEED (45 RPM) on VOICE and FEEL (EDIT: the chop).
+// Keys: INST = SOUND (pick sounds), ADD + INST = the EDIT row (chop by ear + envelope).
 // Everything is drawn in pieces, only what changed. State: db::scr (RAM_D2); no static locals.
 #ifdef DB1200_BUILD
 
@@ -131,7 +131,7 @@ void Controller::db_drawInstSlice(bool full_) {
             if (ph >= kSlots) ph = kSlots - 1;
         }
     }
-    const bool sliceRow = (env.row == kRowSlice);
+    const bool sliceRow = (env.row == kRowEdit);
     auto slot = [&](int16_t k_, bool play_) {
         const int16_t x = kTrackX + k_ * kSlot;
         lcd.setForeColor(kGlass);
@@ -181,8 +181,8 @@ void Controller::db_drawInstSlice(bool full_) {
         snprintf(r, sizeof(r), "%13.13s", t);
         dots(lcd, r, kTrackX + kTrackW, kGlassY + 58, 2, 2, kInk, kGlass, 2);
         // which row knobs 5-8 are on
-        static constexpr const char* kOn[kRowCount] = {"KNOBS 5-8 ON  VOICE", "KNOBS 5-8 ON  SLICE", "KNOBS 5-8 ON    ENV", "KNOBS 5-8 ON   FEEL"};
-        text(lcd, kOn[(env.row < kRowCount) ? env.row : 0], kSliceX + kSliceW - 12, kSliceY + 6, FONT_07x09, kDim, kPanel, RIGHT);
+        static constexpr const char* kOn[kRowCount] = {"KNOBS 5-8 ON VOICE", "  KNOBS 1-4 = CHOP", " KNOBS 5-8 ON FEEL"};
+        text(lcd, kOn[(env.row < kRowCount) ? env.row : 0], kSliceX + kSliceW - 12, kSliceY + 6, FONT_07x09, (env.row == kRowEdit) ? kHot : kDim, kPanel, RIGHT);
         return;
     }
     if (ph != scr.playSlot) {   // only the playhead moved: two slots
@@ -196,7 +196,7 @@ void Controller::db_drawInstSlice(bool full_) {
 // ---- the cards ------------------------------------------------------------------------------------
 
 void Controller::db_drawInstCard(uint8_t i_, bool full_) {
-    if (env.row != kRowVoice) { db_drawRowCard(i_, full_); return; }   // SLICE / ENV / FEEL (Db1200Rows.cpp)
+    if (env.row != kRowVoice) { db_drawRowCard(i_, full_); return; }   // EDIT / FEEL (Db1200Rows.cpp)
     const uint8_t l = (uint8_t)selectedLayerNum;
     const Layer& L = layerLibrary[l];
     const uint8_t dec = db_decay(l);
@@ -326,8 +326,8 @@ void Controller::db_drawInstSide(bool full_) {
     lcd.setForeColor(kBg);
     lcd.fillRect(kTabRX - 10, kRowsY, 10, kRowsH);
     fillRRect(lcd, kTabRX, kRowsY, kTabW, kRowsH, 6, kPanel);
-    text(lcd, "KNOBS 5-8", cx, kRowsY + 6, FONT_07x09, kLabel, kPanel, CENTER);
-    static constexpr const char* kRow[kRowCount] = {"VOICE", "SLICE", "ENV", "FEEL"};
+    text(lcd, "ROW", cx, kRowsY + 6, FONT_07x09, kLabel, kPanel, CENTER);
+    static constexpr const char* kRow[kRowCount] = {"VOICE", "EDIT", "FEEL"};
     for (uint8_t j = 0; j < kRowCount; j++) {
         const bool on = (j == row);
         const int16_t yy = kRowsY + 20 + j * 32;
@@ -352,15 +352,15 @@ void Controller::db_drawInstSide(bool full_) {
     text(lcd, "NEXT", cx, kNextY + 6, FONT_07x09, kLabel, kPanel, CENTER);
     dots(lcd, "INST", cx, kNextY + 22, 2, 2, kGood, kGood, 1);
     text(lcd, "SOUNDS", cx, kNextY + 40, FONT_07x09, kText, kPanel, CENTER);
-    if (row == kRowSlice) {
-        text(lcd, "ADD + TURN", cx, kNextY + 62, FONT_07x09, kHot, kPanel, CENTER);
-        text(lcd, "ONE SP TICK", cx, kNextY + 78, FONT_07x09, kText, kPanel, CENTER);
+    if (row == kRowEdit) {
+        text(lcd, "HOLD THE PAD", cx, kNextY + 62, FONT_07x09, kHot, kPanel, CENTER);
+        text(lcd, "= SUSTAIN", cx, kNextY + 78, FONT_07x09, kText, kPanel, CENTER);
     } else if (row == kRowVoice) {
         text(lcd, "ADD+INST", cx, kNextY + 62, FONT_07x09, kHot, kPanel, CENTER);
         text(lcd, "CHOP BY EAR", cx, kNextY + 78, FONT_07x09, kText, kPanel, CENTER);
     } else {
-        text(lcd, "HOLD THE PAD", cx, kNextY + 62, FONT_07x09, kHot, kPanel, CENTER);
-        text(lcd, (row == kRowEnv) ? "= SUSTAIN" : "TO HEAR IT", cx, kNextY + 78, FONT_07x09, kText, kPanel, CENTER);
+        text(lcd, "HIT THE PAD", cx, kNextY + 62, FONT_07x09, kHot, kPanel, CENTER);
+        text(lcd, "TO HEAR IT", cx, kNextY + 78, FONT_07x09, kText, kPanel, CENTER);
     }
 }
 

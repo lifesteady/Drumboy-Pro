@@ -422,7 +422,8 @@ void Controller::db_drawKnob(uint8_t k_) {
     const Knob& kb = scr.knob[k_];
     const bool hot = (scr.hotKnob == (int8_t)k_);
     const bool used = (encoder[k_].function != ENC_FNC_NONE) || kb.label[0] || kb.value[0];
-    const uint8_t rowTag = ((page == PAGE_SP) && (k_ >= 4)) ? (uint8_t)(env.row + 1) : 0;   // INST: the row knobs 5-8 are on
+    // INST: the row these knobs are on (EDIT: 1-4 the chop, 5-8 the envelope)
+    const uint8_t rowTag = (page != PAGE_SP) ? 0 : ((k_ >= 4) ? (uint8_t)(env.row + 1) : ((env.row == kRowEdit) ? (uint8_t)(kRowCount + 1) : 0));
     uint32_t key = fnv(fnv(fnv(kFnv0, hot), used), rowTag);
     key = fnvs(fnvs(fnvs(fnvs(key, kb.label), kb.tag), kb.unit), kb.value);
     if (key == scr.knobKey[k_]) return;
@@ -446,9 +447,9 @@ void Controller::db_drawKnob(uint8_t k_) {
     // name (and a tag, if the menu put one in the box)
     text(lcd, knobName(kb.label), x + 32, y + 9, FONT_10x14, used ? kLabel : kLine, kPanel, LEFT, rowTag ? 7 : 11);
     if (rowTag) {
-        static constexpr const char* kRowTag[kRowCount] = {"VOICE", "SLICE", "ENV", "FEEL"};
+        static constexpr const char* kRowTag[kRowCount + 1] = {"VOICE", "ENV", "FEEL", "SLICE"};
         fillRRect(lcd, x + kKnobW - 56, y + 6, 50, 16, 3, kHot);
-        text(lcd, kRowTag[(rowTag - 1) % kRowCount], x + kKnobW - 31, y + 10, FONT_05x07, kBg, kHot, CENTER);
+        text(lcd, kRowTag[(rowTag - 1) % (kRowCount + 1)], x + kKnobW - 31, y + 10, FONT_05x07, kBg, kHot, CENTER);
     } else if (kb.tag[0]) text(lcd, kb.tag, x + kKnobW - 8, y + 11, FONT_07x09, kDim, kPanel, RIGHT, 6);
     // the value on the green glass
     fillRRect(lcd, gx, gy, gw, gh, 3, used ? kGlass : mix(kPanel, kGlass, 0.25f));

@@ -4224,7 +4224,7 @@ void Controller::encoder_setGlobalFunction(uint8_t bankNum_, uint8_t encoderNum_
 void Controller::encoder_incValue(uint8_t encoderNum_) {
 #ifdef DB1200_BUILD
     if ((page == PAGE_EAR) && (encoderNum_ < 4)) { ear_knob(encoderNum_, 1); return; }   // DB1200 build: chop by ear
-    if ((page == PAGE_SP) && (encoderNum_ >= 4) && (db::env.row != db::kRowVoice)) { db_rowKnob(encoderNum_ - 4, 1); return; }   // DB1200 build: INST rows
+    if ((page == PAGE_SP) && (((encoderNum_ >= 4) && (db::env.row != db::kRowVoice)) || (db::env.row == db::kRowEdit))) { db_rowKnob(encoderNum_, 1); return; }   // DB1200 build: INST rows (EDIT: all eight)
 #endif
     if ((page == PAGE_SP) && ((encoderNum_ == 2) || (encoderNum_ == 3))) { sp_knob(encoderNum_, 1); return; }   // custom: SP FILTER / SWEEP
     if (page == PAGE_SYNTH) { synth_knob(encoderNum_, 1); return; }   // custom: SYNTH knobs
@@ -4933,7 +4933,7 @@ void Controller::encoder_incValue(uint8_t encoderNum_) {
 void Controller::encoder_decValue(uint8_t encoderNum_) {
 #ifdef DB1200_BUILD
     if ((page == PAGE_EAR) && (encoderNum_ < 4)) { ear_knob(encoderNum_, -1); return; }   // DB1200 build: chop by ear
-    if ((page == PAGE_SP) && (encoderNum_ >= 4) && (db::env.row != db::kRowVoice)) { db_rowKnob(encoderNum_ - 4, -1); return; }   // DB1200 build: INST rows
+    if ((page == PAGE_SP) && (((encoderNum_ >= 4) && (db::env.row != db::kRowVoice)) || (db::env.row == db::kRowEdit))) { db_rowKnob(encoderNum_, -1); return; }   // DB1200 build: INST rows (EDIT: all eight)
 #endif
     if ((page == PAGE_SP) && ((encoderNum_ == 2) || (encoderNum_ == 3))) { sp_knob(encoderNum_, -1); return; }   // custom: SP FILTER / SWEEP
     if (page == PAGE_SYNTH) { synth_knob(encoderNum_, -1); return; }   // custom: SYNTH knobs

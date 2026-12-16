@@ -1,14 +1,13 @@
 // DB1200 build: the INST page's four rows (approved mock-ups rows-1 .. rows-4) and ENV's SUSTAIN /
 // RELEASE. Compiles to nothing in the main firmware.
 //
-// On the INST page UP / DOWN pick what knobs 5-8 do (INST + the pad again steps on, round):
-//   VOICE  LEVEL  PITCH  PLAY  DECAY        the stock INST menu's knobs (Db1200Inst.cpp draws its cards)
-//   SLICE  START  END    SLIDE LOOP         the chop, by ear (Db1200Chop.cpp moves it): ADD = one SP tick
-//   ENV    ATTACK DECAY  SUSTAIN RELEASE    the drum's envelope; DECAY is VOICE's DECAY
-//   FEEL   TIMING CHANCE  -     -           how late it plays, how often
-// ADD + INST jumps to SLICE (and back to VOICE). Knobs 1-4 stay FOLDER / SOUND / CHANNEL / SPEED.
-// THE SLICE window, the pad and the chips stay put on every row; only the four cards and knobs 5-8
-// change. Their boxes carry the row's name in orange. State: db::env (RAM_D2), no static locals.
+// On the INST page UP / DOWN pick the row (INST + the pad again steps on, round):
+//   VOICE  knobs 5-8 LEVEL PITCH PLAY DECAY (the stock INST menu's; Db1200Inst.cpp draws its cards)
+//   EDIT   knobs 1-4 START END SLIDE LOOP: the chop, by ear, over THE SLICE (Db1200Chop.cpp; ADD = one SP tick)
+//          knobs 5-8 ATTACK DECAY SUSTAIN RELEASE: the envelope, in one window with a playhead
+//   FEEL   knobs 5-8 TIMING CHANCE - -
+// ADD + INST jumps to EDIT (and back to VOICE). On VOICE / FEEL knobs 1-4 are FOLDER SOUND CHANNEL SPEED.
+// The knob boxes a row uses carry its name in orange. State: db::env (RAM_D2), no static locals.
 #ifdef DB1200_BUILD
 
 #include "Db1200Draw.h"
@@ -24,7 +23,6 @@ static_assert(sizeof(db::Voice) == 28, "SUSTAIN / RELEASE fill Voice's padding: 
 namespace {
 
 constexpr int16_t kCardX0 = 232, kCardPitch = 151, kCardY = 224, kCardW = 143, kCardH = 172;
-const char* const kRowName[kRowCount] = {"VOICE", "SLICE", "ENV", "FEEL"};
 
 uint32_t soundSize(const Layer& L_, const SampleSector* lib_) {
     if (!L_.samplePlay || (L_.playSampleSector < 0) || (L_.playSampleSector >= kSampleSectorLibrarySize)) return 0;
@@ -72,13 +70,6 @@ void centredIn(char* o_, size_t n_, const char* s_, uint8_t w_) {
     memset(o_, ' ', w_);
     memcpy(o_ + (w_ - len) / 2, s_, len);
     o_[w_] = 0;
-}
-
-void arrowPair(Lcd& l_, int16_t cx_, int16_t y_, RGB16Color c_, int16_t gap_) {
-    /// @brief  < >  under a strip: this edge moves.
-    l_.setForeColor(c_);
-    l_.fillTriangle(cx_ - gap_, y_ + 4, cx_ - gap_ + 6, y_, cx_ - gap_ + 6, y_ + 8);
-    l_.fillTriangle(cx_ + gap_, y_ + 4, cx_ + gap_ - 6, y_, cx_ + gap_ - 6, y_ + 8);
 }
 
 }  // namespace
@@ -139,11 +130,13 @@ void Controller::db_rowSet(uint8_t row_) {
         encoder_update();
     }
     if (row_ == env.row) return;
-    if ((env.row == kRowSlice) && (earLoop >= 0)) ear_loop(false);   // leaving SLICE: the loop stops
-    if (env.row == kRowEnv) scr.clearMid = 1;                        // leaving the ENV window: the cards go on black
+    if (env.row == kRowEdit) {
+        if (earLoop >= 0) ear_loop(false);   // leaving EDIT: the loop stops
+        scr.clearMid = 1;                    // and its envelope window goes before the cards
+    }
     env.row = row_;
+    if (row_ == kRowEdit) earDrum = selectedLayerNum;
     scr.envKey = 0;
-    if (row_ == kRowSlice) earDrum = selectedLayerNum;
     scr.refill = 1;
     scr.sliceKey = 0;
     scr.sideKey = 0;
@@ -159,237 +152,159 @@ void Controller::db_rowStep(int8_t dir_, bool wrap_) {
 }
 
 void Controller::db_rowChop() {
-    /// @brief ADD + INST: the SLICE row (chop by ear) on the pad's INST page; again: back to VOICE.
+    /// @brief ADD + INST: the EDIT row (chop by ear + envelope) on the pad's INST page; again: back to VOICE.
     if (page != PAGE_SP) {
-        if ((env.row == kRowSlice) && (earLoop >= 0)) ear_loop(false);
+        if ((env.row == kRowEdit) && (earLoop >= 0)) ear_loop(false);
         env.row = kRowVoice;
         spKnobsDrawn = false;
         page_open(PAGE_SP);
         if (page != PAGE_SP) return;
-        db_rowSet(kRowSlice);
+        db_rowSet(kRowEdit);
         return;
     }
-    db_rowSet((env.row == kRowSlice) ? kRowVoice : kRowSlice);
+    db_rowSet((env.row == kRowEdit) ? kRowVoice : kRowEdit);
 }
 
 void Controller::db_rowKnob(uint8_t k_, int8_t dir_) {
-    /// @brief Knobs 5-8 (k_ 0-3) on SLICE / ENV / FEEL.
+    /// @brief A knob (0-7) on EDIT (1-4 the chop, 5-8 the envelope) or FEEL (5-8).
     if ((selectedLayerNum < 0) || (selectedLayerNum >= kLayerLibrarySize) || alertFlag) return;
     const uint8_t l = (uint8_t)selectedLayerNum;
     Layer& L = layerLibrary[l];
-    switch (env.row) {
-        case kRowSlice:
+    if (env.row == kRowEdit) {
+        if (k_ < 4) {
             earDrum = (int8_t)l;
-            ear_knob(k_, dir_);   // 0 START  1 END  2 SLIDE  3 LOOP (ADD: one SP tick)
-            break;
-        case kRowEnv:
-            if (k_ == 0) {
-                int16_t n = (int16_t)db_attack(l) + dir_;
-                if (n < 0) n = 0;
-                if (n > kAtkMax) n = kAtkMax;
-                float v = 0.0f;
-                if (n > 0) v = (float)kEnvFull * sqrtf(attackMs((uint8_t)n) / kEnvAttackMaxMs);
-                uint16_t a = (uint16_t)(v + 0.5f);
-                if (a > kEnvFull) a = kEnvFull;
-                L.envAttack = a;
-            } else if (k_ == 1) {
-                db_decayStep(l, dir_);
-            } else if (k_ == 2) {
-                int16_t n = (int16_t)env.sus[l] + dir_;
-                if (n < 0) n = 0;
-                if (n > kSusMax) n = kSusMax;
-                env.sus[l] = (uint8_t)n;
-            } else {
-                int16_t n = (int16_t)env.rel[l] + dir_;
-                if (n < 0) n = 0;
-                if (n > kRelOff) n = kRelOff;
-                env.rel[l] = (uint8_t)n;
-            }
-            break;
-        case kRowFeel:
-            if (k_ == 0) {
-                int16_t n = (int16_t)L.timing + dir_;
-                if (n < kMinLayerTiming) n = kMinLayerTiming;
-                if (n > kMaxLayerTiming) n = kMaxLayerTiming;
-                layerInst_setTiming(l, (uint8_t)n);
-            } else if (k_ == 1) {
-                int16_t n = (int16_t)L.probability + dir_ * (keyboard.shiftKeyPress ? 1 : 5);
-                if (n < kMinLayerProbability) n = kMinLayerProbability;
-                if (n > kMaxLayerProbability) n = kMaxLayerProbability;
-                layerInst_setProbability(l, (uint8_t)n);
-            }
-            break;
-        default:
-            return;
-    }
+            ear_knob(k_, dir_);   // 1 START  2 END  3 SLIDE  4 LOOP (ADD: one SP tick)
+        } else if (k_ == 4) {
+            int16_t n = (int16_t)db_attack(l) + dir_;
+            if (n < 0) n = 0;
+            if (n > kAtkMax) n = kAtkMax;
+            float v = 0.0f;
+            if (n > 0) v = (float)kEnvFull * sqrtf(attackMs((uint8_t)n) / kEnvAttackMaxMs);
+            uint16_t a = (uint16_t)(v + 0.5f);
+            if (a > kEnvFull) a = kEnvFull;
+            L.envAttack = a;
+        } else if (k_ == 5) {
+            db_decayStep(l, dir_);
+        } else if (k_ == 6) {
+            int16_t n = (int16_t)env.sus[l] + dir_;
+            if (n < 0) n = 0;
+            if (n > kSusMax) n = kSusMax;
+            env.sus[l] = (uint8_t)n;
+        } else {
+            int16_t n = (int16_t)env.rel[l] + dir_;
+            if (n < 0) n = 0;
+            if (n > kRelOff) n = kRelOff;
+            env.rel[l] = (uint8_t)n;
+        }
+    } else if (env.row == kRowFeel) {
+        if (k_ == 4) {
+            int16_t n = (int16_t)L.timing + dir_;
+            if (n < kMinLayerTiming) n = kMinLayerTiming;
+            if (n > kMaxLayerTiming) n = kMaxLayerTiming;
+            layerInst_setTiming(l, (uint8_t)n);
+        } else if (k_ == 5) {
+            int16_t n = (int16_t)L.probability + dir_ * (keyboard.shiftKeyPress ? 1 : 5);
+            if (n < kMinLayerProbability) n = kMinLayerProbability;
+            if (n > kMaxLayerProbability) n = kMaxLayerProbability;
+            layerInst_setProbability(l, (uint8_t)n);
+        } else return;
+    } else return;
     db_rowFillKnobs();
     page_markDirty(PAGE_SP);
 }
 
 void Controller::db_rowFillKnobs() {
-    /// @brief Knob boxes 5-8 on SLICE / ENV / FEEL (VOICE's are the stock menu's, caught as drawn).
+    /// @brief The knob boxes EDIT / FEEL use (VOICE's are the stock menu's, caught as drawn).
     if ((page != PAGE_SP) || (env.row == kRowVoice) || (selectedLayerNum < 0) || (selectedLayerNum >= kLayerLibrarySize)) return;
     const uint8_t l = (uint8_t)selectedLayerNum;
     const Layer& L = layerLibrary[l];
-    Knob* k = &scr.knob[4];
+    Knob* k = scr.knob;
     char v[12];
-    switch (env.row) {
-        case kRowSlice: {
-            const uint32_t size = soundSize(L, sampleSectorLibrary);
-            if (size < 4) {
-                putKnob(k[0], "START", "-"); putKnob(k[1], "END", "-"); putKnob(k[2], "SLIDE", "-");
-            } else {
-                uint32_t a, e;
-                chopOf(L, size, a, e);
-                secs3(v, sizeof(v), a); putKnob(k[0], "START", v);
-                secs3(v, sizeof(v), e); putKnob(k[1], "END", v);
-                secs3(v, sizeof(v), e - a); putKnob(k[2], "SLIDE", v);
-            }
-            putKnob(k[3], "LOOP", (earLoop == (int8_t)l) ? "ON" : "OFF");
-            break;
+    if (env.row == kRowEdit) {
+        const uint32_t size = soundSize(L, sampleSectorLibrary);
+        if (size < 4) {
+            putKnob(k[0], "START", "-"); putKnob(k[1], "END", "-"); putKnob(k[2], "SLIDE", "-");
+        } else {
+            uint32_t a, e;
+            chopOf(L, size, a, e);
+            secs3(v, sizeof(v), a); putKnob(k[0], "START", v);
+            secs3(v, sizeof(v), e); putKnob(k[1], "END", v);
+            secs3(v, sizeof(v), e - a); putKnob(k[2], "SLIDE", v);
         }
-        case kRowEnv: {
-            msText(v, sizeof(v), attackMs(db_attack(l))); putKnob(k[0], "ATTACK", v);
-            const uint8_t d = db_decay(l);
-            if (d >= kDecayMax) snprintf(v, sizeof(v), "FULL"); else msText(v, sizeof(v), decayMs(d));
-            putKnob(k[1], "DECAY", v);
-            snprintf(v, sizeof(v), "%u%%", (unsigned)(env.sus[l] * 5)); putKnob(k[2], "SUSTAIN", v);
-            if (env.rel[l] >= kRelOff) snprintf(v, sizeof(v), "OFF"); else msText(v, sizeof(v), releaseMs(env.rel[l]));
-            putKnob(k[3], "RELEASE", v);
-            break;
-        }
-        default: {
-            timingText(v, sizeof(v), L.timing); putKnob(k[0], "TIMING", v);
-            snprintf(v, sizeof(v), "%u%%", (unsigned)L.probability); putKnob(k[1], "CHANCE", v);
-            putKnob(k[2], "FREE", "--");
-            putKnob(k[3], "FREE", "--");
-            break;
-        }
+        putKnob(k[3], "LOOP", (earLoop == (int8_t)l) ? "ON" : "OFF");
+        msText(v, sizeof(v), attackMs(db_attack(l))); putKnob(k[4], "ATTACK", v);
+        const uint8_t d = db_decay(l);
+        if (d >= kDecayMax) snprintf(v, sizeof(v), "FULL"); else msText(v, sizeof(v), decayMs(d));
+        putKnob(k[5], "DECAY", v);
+        snprintf(v, sizeof(v), "%u%%", (unsigned)(env.sus[l] * 5)); putKnob(k[6], "SUSTAIN", v);
+        if (env.rel[l] >= kRelOff) snprintf(v, sizeof(v), "OFF"); else msText(v, sizeof(v), releaseMs(env.rel[l]));
+        putKnob(k[7], "RELEASE", v);
+        return;
     }
+    timingText(v, sizeof(v), L.timing); putKnob(k[4], "TIMING", v);
+    snprintf(v, sizeof(v), "%u%%", (unsigned)L.probability); putKnob(k[5], "CHANCE", v);
+    putKnob(k[6], "FREE", "--");
+    putKnob(k[7], "FREE", "--");
 }
 
-// ---- the cards on SLICE / ENV / FEEL ---------------------------------------------------------------
+// ---- the cards on FEEL (EDIT has the envelope window instead) -----------------------------------------
 
 void Controller::db_drawRowCard(uint8_t i_, bool full_) {
-    if (env.row == kRowEnv) { if (i_ == 0) db_drawEnvWindow(full_); return; }   // ENV: one window, not four cards
+    if (env.row == kRowEdit) { if (i_ == 0) db_drawEnvWindow(full_); return; }
     const uint8_t l = (uint8_t)selectedLayerNum;
     const Layer& L = layerLibrary[l];
-    const uint8_t row = env.row;
-    const uint32_t size = soundSize(L, sampleSectorLibrary);
-    uint32_t a = 0, e = 0;
-    if (size >= 4) chopOf(L, size, a, e);
-    const bool looping = (earLoop == (int8_t)l);
-
-    uint32_t key = fnv(fnv(kFnv0, 0x100u + row * 8u + i_), l);
-    if (row == kRowSlice) key = fnv(fnv(fnv(fnv(key, size), a), e), looping);
-    else key = fnv(fnv(key, L.timing), L.probability);
+    uint32_t key = fnv(fnv(fnv(fnv(kFnv0, 0x200u + i_), l), L.timing), L.probability);
     if (!full_ && (key == scr.cardKey[i_])) return;
     const bool whole = full_ || (scr.cardKey[i_] == 0);
     scr.cardKey[i_] = key;
 
     const int16_t x = kCardX0 + i_ * kCardPitch, y = kCardY, cx = x + kCardW / 2;
     const RGB16Color col = kKnobColor[i_];
-    const bool free = (row == kRowFeel) && (i_ >= 2);
+    const bool free = (i_ >= 2);
     const RGB16Color bg = free ? rgb(26, 27, 25) : mix(kPanel, col, 0.12f);
-    static constexpr const char* kTitle[3][4] = {
-        {"5 START", "6 END", "7 SLIDE", "8 LOOP"},
-        {"5 ATTACK", "6 DECAY", "7 SUSTAIN", "8 RELEASE"},
-        {"5 TIMING", "6 CHANCE", "7  FREE", "8  FREE"}};
+    static constexpr const char* kTitle[4] = {"5 TIMING", "6 CHANCE", "7  FREE", "8  FREE"};
     if (whole) {
         fillRRect(lcd, x, y, kCardW, kCardH, 8, bg);
         if (free) {
-            text(lcd, kTitle[2][i_], cx, y + 7, FONT_07x09, kLine, bg, CENTER);
+            text(lcd, kTitle[i_], cx, y + 7, FONT_07x09, kLine, bg, CENTER);
             text(lcd, "NOT USED YET", cx, y + 76, FONT_07x09, kLine, bg, CENTER);
             text(lcd, "IDEAS WELCOME", cx, y + 92, FONT_07x09, kLine, bg, CENTER);
             return;
         }
         lcd.setForeColor(col);
         lcd.fillRect(x + 10, y + 11, 18, 4);
-        text(lcd, kTitle[row - 1][i_], x + 34, y + 7, FONT_07x09, kLabel, bg);
+        text(lcd, kTitle[i_], x + 34, y + 7, FONT_07x09, kLabel, bg);
     } else {
         if (free) return;
         lcd.setForeColor(bg);
         lcd.fillRect(x + 6, y + 28, kCardW - 12, kCardH - 34);
     }
-
     char t[24], c[24];
-    const char* sub = "";
-    // the big value
-    switch (row) {
-        case kRowSlice:
-            if (i_ == 3) snprintf(t, sizeof(t), "%s", looping ? "ON" : "OFF");
-            else if (size < 4) snprintf(t, sizeof(t), "-");
-            else secs3(t, sizeof(t), (i_ == 0) ? a : ((i_ == 1) ? e : (e - a)));
-            break;
-        default:
-            if (i_ == 0) {
-                const uint32_t t10 = ((uint32_t)L.timing * 8000u + 2205u) / 4410u;
-                snprintf(t, sizeof(t), "+%lu.%lu", (unsigned long)(t10 / 10), (unsigned long)(t10 % 10));
-            } else snprintf(t, sizeof(t), "%u%%", (unsigned)L.probability);
-            break;
-    }
-    if (!((row == kRowSlice) && (i_ == 3))) {
-        centredIn(c, sizeof(c), t, 7);
-        dots(lcd, c, cx, y + 36, 3, 2, kText, bg, 1);
-    }
-
-    // the picture
-    const RGB16Color dark = rgb(18, 19, 17);
-    if (row == kRowSlice) {
-        if (i_ < 3) {
-            const int16_t bx = x + 14, bw = 115, by = y + 78;
-            const int16_t pa = size ? (int16_t)(((uint64_t)a * bw) / size) : 0;
-            int16_t pe = size ? (int16_t)(((uint64_t)e * bw) / size) : bw;
-            if (pe <= pa) pe = pa + 1;
-            for (int16_t k = 0; k < bw; k += 3) {
-                lcd.setForeColor(((k >= pa) && (k < pe)) ? kText : kLine);
-                lcd.fillRect(bx + k, by, 2, 12);
-            }
+    if (i_ == 0) {
+        const uint32_t t10 = ((uint32_t)L.timing * 8000u + 2205u) / 4410u;
+        snprintf(t, sizeof(t), "+%lu.%lu", (unsigned long)(t10 / 10), (unsigned long)(t10 % 10));
+    } else snprintf(t, sizeof(t), "%u%%", (unsigned)L.probability);
+    centredIn(c, sizeof(c), t, 7);
+    dots(lcd, c, cx, y + 36, 3, 2, kText, bg, 1);
+    const char* sub;
+    if (i_ == 0) {   // the grid, and the hits pushed late
+        const int16_t off = (int16_t)((L.timing * 10 + 50) / 100);
+        for (uint8_t k = 0; k < 5; k++) {
+            const int16_t gx = x + 16 + k * 24;
+            lcd.setForeColor(kLine);
+            lcd.fillRect(gx, y + 76, 2, 40);
             lcd.setForeColor(col);
-            if (i_ != 1) lcd.fillRect(bx + pa - 1, by - 6, 3, 24);
-            if (i_ != 0) lcd.fillRect(bx + pe - 1, by - 6, 3, 24);
-            if (i_ == 0) arrowPair(lcd, bx + pa, by + 24, col, 9);
-            else if (i_ == 1) arrowPair(lcd, bx + pe, by + 24, col, 9);
-            else arrowPair(lcd, bx + (pa + pe) / 2, by + 24, col, 16);
-            sub = (i_ == 0) ? "WHERE IT CUTS IN" : ((i_ == 1) ? "WHERE IT CUTS OUT" : "MOVES BOTH, SAME LENGTH");
-        } else {
-            for (uint8_t r = 0; r < 2; r++) {   // two reels and the tape between them
-                const int16_t rx = x + 42 + r * 59, ry = y + 76;
-                lcd.setForeColor(rgb(40, 38, 34));
-                lcd.fillCircle(rx, ry, 28);
-                lcd.setForeColor(dark);
-                lcd.fillCircle(rx, ry, 24);
-                lcd.setForeColor(looping ? rgb(200, 196, 184) : rgb(110, 108, 100));
-                lcd.fillCircle(rx, ry, 12);
-                lcd.setForeColor(dark);
-                lcd.fillCircle(rx, ry, 3);
-            }
-            lcd.setForeColor(rgb(120, 90, 60));
-            lcd.fillRect(x + 42, y + 46, 59, 3);
-            lcd.fillRect(x + 42, y + 103, 59, 3);
-            dots(lcd, looping ? " ON" : "OFF", cx, y + 114, 3, 2, looping ? kGood : kDim, bg, 1);
-            sub = "PLAYS OVER AND OVER";
+            lcd.fillRect(gx + 2 + off, y + 82, 6, 28);
         }
-    } else {
-        if (i_ == 0) {   // the grid, and the hits pushed late
-            const int16_t off = (int16_t)((L.timing * 10 + 50) / 100);
-            for (uint8_t k = 0; k < 5; k++) {
-                const int16_t gx = x + 16 + k * 24;
-                lcd.setForeColor(kLine);
-                lcd.fillRect(gx, y + 76, 2, 40);
-                lcd.setForeColor(col);
-                lcd.fillRect(gx + 2 + off, y + 82, 6, 28);
-            }
-            text(lcd, "GRID", x + 16, y + 120, FONT_05x07, kDim, bg);
-            sub = "MS LATE, EVERY HIT";
-        } else {   // eight hits, as many lit as it plays
-            const uint8_t lit = (uint8_t)((L.probability * 8u + 50u) / 100u);
-            for (uint8_t k = 0; k < 8; k++) {
-                lcd.setForeColor((k < lit) ? col : kLine);
-                lcd.fillCircle(x + 19 + k * 15, y + 96, 5);
-            }
-            sub = "HOW OFTEN IT PLAYS";
+        text(lcd, "GRID", x + 16, y + 120, FONT_05x07, kDim, bg);
+        sub = "MS LATE, EVERY HIT";
+    } else {   // eight hits, as many lit as it plays
+        const uint8_t lit = (uint8_t)((L.probability * 8u + 50u) / 100u);
+        for (uint8_t k = 0; k < 8; k++) {
+            lcd.setForeColor((k < lit) ? col : kLine);
+            lcd.fillCircle(x + 19 + k * 15, y + 96, 5);
         }
+        sub = "HOW OFTEN IT PLAYS";
     }
     text(lcd, sub, cx, y + 150, FONT_05x07, kDim, bg, CENTER);
 }
@@ -529,6 +444,7 @@ void Controller::db_drawEnvWindow(bool full_) {
         if (whole) {
             fillRRect(lcd, kEnvX, kEnvY, kEnvW, kEnvH, 8, kPanel);
             text(lcd, "ENVELOPE", kEnvX + 12, kEnvY + 7, FONT_07x09, kLabel, kPanel);
+            text(lcd, "KNOBS 5-8", kEnvX + 300, kEnvY + 7, FONT_07x09, kHot, kPanel, CENTER);
             fillRRect(lcd, kGraphX, kGraphY, kGraphW, kGraphH, 4, kDark);
         }
         scr.envKey = key;

@@ -37,11 +37,11 @@ zero-order hold to the 44.1 kHz output, level after the DAC. No interpolation or
 No waveforms: the chop loops and the knobs move its start and end while you listen.
 
 1. Hold INST and press a pad: the pad's INST page opens.
-2. Press DOWN to the SLICE row (or hold ADD and tap INST): knobs 5-8 are the chop.
-3. Turn knob 8 right: LOOP ON, the chop plays over and over (left: off, it stops).
-4. Knob 5 = START, knob 6 = END, knob 7 = SLIDE (moves both, same length). Turn fast for big
+2. Press DOWN to the EDIT row (or hold ADD and tap INST): knobs 1-4 are the chop, 5-8 the envelope.
+3. Turn knob 4 right: LOOP ON, the chop plays over and over (left: off, it stops).
+4. Knob 1 = START, knob 2 = END, knob 3 = SLIDE (moves both, same length). Turn fast for big
    steps; hold ADD while turning for the finest (one SP tick, about 0.04 ms).
-5. Knobs 1-4 still work while it loops. Leaving the row (UP / DOWN) or the page stops the loop.
+5. Knobs 5-8 shape it while it loops. Leaving the row (UP / DOWN) or the page stops the loop.
 
 Each drum keeps its chop per pad bank, saved with the project / kit (bank A in the file's
 extension area where the main firmware keeps SENDS, banks B-D at the end of the banks file).
@@ -126,23 +126,22 @@ drawing). Mock-ups: `doc/db1200-home.png`, `doc/db1200-sound.png`, `doc/db1200-i
   part that plays lit (the chop, then START / END inside it), a playhead while it plays, and how
   long it plays with PITCH counted. Cards: PITCH (a dial of semitones and the speed),
   DECAY (the fall to silence), CHANNEL (the SP output filter), SPEED (33 / 45 RPM, play direction).
-  Knobs 1 FOLDER, 2 SOUND, 3 CHANNEL, 4 SPEED on every row. UP / DOWN pick the row knobs 5-8 are on
-  (INST + the pad again steps on); the row in use is solid orange in the box on the right and on
-  each of the four knob boxes, and THE SLICE stays where it is on every row:
-  - VOICE: LEVEL, PITCH, PLAY, DECAY (the cards above).
-  - SLICE: START, END, SLIDE, LOOP, the chop by ear (step 2 above). Its edges on THE SLICE take
-    the knobs' colours.
-  - ENV: one window, the envelope as set (each part in its knob's colour) with a playhead that
-    runs along it while the pad sounds, the part and level it is at, and a PAD HELD / LET GO bar.
-    ATTACK, DECAY (the same as VOICE's), SUSTAIN, RELEASE. After the attack and DECAY the
-    sound stays at SUSTAIN while you hold the pad, and RELEASE fades it when you let go. A hit
-    from the sequencer is let go at once: attack, decay to SUSTAIN, release. RELEASE OFF (the
-    default) is the old one-shot: letting go does nothing. Saved per drum in spare bits of the
-    extension area (code: `Db1200Rows.cpp`, `db_envNext` / `db_releaseBlock` in `Db1200.cpp`).
-  - FEEL: TIMING (how late each hit plays, up to 18 ms), CHANCE (how often it plays); 7-8 free.
+  UP / DOWN pick the row (INST + the pad again steps on); the row in use is solid orange in the
+  box on the right and on the knob boxes it uses, and THE SLICE stays where it is on every row:
+  - VOICE: knobs 1-4 FOLDER, SOUND, CHANNEL, SPEED; 5-8 LEVEL, PITCH, PLAY, DECAY (the cards above).
+  - EDIT: all the editing on one screen. Knobs 1-4 START, END, SLIDE, LOOP: the chop by ear (step 2
+    above), over THE SLICE, whose edges take the knobs' colours. Knobs 5-8 ATTACK, DECAY (the same
+    as VOICE's), SUSTAIN, RELEASE: one envelope window, the envelope as set (each part in its
+    knob's colour) with a playhead that runs along it while the pad sounds, the part and level it
+    is at, and a PAD HELD / LET GO bar. After the attack and DECAY the sound stays at SUSTAIN while
+    you hold the pad, and RELEASE fades it when you let go. A hit from the sequencer is let go at
+    once: attack, decay to SUSTAIN, release. RELEASE OFF (the default) is the old one-shot. Saved
+    per drum in spare bits of the extension area (code: `Db1200Rows.cpp`, `db_envNext` /
+    `db_releaseBlock` in `Db1200.cpp`).
+  - FEEL: knobs 1-4 as VOICE; 5 TIMING (how late each hit plays, up to 18 ms), 6 CHANCE; 7-8 free.
   The main firmware's third row (the effect sends) is gone, as the effects are. INST opens SOUND
-  for the pad; ADD + INST jumps to the SLICE row (and back). Mock-ups: `doc/db1200-rows.png`.
-- **CHOP** (the tape-loop page, `Db1200Tape.cpp`) is no longer opened: the SLICE row took its place.
+  for the pad; ADD + INST jumps to the EDIT row (and back). Mock-ups: `doc/db1200-edit.png`.
+- **CHOP** (the tape-loop page, `Db1200Tape.cpp`) is no longer opened: the EDIT row took its place.
 
 **ADD + FILL** on the main screen steps through: DB1200 HOME, lanes (grid), lanes (decay), back to
 HOME. The HITS menu always shows the lanes, since you edit hits on them.
