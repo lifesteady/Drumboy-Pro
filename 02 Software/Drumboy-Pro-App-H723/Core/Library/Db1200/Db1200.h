@@ -57,8 +57,9 @@ struct Voice {
     bool live;          // a pad hit: PITCH follows the drum's knob while it plays
     uint8_t pitchAtHit; // the drum's PITCH (index) when it was hit
     bool rpm45;         // the 45 RPM trick: read as if sampled at 45 and played at 33 1/3
-    uint8_t sus;        // ENV: the drum's SUSTAIN (0..kSusMax) and RELEASE (0..kRelOff) when it was hit
-    uint8_t rel;        //   (these three fill the padding after rpm45: BeatPlayData keeps its size)
+    uint8_t sus;        // ENV: the drum's SUSTAIN (0..kSusMax) when it was hit
+    uint8_t rel;        // ENV: its RELEASE step + 1; 0 = OFF, so a voice set up from zeros (preview,
+                        //   metronome ...) never releases. These three fill the padding after rpm45.
     bool envRel;        // ENV: the voice is in its RELEASE (the pad was let go)
     float relA, relB;   // step 2: where the hit's START / END (INST page 2, LFO) sit inside the chop, 0..1
 };

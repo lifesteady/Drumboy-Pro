@@ -31224,7 +31224,7 @@ void Controller::layer_playBeat(uint8_t layerNum_, float fillVolMultiplier_) {
                 tBD.db.rpm45 = layer.rpm45;
                 tBD.db.pitchAtHit = (layer.pitch <= kMaxLayerPitch) ? layer.pitch : kInitialLayerPitch;
                 tBD.db.sus = db::env.sus[layerNum_ % db::kPads];   // ENV: SUSTAIN / RELEASE, as they are at the hit
-                tBD.db.rel = db::env.rel[layerNum_ % db::kPads];
+                tBD.db.rel = (db::env.rel[layerNum_ % db::kPads] < db::kRelOff) ? (uint8_t)(db::env.rel[layerNum_ % db::kPads] + 1) : 0;   // (0 = OFF)
 #endif
 
                 // Custom: per-drum envelope (attack / hold / decay), counted in output samples.

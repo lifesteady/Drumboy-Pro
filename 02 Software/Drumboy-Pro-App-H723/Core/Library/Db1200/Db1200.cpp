@@ -112,7 +112,7 @@ void Controller::processVoiceDb(uint8_t i, LayerPlayData& lD, float* out_) {
 
     // ENV: the pad let go (a hit from the sequencer: at once) and the attack and DECAY done -> RELEASE.
     // The fade itself runs where the stock note-off fade does (db_releaseBlock).
-    if ((v.rel < db::kRelOff) && !lD.relActive && !v.envRel && !loop) {
+    if ((v.rel != 0) && !lD.relActive && !v.envRel && !loop) {
         const bool held = (i < kLayerLibrarySize) && (&lD == &layerPlayData[i]) && (noteRepeatPads & (1u << i));
         if (!held) {
             uint32_t gate = 0;
@@ -230,7 +230,8 @@ bool Controller::db_releaseBlock(uint8_t i, LayerPlayData& lD, float* out_) {
     /// fall like DECAY's, -60 dB at the end of the time. false: not an ENV release (the stock fade runs).
     BeatPlayData& b = lD.activeBeatPlayData;
     if (!b.db.envRel) return false;
-    const uint8_t r = (b.db.rel < db::kRelOff) ? b.db.rel : (uint8_t)(db::kRelOff - 1);
+    const uint8_t r = (b.db.rel > 0) ? (uint8_t)(b.db.rel - 1) : 0;
+    if (r >= db::kRelOff) return false;
     const float n = db::releaseMs(r) * (AUDIO_SAMPLE_RATE / 1000.0f);
     const float mul = expf(-db::kDecayCurve / n);
     float g = lD.relGain;
