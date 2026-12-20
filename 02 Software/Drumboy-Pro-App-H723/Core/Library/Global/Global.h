@@ -2673,7 +2673,12 @@ const uint8_t kMinIoMidiIn                          = 0;
 const uint8_t kMaxIoMidiIn                          = 3;
 
 const uint8_t kMinIoMidiOut                         = 0;
+#ifdef DB1200_BUILD
 const uint8_t kMaxIoMidiOut                         = 3;
+#else
+const uint8_t kMaxIoMidiOut                         = 5;   // custom: 4 MELODY, 5 MEL+SYNC (Notes notes + chords out)
+const uint8_t kIoMidiOutMelody                      = 4;   // modes from here send the Notes drum's notes, not drum triggers
+#endif
 
 const uint8_t kMinIoMidiChannel                     = 0;
 const uint8_t kMaxIoMidiChannel                     = 15;
@@ -2721,7 +2726,14 @@ const struct IoMidiModeData kIoMidiModeDataLibrary[] = {
     {"       OFF", false, false, false},
     {"      NOTE", false, false, true },
     {"      SYNC", true,  true,  false},
-    {" NOTE+SYNC", true,  true,  true }};
+    {" NOTE+SYNC", true,  true,  true }
+#ifndef DB1200_BUILD
+    // custom: MIDI OUT only. The Notes drum's notes and chords go out (C4 = the Notes root at
+    // octave 0); drum triggers don't, so the drums only play inside the Drumboy.
+   ,{"    MELODY", false, false, false},
+    {"  MEL+SYNC", true,  true,  false}
+#endif
+};
 
 struct IoSyncInData {
     char nameLongR[11];

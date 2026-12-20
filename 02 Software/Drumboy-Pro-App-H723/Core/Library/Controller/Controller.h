@@ -360,6 +360,12 @@ class Controller {
     bool enqueueMidiTx(const uint8_t* data, uint8_t len);
     void serviceMidiTx();
     void receiveMidiCommand();
+#ifndef DB1200_BUILD
+    // custom: MIDI OUT MELODY / MEL+SYNC - the Notes drum's notes and chords go out as MIDI notes
+    void mel_capture(uint8_t layer_, int16_t base_);   // a hit is being built: note it (any context)
+    void mel_release(uint8_t layer_);                  // that drum's note ended (gate / pad let go)
+    void mel_service();                                // main loop: send what's due
+#endif
 
     /* Song Functions -------------------------------------------- */
 

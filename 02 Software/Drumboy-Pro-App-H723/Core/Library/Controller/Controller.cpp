@@ -1,6 +1,25 @@
 #include "Controller.h"
 #include "Synth.h"   // custom: SYNTH pads (after Randomwaves V1.10)
 
+#ifndef DB1200_BUILD
+// Custom: MIDI OUT MELODY / MEL+SYNC. A hit on the Notes drum (or any hit carrying a Notes note or
+// chord) is noted when it's built (pend) and sent when its sound starts (the drum's MIDI note-on
+// moment), so swing and delays stay in time. Its notes are held until the sound ends, the hit's
+// GATE ends, the pad is let go, the next note of that drum, or STOP.
+// In RAM_D2 (RAM_D1 is full). NOLOAD: cleared in Controller::initialize.
+struct MelMidi {
+    volatile bool on;                       // MIDI OUT is MELODY or MEL+SYNC
+    volatile bool allOff;                   // STOP / mode change: end every held note
+    volatile bool offReq[kLayerLibrarySize];// that drum's note ended (gate, pad let go)
+    uint8_t pend[kLayerLibrarySize][5];     // notes of the hit about to start
+    uint8_t pendN[kLayerLibrarySize];
+    uint8_t held[kLayerLibrarySize][5];     // notes sounding on the receiver
+    uint8_t heldN[kLayerLibrarySize];
+    uint8_t heldCh;                         // channel the held notes went out on
+};
+__attribute__((section(".RAM_D2"))) static MelMidi melMidi;
+#endif
+
 // Custom: POLY ring-out voices live in the D2 RAM, next to the SD card's DMA buffer (24 of its
 // 32 KB). Not DTCM: the extra reverbs fill that from 0x20000000 (see RAM_VERB_ENGINE_ADDRESS).
 // The section isn't cleared at start-up: initialize() does that.
@@ -437,6 +456,9 @@ Controller::Controller()
 Controller::~Controller() {}
 
 void Controller::initialize() {
+#ifndef DB1200_BUILD
+    memset((void*)&melMidi, 0, sizeof(melMidi));   // custom: MIDI OUT MELODY (RAM_D2 isn't zeroed at start-up)
+#endif
     /// @brief Orchestrates the complete cold-boot sequence.
     /// Initializes DSP, peripherals, and determines the operating mode (Normal vs Test).
 
@@ -831,6 +853,9 @@ void Controller::update() {
 
         // 12. OUTBOUND MIDI TRANSMISSION
         // Enqueue pending MIDI note events for each layer into the TX ring buffer.
+#ifndef DB1200_BUILD
+        mel_service();   // custom: MIDI OUT MELODY / MEL+SYNC
+#endif
         for (uint8_t i = 0; i < kLayerLibrarySize; i++) {
             // Send Note On (0x90)
             if ((io.midi.txNotes) && (io.midi.txTriggerNoteOn[i])) {
@@ -11169,6 +11194,9 @@ void Controller::voice_release(uint8_t layer_) {
     /// @brief Fades out whatever this drum is playing (note-off). Safe against the audio interrupt.
     if (layer_ >= kLayerLibrarySize) return;
     synth_release(layer_);   // custom: a SYNTH pad's note too
+#ifndef DB1200_BUILD
+    mel_release(layer_);     // custom: and its MIDI OUT MELODY notes
+#endif
     uint32_t primask = __get_PRIMASK();
     __disable_irq();
     for (uint8_t v = 0; v < 2; v++) {   // custom: the second voice too
@@ -27021,6 +27049,12 @@ void Controller::io_setMidiOut(uint8_t mode_) {
         io.midi.txTransport = modeData.transportEnabled;
         io.midi.txNotes = modeData.notesEnabled;
         io.midi.txActive = modeData.clockEnabled || modeData.transportEnabled || modeData.notesEnabled;
+#ifndef DB1200_BUILD
+        const bool mel = (mode_ >= kIoMidiOutMelody);   // custom: MELODY / MEL+SYNC
+        if (mel) io.midi.txActive = true;
+        if (mel != melMidi.on) melMidi.allOff = true;
+        melMidi.on = mel;
+#endif
 
         // 3. UI & GLOBAL REFRESH
         // Refresh I/O tab data (if visible) and global summary field.
@@ -31229,6 +31263,9 @@ void Controller::layer_playBeat(uint8_t layerNum_, float fillVolMultiplier_) {
                 tBD.noteTag = playNoteTag;   // custom: POLY - which Notes pad this note belongs to
                 tBD.bankTag = (playBankTag >= 0) ? (uint8_t)playBankTag : layerLive[layerNum_];   // custom: banks never cut each other
                 if (!playVoice) {   // custom: Notes chords
+#ifndef DB1200_BUILD
+                    mel_capture(layerNum_, 60);   // custom: MIDI OUT MELODY - the drum's own pitch = C4
+#endif
                     if (!layer.poly) poly_cut(layerNum_, 0, (int8_t)tBD.bankTag);   // MONO: earlier notes of this bank stop too (other banks ring on)
                     const uint8_t cs = pendingChord[layerNum_];
                     if (cs && !slicerOn(layerNum_)) chord_spawn(layerNum_, lD, tBD, pendingNote[layerNum_], cs);
@@ -34757,6 +34794,9 @@ void Controller::stop() {
         static const uint8_t kMidiStop = 0xFC;
         enqueueMidiTx(&kMidiStop, 1);
     }
+#ifndef DB1200_BUILD
+    melMidi.allOff = true;   // custom: MIDI OUT MELODY - no hanging notes on the receiver
+#endif
 
     // 3. PRECOUNT STATE RESET
     // Clear metronome precount counters and hide countdown UI.
@@ -38919,6 +38959,7 @@ void Controller::synth_trigger(uint8_t l_, float gain_, uint8_t b_) {
         }
     }
     nt.delaySamples = strumAt[0];
+    if (!playVoice) mel_capture(l_, (int16_t)(36 + ((s.pitch <= kSynthPitchMax) ? s.pitch : kSynthDefaultPitch)));   // custom: MIDI OUT MELODY (synth C4 = note 60)
     const uint32_t primask = __get_PRIMASK();
     __disable_irq();
     memcpy((void*)&gSynthSlot[l_].note, &nt, sizeof(nt));
@@ -38946,6 +38987,82 @@ void Controller::synth_trigger(uint8_t l_, float gain_, uint8_t b_) {
     io.midi.txTriggerNoteOn[l_] = true;
     __set_PRIMASK(primask);
 }
+
+#ifndef DB1200_BUILD
+void Controller::mel_capture(uint8_t layer_, int16_t base_) {
+    /// @brief Custom: MIDI OUT MELODY. A hit is being built (sequencer interrupt or main loop): note
+    /// its notes for mel_service to send when its sound starts. Melodic = the Notes drum, or a hit
+    /// that carries a Notes note or chord. base_ = the MIDI note of the drum's own pitch.
+    if (!melMidi.on || (layer_ >= kLayerLibrarySize)) return;
+    const int8_t n = pendingNote[layer_];
+    const uint8_t c = pendingChord[layer_];
+    uint8_t notes[5];
+    uint8_t cnt = 0;
+    if (!slicerOn(layer_) && ((layer_ == pitchLayer) || (n != 0) || (c != 0))) {
+        auto clampNote = [](int16_t v) -> uint8_t { while (v < 0) v += 12; while (v > 127) v -= 12; return (uint8_t)v; };
+        const int16_t root = base_ + n;
+        notes[cnt++] = clampNote(root);
+        int8_t offs[4] = {0, 0, 0, 0};
+        const uint8_t k = chord_offsets(n, c, offs);   // 0 without a chord
+        for (uint8_t q = 0; (q < k) && (cnt < 5); q++) notes[cnt++] = clampNote(root + offs[q]);
+    }
+    const uint32_t primask = __get_PRIMASK();
+    __disable_irq();
+    for (uint8_t q = 0; q < cnt; q++) melMidi.pend[layer_][q] = notes[q];
+    melMidi.pendN[layer_] = cnt;   // 0: a plain drum hit sends nothing
+    __set_PRIMASK(primask);
+}
+
+void Controller::mel_release(uint8_t layer_) {
+    /// @brief Custom: MIDI OUT MELODY. The drum's note ended (GATE, pad let go): its notes go off.
+    if (melMidi.on && (layer_ < kLayerLibrarySize)) melMidi.offReq[layer_] = true;
+}
+
+void Controller::mel_service() {
+    /// @brief Custom: MIDI OUT MELODY, main loop. Sends note-offs for notes that ended and note-ons
+    /// for hits whose sound just started. Drum triggers are dropped (MIDI OUT NOTE sends those).
+    auto sendOffs = [&](uint8_t l_) {
+        for (uint8_t q = 0; q < melMidi.heldN[l_]; q++) {
+            const uint8_t msg[3] = {(uint8_t)(0x80 + melMidi.heldCh), melMidi.held[l_][q], 0x40};
+            enqueueMidiTx(msg, 3);
+        }
+        melMidi.heldN[l_] = 0;
+    };
+    if (melMidi.allOff) {
+        melMidi.allOff = false;
+        bool any = false;
+        for (uint8_t l = 0; l < kLayerLibrarySize; l++) { any = any || (melMidi.heldN[l] > 0); sendOffs(l); melMidi.offReq[l] = false; }
+        if (any) { const uint8_t cc[3] = {(uint8_t)(0xB0 + melMidi.heldCh), 123, 0}; enqueueMidiTx(cc, 3); }   // ALL NOTES OFF
+    }
+    if (!melMidi.on) return;
+    for (uint8_t l = 0; l < kLayerLibrarySize; l++) {
+        if (io.midi.txTriggerNoteOff[l] || melMidi.offReq[l]) {
+            io.midi.txTriggerNoteOff[l] = false;
+            melMidi.offReq[l] = false;
+            sendOffs(l);
+        }
+        if (!io.midi.txTriggerNoteOn[l]) continue;
+        io.midi.txTriggerNoteOn[l] = false;
+        uint8_t notes[5];
+        uint8_t cnt;
+        const uint32_t primask = __get_PRIMASK();
+        __disable_irq();
+        cnt = melMidi.pendN[l];
+        if (cnt > 5) cnt = 5;
+        for (uint8_t q = 0; q < cnt; q++) notes[q] = melMidi.pend[l][q];
+        melMidi.pendN[l] = 0;
+        __set_PRIMASK(primask);
+        if (cnt == 0) continue;
+        sendOffs(l);   // the drum's last note ends where the next starts
+        melMidi.heldCh = io.midi.txChannel;
+        const uint8_t vel = (midiTxVel[l] > 0) ? midiTxVel[l] : 100;
+        for (uint8_t q = 0; q < cnt; q++) {
+            const uint8_t msg[3] = {(uint8_t)(0x90 + melMidi.heldCh), notes[q], vel};
+            if (enqueueMidiTx(msg, 3)) melMidi.held[l][melMidi.heldN[l]++] = notes[q];
+        }
+    }
+}
+#endif
 
 void Controller::synth_release(uint8_t l_) {
     /// @brief The hit's GATE ended (or the pad was let go): the synth note of that pad releases.
