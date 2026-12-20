@@ -13,6 +13,20 @@ __attribute__((section(".RAM_D2"))) static uint8_t gFileSlotState[kFileLibrarySi
 __attribute__((section(".RAM_D2"))) static uint8_t gKitSlotState[kDrumkitLibrarySize];
 __attribute__((section(".RAM_D2"))) static uint8_t gSlotMapDrawn[kSlotMapSize];
 
+// custom (V4.49): MIDI NOTES queue (see midiNote_hit)
+struct MidiNoteEv { uint32_t due; uint8_t on, note, vel; };
+struct MidiNoteSnd { uint32_t offDue; uint8_t note, tag, live; };   // live: sounding (or about to)
+static const uint8_t kMidiNoteQ = 32, kMidiNoteSnd = 16;
+struct MidiNoteState { MidiNoteEv q[kMidiNoteQ]; uint8_t qn; MidiNoteSnd s[kMidiNoteSnd]; };
+__attribute__((section(".RAM_D2"), aligned(4))) static MidiNoteState gMidiNote;
+
+static void midiNote_push(uint32_t due_, bool on_, uint8_t note_, uint8_t vel_) {
+    if (gMidiNote.qn >= kMidiNoteQ) return;   // full: drop (never blocks the sequencer)
+    MidiNoteEv& e = gMidiNote.q[gMidiNote.qn++];
+    e.due = due_; e.on = on_ ? 1 : 0; e.note = note_; e.vel = vel_;
+}
+
+
 // ---------------------------------------------------------------------------------------------
 // Custom (V4.40): MASTER - EQ on the whole mix (low shelf, mid bell, high shelf), then a peak
 // limiter that looks one audio block (32 samples, 0.7 ms) ahead, so it turns down before a hit
@@ -444,7 +458,8 @@ void Controller::initialize() {
     // Initialize timing base and DSP modules with startup defaults.
     dwt_initialize();  // High-resolution microsecond timing for profiling
     memset(gPolyTailRaw, 0, sizeof(gPolyTailRaw));   // custom: POLY voices start silent
-    memset((void*)&gMaster, 0, sizeof(gMaster));      // custom (V4.40): MASTER (D2 isn't cleared at start-up)
+    memset((void*)&gMaster, 0, sizeof(gMaster));      // custom (V4.40)
+    memset((void*)&gMidiNote, 0, sizeof(gMidiNote));  // custom (V4.49): MIDI NOTES queue: MASTER (D2 isn't cleared at start-up)
     gMaster.g = gMaster.tPrev = gMaster.grMin = 1.0f;
     gMaster.wd.init((float*)RAM_WIDE_ADDRESS, 1200);                   // custom (V4.45): master widener lines (SDRAM)
     gMaster.wdAp[0].init((float*)RAM_WIDE_ADDRESS + 1200, 256);
@@ -831,7 +846,9 @@ void Controller::update() {
 
         // 12. OUTBOUND MIDI TRANSMISSION
         // Enqueue pending MIDI note events for each layer into the TX ring buffer.
+        midiNote_tick();   // custom (V4.49): MIDI NOTES drum
         for (uint8_t i = 0; i < kLayerLibrarySize; i++) {
+            if (midiNoteDrum && (i == (uint8_t)(midiNoteDrum - 1))) { io.midi.txTriggerNoteOn[i] = io.midi.txTriggerNoteOff[i] = false; continue; }   // custom: it sends its real notes instead
             // Send Note On (0x90)
             if ((io.midi.txNotes) && (io.midi.txTriggerNoteOn[i])) {
                 uint8_t msg[3] = {(uint8_t)(0x90 + io.midi.txChannel), io.midi.txData[i], midiTxVel[i]};   // custom: real velocity
@@ -1157,6 +1174,15 @@ void Controller::loadSystemPreset() {
                         mixer_setLimiter(dataSystemPreset[6]);
                         limitRel = (((uint8_t)dataSystemPreset[26] == kSystemPresetLimitMark) && ((uint8_t)dataSystemPreset[25] < kLimitRelCount)) ? (uint8_t)dataSystemPreset[25] : kLimitRelDefault;   // custom (V4.41)
                         {   // custom (V4.45): master widener (older files: off)
+#ifndef DB1200_BUILD
+                            {   // custom (V4.49): MIDI NOTES (older files: off)
+                                const uint8_t md = (uint8_t)dataSystemPreset[30], mc = (uint8_t)dataSystemPreset[31], ms = (uint8_t)dataSystemPreset[32];
+                                const bool ok = ((uint8_t)dataSystemPreset[26] == kSystemPresetLimitMark) && (md <= kLayerLibrarySize) && (mc <= 15) && ((ms == 1) || (ms == 2));
+                                midiNoteDrum = ok ? md : 0;
+                                midiNoteCh = ok ? mc : 1;
+                                midiNoteSound = ok ? (ms == 1) : true;
+                            }
+#endif
                             const uint8_t w = (uint8_t)dataSystemPreset[27], t = (uint8_t)dataSystemPreset[28], b = (uint8_t)dataSystemPreset[29];
                             const bool ok = ((uint8_t)dataSystemPreset[26] == kSystemPresetLimitMark);
                             wideW = (ok && (w <= 100)) ? w : 0;
@@ -1234,6 +1260,9 @@ void Controller::saveSystemPreset() {
             dataSystemPreset[27] = (char)wideW;                    // custom (V4.45): master widener
             dataSystemPreset[28] = (char)wideTime;
             dataSystemPreset[29] = (char)wideBass;
+            dataSystemPreset[30] = (char)midiNoteDrum;            // custom (V4.49): MIDI NOTES
+            dataSystemPreset[31] = (char)midiNoteCh;
+            dataSystemPreset[32] = (char)(midiNoteSound ? 1 : 2);
             dataSystemPreset[7] = (uint8_t)mixer.normalize;
             dataSystemPreset[8] = (uint8_t)mixer.masterMute;
             dataSystemPreset[9] = (uint8_t)mixer.hpMute;
@@ -10929,6 +10958,130 @@ int8_t Controller::poly_slot(uint8_t layer_) {
     return (nSame >= kPolyPerDrum) ? oldestSame : ((freeSlot >= 0) ? freeSlot : oldest);
 }
 
+uint8_t Controller::chord_strumAt(uint8_t n_, uint16_t* at_) {
+    /// @brief Custom: STRUM - when each tone of an n_-note-plus-root chord starts, in sequencer ticks
+    /// after the root's own start (tone 0 is the root, 1..n the notes above it, lowest first).
+    for (uint8_t q = 0; q < 5; q++) at_[q] = 0;
+    const uint8_t ms = kStrumMs[(pitchStrum < kStrumCount) ? pitchStrum : 0];
+    if (ms > 0) {
+        const float gapTicks = (float)ms * (float)rhythm.tempo / 75.0f;   // 800 ticks a beat
+        uint8_t order[5] = {0, 1, 2, 3, 4};   // order[p] = tone played p-th
+        const uint8_t cnt = (uint8_t)(n_ + 1);
+        uint8_t mode = (pitchStrumOrder < kStrumOrderCount) ? pitchStrumOrder : STRUM_UP;
+        if (mode == STRUM_ALT) { mode = strumFlip ? STRUM_DOWN : STRUM_UP; strumFlip = !strumFlip; }
+        if (mode == STRUM_DOWN) for (uint8_t q = 0; q < cnt; q++) order[q] = (uint8_t)(cnt - 1 - q);
+        if (mode == STRUM_RANDOM) for (uint8_t q = cnt - 1; q > 0; q--) { const uint8_t r = (uint8_t)(strum_rand() % (q + 1)); const uint8_t x = order[q]; order[q] = order[r]; order[r] = x; }
+        float tAcc = 0.0f;
+        for (uint8_t q = 0; q < cnt; q++) {
+            at_[order[q]] = (uint16_t)(tAcc + 0.5f);
+            float g = gapTicks;
+            if (mode == STRUM_RANDOM) g *= 0.55f + 0.9f * (float)(strum_rand() % 1000) / 1000.0f;   // looser: 55-145% gaps
+            tAcc += g;
+        }
+    }
+    return n_;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Custom (V4.49): MIDI NOTES. One drum (Notes page, ADD + knob 1) sends what it plays as real MIDI
+// notes on a channel of its own: its Notes pitch (the sample's own pitch = C4, 60), every note of
+// its chords with the strum, its velocity, swing and recorded note lengths - from the Notes pads,
+// the other pads and the sequencer. The other drums keep their fixed MIDI OUT notes (if MIDI OUT
+// sends notes); this one leaves them. Its own sound can be switched off (ADD + knob 5).
+// Note-ons and note-offs wait in a small queue (D2 RAM) that the main loop sends when they're due.
+// ---------------------------------------------------------------------------------------------
+void Controller::midiNote_hit(uint8_t l_, int8_t note_, uint8_t chord_, uint8_t vel_, uint16_t delayTicks_, uint16_t gateTicks_, uint8_t tag_) {
+    /// @brief Called from layer_playBeat with interrupts off (the sequencer or a pad).
+    if ((midiNoteDrum == 0) || (l_ != (uint8_t)(midiNoteDrum - 1))) return;
+    const uint32_t now = HAL_GetTick();
+    const float msTick = 75.0f / (float)((rhythm.tempo > 20) ? rhythm.tempo : 20);   // 800 ticks a beat
+    // MONO (and not a chord): a new note ends the last one
+    if (!layerLibrary[l_].poly && (chord_ == 0)) {
+        for (uint8_t k = 0; k < kMidiNoteSnd; k++) if (gMidiNote.s[k].live) { midiNote_push(now, false, gMidiNote.s[k].note, 0); gMidiNote.s[k].live = 0; }
+    }
+    int8_t offs[4] = {0, 0, 0, 0};
+    uint8_t n = (chord_ && !slicerOn(l_)) ? chord_offsets(note_, chord_, offs) : 0;
+    uint16_t at[5] = {0, 0, 0, 0, 0};
+    if (n) { chord_strumAt(n, at); for (uint8_t q = 0; q < 5; q++) strumCacheAt[q] = at[q]; strumCacheN = n; }   // the sample's chord strums the same way
+    for (uint8_t t = 0; t <= n; t++) {
+        int16_t mn = 60 + (int16_t)note_ + ((t == 0) ? 0 : offs[t - 1]);
+        while (mn < 0) mn += 12;
+        while (mn > 127) mn -= 12;
+        const uint32_t onAt = now + (uint32_t)((float)(delayTicks_ + at[t]) * msTick + 0.5f);
+        // the same note still sounding: end it first (no stuck or doubled notes on the synth)
+        for (uint8_t k = 0; k < kMidiNoteSnd; k++) if (gMidiNote.s[k].live && (gMidiNote.s[k].note == (uint8_t)mn)) { midiNote_push(onAt, false, (uint8_t)mn, 0); gMidiNote.s[k].live = 0; }
+        midiNote_push(onAt, true, (uint8_t)mn, vel_);
+        uint32_t offDue;
+        if (gateTicks_) offDue = onAt + (uint32_t)((float)gateTicks_ * msTick + 0.5f);   // its recorded length
+        else if (tag_) offDue = onAt + 30000u;                                             // a Notes pad: until you let go (30 s at most)
+        else offDue = onAt + (uint32_t)(800.0f * msTick + 0.5f);                          // else: a beat, or the next note
+        int8_t slot = -1;
+        for (uint8_t k = 0; k < kMidiNoteSnd; k++) if (!gMidiNote.s[k].live) { slot = (int8_t)k; break; }
+        if (slot < 0) {   // all busy: end the one ending soonest
+            slot = 0;
+            for (uint8_t k = 1; k < kMidiNoteSnd; k++) if ((int32_t)(gMidiNote.s[k].offDue - gMidiNote.s[slot].offDue) < 0) slot = (int8_t)k;
+            midiNote_push(now, false, gMidiNote.s[slot].note, 0);
+        }
+        gMidiNote.s[slot].note = (uint8_t)mn;
+        gMidiNote.s[slot].tag = tag_;
+        gMidiNote.s[slot].offDue = offDue;
+        gMidiNote.s[slot].live = 1;
+    }
+}
+
+void Controller::midiNote_release(uint8_t tag_) {
+    /// @brief A Notes pad let go (tag = pad + 1; 0xFF = every pad-held note): its notes end now.
+    if (midiNoteDrum == 0) return;
+    const uint32_t now = HAL_GetTick();
+    uint32_t primask = __get_PRIMASK();
+    __disable_irq();
+    for (uint8_t k = 0; k < kMidiNoteSnd; k++) {
+        MidiNoteSnd& sn = gMidiNote.s[k];
+        if (!sn.live || (sn.tag == 0) || ((tag_ != 0xFF) && (sn.tag != tag_))) continue;
+        if ((int32_t)(sn.offDue - now) > 0) sn.offDue = now;
+    }
+    __set_PRIMASK(primask);
+}
+
+void Controller::midiNote_allOff() {
+    /// @brief STOP, or the MIDI drum changed: every note off, and the queue emptied.
+    uint32_t primask = __get_PRIMASK();
+    __disable_irq();
+    gMidiNote.qn = 0;
+    for (uint8_t k = 0; k < kMidiNoteSnd; k++) {
+        if (!gMidiNote.s[k].live) continue;
+        const uint8_t m[3] = {(uint8_t)(0x80 | (midiNoteCh & 0x0F)), gMidiNote.s[k].note, 0};
+        enqueueMidiTx(m, 3);
+        gMidiNote.s[k].live = 0;
+    }
+    __set_PRIMASK(primask);
+}
+
+void Controller::midiNote_tick() {
+    /// @brief Main loop: sends the queued note-ons / note-offs that are due.
+    if (midiWasPlaying && !playActive) midiNote_allOff();
+    midiWasPlaying = playActive;
+    const uint32_t now = HAL_GetTick();
+    const uint8_t ch = (uint8_t)(midiNoteCh & 0x0F);
+    uint32_t primask = __get_PRIMASK();
+    __disable_irq();
+    for (uint8_t k = 0; k < kMidiNoteSnd; k++) {   // notes whose time is up
+        MidiNoteSnd& sn = gMidiNote.s[k];
+        if (sn.live && ((int32_t)(now - sn.offDue) >= 0)) { midiNote_push(sn.offDue, false, sn.note, 0); sn.live = 0; }
+    }
+    uint8_t w = 0;
+    for (uint8_t r = 0; r < gMidiNote.qn; r++) {
+        MidiNoteEv e = gMidiNote.q[r];
+        if ((int32_t)(now - e.due) >= 0) {
+            const uint8_t m[3] = {(uint8_t)((e.on ? 0x90 : 0x80) | ch), e.note, e.on ? e.vel : (uint8_t)0};
+            if (enqueueMidiTx(m, 3)) continue;   // sent (else: try again next time)
+        }
+        gMidiNote.q[w++] = e;
+    }
+    gMidiNote.qn = w;
+    __set_PRIMASK(primask);
+}
+
 void Controller::chord_spawn(uint8_t layer_, LayerPlayData& lD_, BeatPlayData& tBD_, int8_t root_, uint8_t size_) {
     /// @brief Custom: Notes chords. The root is the hit being built (tBD_); each other chord note is
     /// the same hit at its own pitch, in a ring-out voice, starting when the root does (a swung or
@@ -10942,23 +11095,9 @@ void Controller::chord_spawn(uint8_t layer_, LayerPlayData& lD_, BeatPlayData& t
     // STRUM: when each chord note starts (sequencer ticks after the root's own start). Tone 0 is
     // the root, 1..n the notes above it, lowest first.
     uint16_t at[5] = {0, 0, 0, 0, 0};
-    const uint8_t ms = kStrumMs[(pitchStrum < kStrumCount) ? pitchStrum : 0];
-    if (ms > 0) {
-        const float gapTicks = (float)ms * (float)rhythm.tempo / 75.0f;   // 800 ticks a beat
-        uint8_t order[5] = {0, 1, 2, 3, 4};   // order[p] = tone played p-th
-        const uint8_t cnt = (uint8_t)(n + 1);
-        uint8_t mode = (pitchStrumOrder < kStrumOrderCount) ? pitchStrumOrder : STRUM_UP;
-        if (mode == STRUM_ALT) { mode = strumFlip ? STRUM_DOWN : STRUM_UP; strumFlip = !strumFlip; }
-        if (mode == STRUM_DOWN) for (uint8_t q = 0; q < cnt; q++) order[q] = (uint8_t)(cnt - 1 - q);
-        if (mode == STRUM_RANDOM) for (uint8_t q = cnt - 1; q > 0; q--) { const uint8_t r = (uint8_t)(strum_rand() % (q + 1)); const uint8_t x = order[q]; order[q] = order[r]; order[r] = x; }
-        float tAcc = 0.0f;
-        for (uint8_t q = 0; q < cnt; q++) {
-            at[order[q]] = (uint16_t)(tAcc + 0.5f);
-            float g = gapTicks;
-            if (mode == STRUM_RANDOM) g *= 0.55f + 0.9f * (float)(strum_rand() % 1000) / 1000.0f;   // looser: 55-145% gaps
-            tAcc += g;
-        }
-    }
+    if (strumCacheN == n) { for (uint8_t q = 0; q < 5; q++) at[q] = strumCacheAt[q]; }   // custom (V4.49): the MIDI copy of this chord already rolled the strum
+    else chord_strumAt(n, at);
+    strumCacheN = 0xFF;
     const bool baseDelay = lD_.tempBeatTimingFlag;
     const uint16_t baseMax = baseDelay ? lD_.tempBeatTimingCounterMax : 0;
     if (at[0] > 0) {   // the root waits too (DOWN / RANDOM)
@@ -11030,6 +11169,25 @@ void Controller::pitch_knob(uint8_t which_, int8_t step_) {
         return;
     }
     Layer& L = layerLibrary[pitchLayer];
+#ifndef DB1200_BUILD   // main firmware only
+    if (keyboard.shiftKeyPress && ((which_ == 0) || (which_ == 4))) {   // custom (V4.49): MIDI NOTES
+        if (which_ == 0) {   // ADD + knob 1: this drum's MIDI channel (OFF, 1-16)
+            int16_t v = (midiNoteDrum == (uint8_t)(pitchLayer + 1)) ? (int16_t)(midiNoteCh + 1) : 0;
+            v += step_;
+            if (v < 0) v = 0;
+            if (v > 16) v = 16;
+            midiNote_allOff();
+            if (v == 0) { if (midiNoteDrum == (uint8_t)(pitchLayer + 1)) midiNoteDrum = 0; }
+            else { midiNoteDrum = (uint8_t)(pitchLayer + 1); midiNoteCh = (uint8_t)(v - 1); }
+        } else if (midiNoteDrum == (uint8_t)(pitchLayer + 1)) {   // ADD + knob 5: its own SOUND on / off
+            midiNoteSound = (step_ > 0);
+        }
+        if (systemPresetSaveActive) { stopSystemPresetTimer(); startSystemPresetTimer(); }
+        page_markDirty(PAGE_PITCH);
+        lcd_drawIo_PitchData();
+        return;
+    }
+#endif
     switch (which_) {
         case 4: pitchRootPad = (uint8_t)((pitchRootPad + kLayerLibrarySize + step_) % kLayerLibrarySize); break;
         case 5: { int16_t v = (int16_t)L.level + step_; if (v < 0) v = 0; if (v > kMaxLayerLevel) v = kMaxLayerLevel; layerInst_setLevel(pitchLayer, (uint8_t)v); } break;
@@ -11191,6 +11349,7 @@ void Controller::pitch_release(uint8_t pad_) {
     /// @brief Notes gate: letting go of the sounding pad ends the note, and a recorded note keeps that length.
     const bool poly = (pitchLayer < kLayerLibrarySize) && (layerLibrary[pitchLayer].poly || pitch_chordNow());   // custom: chords too
     if (poly) poly_release(pitchLayer, (uint8_t)(pad_ + 1));   // custom: POLY - only this pad's note ends (chords)
+    if (pitchGate) midiNote_release((uint8_t)(pad_ + 1));        // custom (V4.49): PAD HELD - its MIDI notes end too
     if ((int8_t)pad_ != pitchHeldPad) return;   // another pad took over: leave it ringing
     pitchHeldPad = -1;
     if (!poly) voice_release(pitchLayer);
@@ -11254,7 +11413,8 @@ void Controller::lcd_drawIo_PitchData() {
     memcpy(name, L.instLoadedData.nameShortL, 12); name[12] = 0;
     for (int8_t k = 11; (k >= 0) && (name[k] == ' '); k--) name[k] = 0;
     const char* nm = name; while (*nm == ' ') nm++;
-    snprintf(text, sizeof(text), "%02u %7.7s", pitchLayer + 1, (*nm) ? nm : "-");
+    if (midiNoteDrum == (uint8_t)(pitchLayer + 1)) snprintf(text, sizeof(text), "%02u MIDI%3u", pitchLayer + 1, midiNoteCh + 1);   // custom (V4.49)
+    else snprintf(text, sizeof(text), "%02u %7.7s", pitchLayer + 1, (*nm) ? nm : "-");
     lcd.drawText(text, kMenuDataTextSize, kMenuDataX[0], kMenuDataY[0]);
     if (L.sliceCount > 0) {   // custom: slicer drum - SLICES ON / OFF
         if (L.sliceOff) snprintf(text, sizeof(text), "%10s", "OFF"); else snprintf(text, sizeof(text), "%10s", L.sliceSync ? "SYNC" : "STEP");
@@ -11273,7 +11433,8 @@ void Controller::lcd_drawIo_PitchData() {
         else snprintf(text, sizeof(text), "%10s", o);
     }
     lcd.drawText(text, kMenuDataTextSize, kMenuDataX[3], kMenuDataY[3]);
-    snprintf(text, sizeof(text), "%10u", pitchRootPad + 1);
+    if ((midiNoteDrum == (uint8_t)(pitchLayer + 1)) && !midiNoteSound) snprintf(text, sizeof(text), "%2u  NO SND", pitchRootPad + 1);   // custom (V4.49)
+    else snprintf(text, sizeof(text), "%10u", pitchRootPad + 1);
     lcd.drawText(text, kMenuDataTextSize, kMenuDataX[4], kMenuDataY[4]);
     lcd.drawText(kNumberDataLibrary[L.level].nameLongR, kMenuDataTextSize, kMenuDataX[5], kMenuDataY[5]);
     lcd.drawText(kLayerPitchDataLibrary[L.pitch].nameLongR, kMenuDataTextSize, kMenuDataX[6], kMenuDataY[6]);
@@ -11826,8 +11987,12 @@ void Controller::page_drawPitch() {
         lcd.clearRect(kPageX, kPageY, kPageWidth, kPageHeight);
         lcd.setForeColor(kThemeLine);
         lcd.drawHLine(30, 177, 900);
-        static const char* const tips[] = {"PADS: PLAY NOTES", "NOTE REPEAT + PADS: ROLLS", "ADD + PAD: SET ROOT", "ADD + KNOB 4 / 7 / 8: CHORD, STRUM", "SYNC: BACK"};
-        page_drawTips(tips, 5);   // custom: a few tips with room between them
+        static const char* const tips[] = {"PADS: PLAY NOTES", "NOTE REPEAT + PADS: ROLLS", "ADD + PAD: SET ROOT", "ADD + KNOB 4 / 7 / 8: CHORD, STRUM",
+#ifndef DB1200_BUILD
+                                           "ADD + KNOB 1 / 5: MIDI, ITS SOUND",
+#endif
+                                           "SYNC: BACK"};
+        page_drawTips(tips, sizeof(tips) / sizeof(tips[0]));   // custom: a few tips with room between them
         pageFullRedraw = false;
     }
     const Layer& L = layerLibrary[pitchLayer];
@@ -30996,6 +31161,10 @@ void Controller::layer_playBeat(uint8_t layerNum_, float fillVolMultiplier_) {
                     if (mv < 1) mv = 1;
                     if (mv > 127) mv = 127;
                     midiTxVel[layerNum_] = (uint8_t)mv;
+                    // custom (V4.49): MIDI NOTES - this drum's real note(s) to the synth
+                    if (midiNoteDrum && (layerNum_ == (uint8_t)(midiNoteDrum - 1)) && !playVoice)
+                        midiNote_hit(layerNum_, pendingNote[layerNum_], pendingChord[layerNum_], (uint8_t)mv, swingDelayTicks[layerNum_],
+                                     midiSeqHit ? midiSeqGate : (uint16_t)0, playNoteTag);
                 }
                 // initialize temp beat data
                 tBD.active = true;
@@ -31225,6 +31394,7 @@ void Controller::layer_playBeat(uint8_t layerNum_, float fillVolMultiplier_) {
                 // Custom guard: with big pitch steps (high Notes) the stock fade start could land
                 // outside the sample; keep it inside.
                 if ((tBD.counterFadeStart > tBD.counterEnd) || (tBD.counterFadeStart < tBD.counterStart)) tBD.counterFadeStart = (tBD.directionMode == 0) ? tBD.counterStart : tBD.counterEnd;
+                if (midiNoteDrum && !midiNoteSound && (layerNum_ == (uint8_t)(midiNoteDrum - 1))) tBD.volumeMultiplier = 0.0f;   // custom (V4.49): only the synth plays
                 tBD.newBeatFlag = false;
                 tBD.noteTag = playNoteTag;   // custom: POLY - which Notes pad this note belongs to
                 tBD.bankTag = (playBankTag >= 0) ? (uint8_t)playBankTag : layerLive[layerNum_];   // custom: banks never cut each other
@@ -37263,7 +37433,9 @@ void Controller::interruptPlay() {
                             pendingStep[i] = (int16_t)(beat.getStartInterval() / (kMeasureInterval / 4));   // custom: slicer STEP
                             if (beat.getGate() && songInterval) { gateOff[i] = (uint16_t)((playInterval + beat.getGate()) % songInterval); gateArmed[i] = true; }
                             else gateArmed[i] = false;
+                            midiSeqHit = true; midiSeqGate = beat.getGate();   // custom (V4.49): MIDI NOTES - its recorded length
                             if (fillVolMultiplier > 0.0f) layer_playBank(layer.number, fillVolMultiplier * vel_gain(beat.getVel()), beat.getBank());   // custom: velocity, pad bank
+                            midiSeqHit = false; midiSeqGate = 0;
                             if (beat.hasStack() && !bankSilent(i, beat.getStackBank()) && bank_samplePlay(i, beat.getStackBank()) && (beat.getFillPattern() < 2)) {   // custom: second voice
                                 const float sm = kNumberDataLibrary[(beat.getFillPattern() == 1) ? 50 : 100].powMultiplier;
                                 playVoice = 1;

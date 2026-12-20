@@ -2056,7 +2056,8 @@ const char kDataSong[kSongByteSize + 1]             = "lb                       
 const char kSystemPresetRef[]                       = "RW_DRUMBOYPRO_PRESET_SYS ";
 const char kSystemPresetFilename[]                  = "System/Preset/System.rwp";
 
-const uint8_t kSystemPresetDataSize                 = 30;   // custom (V4.45): + master WIDTH, WIDE TIME, BASS MONO (27-29)   // custom: + metronome ACCENT, RATE, PITCH and a mark (21-24)
+const uint8_t kSystemPresetDataSize                 = 33;   // custom (V4.49): + MIDI NOTES drum, its channel, its own SOUND (30-32)
+// (was 30)   // custom (V4.45): + master WIDTH, WIDE TIME, BASS MONO (27-29)   // custom: + metronome ACCENT, RATE, PITCH and a mark (21-24)
 const uint8_t kSystemPresetMetroMark                = 0xC3;
 const uint8_t kSystemPresetLimitMark                = 0xD7;   // custom (V4.41): byte 25 = limiter RELEASE, 26 = this mark
 
@@ -2499,7 +2500,7 @@ const uint16_t kPageMfpHeight                       = 11;
 #ifdef DB1200_BUILD
 const char kFirmwareBootText[]                      = "[ DB1200 FW V0.1 | ANALYZING SDCARD ]";
 #else
-const char kFirmwareBootText[]                      = "[ CUSTOM FW V4.48 | ANALYZING SDCARD ]";
+const char kFirmwareBootText[]                      = "[ CUSTOM FW V4.49 | ANALYZING SDCARD ]";
 #endif
 
 const uint8_t kMinSwing                             = 50;

@@ -1089,6 +1089,21 @@ class Controller {
     void erase_padDown(uint8_t l_);
     void erase_tick();
     void erase_beat(uint8_t l_, uint8_t bk_, int16_t b_);
+    // custom (V4.49): MIDI NOTES - one drum sends its real notes (and every note of its chords) out
+    // on a channel of its own, to play a synth (an M-VAVE FM-1 ...) from the Notes page and the beat.
+    uint8_t midiNoteDrum = 0;      // 0 off, 1-10
+    uint8_t midiNoteCh = 1;        // 0-15 (shown 1-16)
+    bool midiNoteSound = true;     // the drum's own sound (OFF: only the synth plays)
+    bool midiSeqHit = false;       // the sequencer is triggering (its gate is midiSeqGate)
+    uint16_t midiSeqGate = 0;
+    bool midiWasPlaying = false;
+    void midiNote_hit(uint8_t l_, int8_t note_, uint8_t chord_, uint8_t vel_, uint16_t delayTicks_, uint16_t gateTicks_, uint8_t tag_);
+    void midiNote_release(uint8_t tag_);
+    void midiNote_allOff();
+    void midiNote_tick();
+    uint8_t chord_strumAt(uint8_t n_, uint16_t* at_);
+    uint8_t strumCacheN = 0xFF;    // a chord's strum, rolled once for both MIDI and the sample
+    uint16_t strumCacheAt[5] = {0, 0, 0, 0, 0};
     void seq_ask(bool double_);
     void tail_knob(bool loop_, int8_t step_);   // custom (V4.48): SAMPLE TAIL (ADD / LFO + VOICES knob)
     void xtra_save(bool kit_, uint8_t num_);    // custom (V4.48): per-drum extras next to the project (.rwx)
