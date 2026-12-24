@@ -7413,20 +7413,19 @@ void Controller::sampling_keepDraw(bool full_) {
             const bool sel = (q == sampNameCur);
             lcd.setForeColor(sel ? page_mix(BLACK, kThemeAmber, 0.2f) : BLACK);
             lcd.fillRect(bx + 1, by + 1, 40, 34);
-            lcd.setForeColor(sel ? kThemeAmber : kThemeLine);
-            lcd.drawRect(bx, by, 42, 36);
             const char ch = sampName[q];
-            if (ch && (ch != ' ')) {
-                char c3[4] = {' ', ch, ' ', 0};
+            if (ch && (ch != ' ')) {   // custom (V4.53): the letter sits inside its box
+                const char c1[2] = {ch, 0};
                 lcd.setFont(FONT_14x18);
-                lcd.setAlignment(CENTER);
+                lcd.setAlignment(LEFT);
                 lcd.setBackColor(sel ? page_mix(BLACK, kThemeAmber, 0.2f) : BLACK);
                 lcd.setForeColor(kThemeInk);
-                lcd.drawText(c3, 3, bx + 21, by + 26);
+                lcd.drawText(c1, 1, bx + 14, by + 9);
                 lcd.setBackColor(BLACK);
-                lcd.setAlignment(LEFT);
                 lcd.setFont(FONT_07x09);
             }
+            lcd.setForeColor(sel ? kThemeAmber : kThemeLine);
+            lcd.drawRect(bx, by, 42, 36);   // the box last, so nothing paints over it
         }
         for (uint8_t p = 0; p < kLayerLibrarySize; p++) {   // the pads: 2 rows of 5, used ones marked
             const uint16_t px = (uint16_t)(560 + (p % 5) * 68), py = (uint16_t)(294 + (p / 5) * 19);
@@ -7437,7 +7436,7 @@ void Controller::sampling_keepDraw(bool full_) {
             lcd.setForeColor(sel ? kThemeAccent : kThemeLine);
             lcd.drawRect(px, py, 64, 17);
             char t[12];
-            snprintf(t, sizeof(t), sel ? "PAD %u" : (used ? "%u *" : "%u"), p + 1);
+            snprintf(t, sizeof(t), sel ? "PAD %u" : (used ? "%u USED" : "%u"), p + 1);   // custom (V4.53): the font has no *
             lcd.setAlignment(CENTER);
             lcd.setBackColor(sel ? page_mix(BLACK, kThemeAccent, 0.25f) : BLACK);
             lcd.setForeColor(sel ? kThemeAccent : (used ? kThemeInk : kThemeMid));
@@ -7446,7 +7445,7 @@ void Controller::sampling_keepDraw(bool full_) {
             lcd.setAlignment(LEFT);
         }
         lcd.setForeColor(kThemeMid);
-        lcd.drawText("* HAS A SOUND: KEEP REPLACES IT ON THIS DRUM", 44, 560, 336);
+        lcd.drawText("USED: KEEP REPLACES ITS SOUND", 29, 560, 336);   // custom (V4.53): fits under the pads
     }
     // the playhead
     int16_t head = -1;
