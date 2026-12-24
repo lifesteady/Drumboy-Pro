@@ -981,7 +981,19 @@ class Controller {
     uint16_t page_tipsLayout(const char* const* tips_, uint8_t n_, uint16_t* xs_, uint16_t* ys_, uint16_t y_);
     void chop_cutAt(uint32_t at_);
     bool chopHintShift = false;
-    uint8_t chopStep = 0;        // custom editor: 0 TRIM, 1 CHOP, 2 PADS
+    uint8_t chopStep = 0;        // custom editor: 0 TRIM, 1 CHOP, 2 PADS, 3 PROCESS (V4.52)
+    // custom (V4.52): PROCESS (baked into each chop put on a pad), CHOP's BEATS, and listening across a moved marker
+    bool chopReverse = false, chopNormEach = false;
+    uint8_t chopFadeIn = 0;      // kChopFadeInMs index
+    int8_t chopGainDb = 0;       // -12 .. +12
+    uint8_t chopBeats = 0;       // kChopBeatsName index
+    int32_t chopPreviewAt = -1;  // a marker just moved: play across it when the knob rests
+    uint32_t chopPreviewTick = 0;
+    bool writeReverse = false, writeNorm = false;
+    uint32_t writeFadeIn = 0;
+    void chop_snap();
+    void chop_beatsApply();
+    void chop_procWrite(bool on_, uint32_t n_);
     uint8_t chopTrimFocus = 0;   // TRIM: zoom on 0 start / 1 end
     int8_t chopTarget = -1;      // PADS: the PAD knob's pad
     uint16_t chopFitTempo = 0;   // tempo the take was last fitted to

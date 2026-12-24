@@ -7580,6 +7580,16 @@ void Controller::sampling_update() {
         lcd.setProtect(true, kPageX, kPageY, kPageWidth, kPageHeight);
     }
     if (page != PAGE_SAMPLE) sampKnobsShown = false;
+#ifdef DB1200_BUILD
+    chopPreviewAt = -1;   // main firmware only
+#endif
+    if ((page == PAGE_CHOP) && (chopPreviewAt >= 0) && !chopTap && ((HAL_GetTick() - chopPreviewTick) >= 150)) {   // custom (V4.52): a marker came to rest - hear 0.3 s either side of it
+        const uint32_t at = (uint32_t)chopPreviewAt, span = (uint32_t)(AUDIO_SAMPLE_RATE * 3 / 10);
+        chopPreviewAt = -1;
+        chopPlayPos = (at > span) ? (at - span) : 0;
+        chopPlayStop = (at + span < chopLen) ? (at + span) : chopLen;
+        chopPlay = true;
+    }
     if (page == PAGE_CHOP) {   // custom: Chop page playhead while the take plays (two columns at a time)
         if ((chopPlay || (chopHeadCol >= 0)) && ((HAL_GetTick() - chopPlayTick) >= 25)) {
             chopPlayTick = HAL_GetTick();
@@ -7796,10 +7806,18 @@ bool Controller::sampling_writeWav(const char* path_, const int16_t* src_, uint3
     bool ok = (f_write(&sd.file, hdr, 44, &bw) == FR_OK) && (bw == 44);
     static int16_t pcm[2048] __attribute__((aligned(32)));
     float wz[4][2] = {{0}};   // custom: LOW / HIGH CUT baked in (writeCut), from silence
+    if (writeNorm && n_) {   // custom (V4.52): PROCESS NORMALIZE - each chop to about -1 dB
+        int32_t pk = 1;
+        for (uint32_t k = 0; k < n_; k++) { const int32_t a = (src_[k] < 0) ? -src_[k] : src_[k]; if (a > pk) pk = a; }
+        float g = (0.89f * 32767.0f) / (float)pk;
+        if (g > 16.0f) g = 16.0f;
+        gain_ = g * powf(10.0f, chopGainDb / 20.0f);   // GAIN still applies on top
+    }
     for (uint32_t k = 0; ok && (k < n_);) {
         uint32_t n = 0;
         for (; (n < 2048) && (k < n_); n++, k++) {
-            float x = (float)src_[k];
+            float x = (float)src_[writeReverse ? (n_ - 1 - k) : k];   // custom (V4.52): PROCESS REVERSE
+            if (writeFadeIn && (k < writeFadeIn)) x *= (float)k / (float)writeFadeIn;   // custom (V4.52): PROCESS FADE IN
             if (writeCut) x = chop_cutRun(x, wz);
             if (writeFadeOut && (k + writeFadeOut > n_)) x *= (float)(n_ - k) / (float)writeFadeOut;   // custom: RELEASE - a short fade at the end, no click
             int32_t v = (int32_t)(x * gain_);
@@ -8284,7 +8302,9 @@ void Controller::chop_reApply() {
     writeCut = true;
     writeFadeOut = (uint32_t)kChopReleaseMs[chopRelease % kChopReleaseCount] * 441u / 10u;
     if (writeFadeOut > n / 2) writeFadeOut = n / 2;
-    const bool ok = sampling_writeWav(wav, sampBuf() + chopMark[0], n, chopGain);
+    chop_procWrite(true, n);   // custom (V4.52): PROCESS
+    const bool ok = sampling_writeWav(wav, sampBuf() + chopMark[0], n, chopGain * powf(10.0f, chopGainDb / 20.0f));
+    chop_procWrite(false, 0);
     writeCut = false;
     writeFadeOut = 0;
     if (ok) chop_writeInfo(wav, chopMark[0], chopMark[0] + n);
@@ -8364,6 +8384,9 @@ bool Controller::chop_key(uint8_t key_) {
             if (add) { if (chopVZoom > 0) chopVZoom--; } else if (chopZoom > 0) chopZoom--;
             break;
         case KEY_CENTER:
+#ifndef DB1200_BUILD
+            if ((chopStep == 1) && add) { undo_cancelShiftActions(); chop_snap(); break; }   // custom (V4.52): ADD + CENTER = snap markers to hits
+#endif
             if (chopStep == 1) {
                 if (chopN >= kChopMaxSlices) { undo_showText("FULL "); return true; }
                 if (chopPlay) {   // while it plays: a marker right where you hear it
@@ -8426,17 +8449,24 @@ void Controller::chop_drawHints() {
     /// @brief Custom: a few tips with room between them; holding ADD shows the ADD keys instead.
     const bool sh = keyboard.shiftKeyPress;
     chopHintShift = sh;
-    static const char* const kTips[3][2][6] = {
+    static const char* const kTips[4][2][6] = {
         {{"REC: PLAY", "LEFT / RIGHT: START OR END", "+ / -: ZOOM", "LOW / HIGH CUT GO INTO THE CHOPS", nullptr, nullptr},
          {"ADD + COPY: DELETE TAKE", "ADD + FINE: ZERO CROSSING", "ADD + UP/DOWN: HEIGHT", "ADD + RIGHT: LOOP SEAM", nullptr, nullptr}},
+#ifndef DB1200_BUILD
+        {{"REC: PLAY + TAP PADS TO CHOP", "STOPPED, PADS: HEAR A CHOP", "CENTER: SPLIT CHOP", "CLEAR: MERGE WITH LAST", "MOVE A MARKER: YOU HEAR ACROSS IT", nullptr},
+         {"ADD + CENTER: SNAP MARKERS TO HITS", "ADD + REC: PLAY ONLY", "ADD + LEFT: CLEAR MARKERS", "ADD + FINE: ZERO CROSSING", "ADD + UP/DOWN: HEIGHT", "ADD + RIGHT: LOOP SEAM"}},
+#else
         {{"REC: PLAY", "TAP PADS: MARK", "CENTER: SPLIT CHOP", "CLEAR: MERGE WITH LAST", "+/-: ZOOM", nullptr},
          {"ADD + LEFT: CLEAR MARKERS", "ADD + REC: PLAY ONLY", "PADS: AUDITION", "ADD + FINE: ZERO CROSSING", "ADD + UP/DOWN: HEIGHT", "ADD + RIGHT: LOOP SEAM"}},
+#endif
         {{"EMPTY PAD: ASSIGN", "ASSIGNED PAD: AUDITION", "CLEAR: UNASSIGN", "PASTE: AUTO ASSIGN", nullptr, nullptr},
-         {"ADD + PASTE: ASSIGN ALL TO ONE PAD", "ADD + COPY: DELETE TAKE", nullptr, nullptr, nullptr, nullptr}}};
+         {"ADD + PASTE: ASSIGN ALL TO ONE PAD", "ADD + COPY: DELETE TAKE", nullptr, nullptr, nullptr, nullptr}},
+        {{"GOES INTO CHOPS AS THEY GO ON PADS", "SET IT BEFORE THE PADS STEP", "REC: PLAY THE TAKE", nullptr, nullptr, nullptr},   // custom (V4.52): PROCESS
+         {"ADD + COPY: DELETE TAKE", nullptr, nullptr, nullptr, nullptr, nullptr}}};
     static const char* const kReTips[2][6] = {   // custom: RE-CHOP
         {"CENTER: SAVE THE CHOP", "REC: PLAY", "LEFT / RIGHT: START OR END", "LAYER INST: CLOSE, NOT SAVED", nullptr, nullptr},
         {"ADD + FINE: ZERO CROSSING", "ADD + UP/DOWN: HEIGHT", "ADD + RIGHT: LOOP SEAM", nullptr, nullptr, nullptr}};
-    const char* const* row = chopRe ? kReTips[sh ? 1 : 0] : kTips[chopStep % 3][sh ? 1 : 0];
+    const char* const* row = chopRe ? kReTips[sh ? 1 : 0] : kTips[chopStep % 4][sh ? 1 : 0];
     uint8_t n = 0;
     while ((n < 6) && row[n]) n++;
     page_drawTips(row, n);
@@ -8681,7 +8711,11 @@ void Controller::chop_knob(uint8_t which_, int8_t step_) {
     if (which_ == 7) {   // STEP
         int8_t v = (int8_t)chopStep + step_;
         if (v < 0) v = 0;
+#ifndef DB1200_BUILD
+        if (v > 3) v = 3;   // custom (V4.52): + PROCESS (main firmware only)
+#else
         if (v > 2) v = 2;
+#endif
         if (v == (int8_t)chopStep) return;
         chopPlay = false; chopTap = false;
         chopStep = (uint8_t)v;
@@ -8694,9 +8728,9 @@ void Controller::chop_knob(uint8_t which_, int8_t step_) {
     }
     if (chopStep == 0) {   // TRIM
         switch (which_) {
-            case 0: chopTrimFocus = 0; moveMark(0, step_ * coarse); break;
+            case 0: chopTrimFocus = 0; moveMark(0, step_ * coarse); chopPreviewAt = (int32_t)chopMark[0]; chopPreviewTick = HAL_GetTick(); break;
             case 1: chopTrimFocus = 0; moveMark(0, keyboard.shiftKeyPress ? ((int32_t)chop_zeroCross(chopMark[0], step_ > 0 ? 1 : -1, 0, chopLen) - (int32_t)chopMark[0]) : step_ * fine); break;   // custom: ADD = next zero crossing
-            case 2: chopTrimFocus = 1; moveEnd(step_ * coarse); break;
+            case 2: chopTrimFocus = 1; moveEnd(step_ * coarse); chopPreviewAt = (int32_t)chopEnd; chopPreviewTick = HAL_GetTick(); break;
             case 3: chopTrimFocus = 1; moveEnd(keyboard.shiftKeyPress ? ((int32_t)chop_zeroCross(chopEnd, step_ > 0 ? 1 : -1, 0, chopLen) - (int32_t)chopEnd) : step_ * fine); break;
             case 4: if ((step_ > 0) && ((chopMark[0] > 0) || (chopEnd < chopLen))) chop_truncate(); break;   // TRIM ENDS: turn right to cut the grey parts off
             case 5: { int16_t v = (int16_t)chopLowCut + step_; if (v < 0) v = 0; if (v > 13) v = 13; chopLowCut = (uint8_t)v; chop_cutSetup(); } break;    // LOW CUT
@@ -8706,11 +8740,25 @@ void Controller::chop_knob(uint8_t which_, int8_t step_) {
     } else if (chopStep == 1) {   // CHOP
         switch (which_) {
             case 0: { int16_t v = (int16_t)chopSel + step_; if (v < 0) v = 0; if (v >= chopN) v = chopN - 1; chopSel = (uint8_t)v; } break;
-            case 1: moveMark(chopSel, step_ * coarse); break;
-            case 2: moveMark(chopSel, keyboard.shiftKeyPress ? ((int32_t)chop_zeroCross(chopMark[chopSel], step_ > 0 ? 1 : -1, 0, chopLen) - (int32_t)chopMark[chopSel]) : step_ * fine); break;   // custom: ADD = next zero crossing
+            case 1: moveMark(chopSel, step_ * coarse); chopPreviewAt = (int32_t)chopMark[chopSel]; chopPreviewTick = HAL_GetTick(); break;   // custom (V4.52): you hear across it
+            case 2: moveMark(chopSel, keyboard.shiftKeyPress ? ((int32_t)chop_zeroCross(chopMark[chopSel], step_ > 0 ? 1 : -1, 0, chopLen) - (int32_t)chopMark[chopSel]) : step_ * fine); chopPreviewAt = (int32_t)chopMark[chopSel]; chopPreviewTick = HAL_GetTick(); break;   // custom: ADD = next zero crossing
+#ifndef DB1200_BUILD
+            case 6: { int16_t v = (int16_t)chopBeats + step_; if (v < 1) v = 1; if (v >= kChopBeatsCount) v = kChopBeatsCount - 1; chopBeats = (uint8_t)v; chop_beatsApply(); } break;   // custom (V4.52): BEATS
+#endif
             case 3: { int16_t v = (int16_t)chopRelease + step_; if (v < 0) v = 0; if (v >= kChopReleaseCount) v = kChopReleaseCount - 1; chopRelease = (uint8_t)v; } break;   // custom: RELEASE
             case 4: { int16_t v = (int16_t)chopAutoSens + step_; if (v < 1) v = 1; if (v > 10) v = 10; chopAutoSens = (uint8_t)v; chop_auto(); } break;
             case 5: { int16_t v = (int16_t)chopEqualIdx + step_; if (v < 1) v = 1; if (v > 6) v = 6; chopEqualIdx = (uint8_t)v; chop_equal(); } break;
+            default: return;
+        }
+    } else if (chopStep == 3) {   // custom (V4.52): PROCESS - REVERSE, FADE IN, FADE OUT, NORMALIZE, GAIN, LOW CUT, HIGH CUT
+        switch (which_) {
+            case 0: chopReverse = (step_ > 0); break;
+            case 1: { int16_t v = (int16_t)chopFadeIn + step_; if (v < 0) v = 0; if (v >= kChopFadeInCount) v = kChopFadeInCount - 1; chopFadeIn = (uint8_t)v; } break;
+            case 2: { int16_t v = (int16_t)chopRelease + step_; if (v < 0) v = 0; if (v >= kChopReleaseCount) v = kChopReleaseCount - 1; chopRelease = (uint8_t)v; } break;
+            case 3: chopNormEach = (step_ > 0); break;
+            case 4: { int16_t v = (int16_t)chopGainDb + step_; if (v < -12) v = -12; if (v > 12) v = 12; chopGainDb = (int8_t)v; } break;
+            case 5: { int16_t v = (int16_t)chopLowCut + step_; if (v < 0) v = 0; if (v > 13) v = 13; chopLowCut = (uint8_t)v; chop_cutSetup(); } break;
+            case 6: { int16_t v = (int16_t)chopHighCut + step_; if (v < 0) v = 0; if (v > 11) v = 11; chopHighCut = (uint8_t)v; chop_cutSetup(); } break;
             default: return;
         }
     } else {   // PADS
@@ -8734,6 +8782,64 @@ void Controller::chop_knob(uint8_t which_, int8_t step_) {
         }
     }
     page_markDirty(PAGE_CHOP);
+}
+
+void Controller::chop_procWrite(bool on_, uint32_t n_) {
+    /// @brief Custom (V4.52): PROCESS settings on (or off) for the next chop written.
+    writeReverse = on_ && chopReverse;
+    writeNorm = on_ && chopNormEach;
+    writeFadeIn = on_ ? (uint32_t)kChopFadeInMs[chopFadeIn % kChopFadeInCount] * 441u / 10u : 0;
+    if (writeFadeIn > n_ / 2) writeFadeIn = n_ / 2;
+}
+
+void Controller::chop_snap() {
+    /// @brief Custom (V4.52): ADD + CENTER on CHOP - every marker but the first moves to the hit
+    /// nearest it (within 30 ms): the point where the sound jumps the most, then back to a zero crossing.
+    const int16_t* b = sampBuf();
+    const uint32_t win = (uint32_t)(AUDIO_SAMPLE_RATE * 3 / 100), w = 256;
+    uint8_t moved = 0;
+    for (uint8_t k = 1; k < chopN; k++) {
+        const uint32_t m = chopMark[k];
+        const uint32_t lo = ((m > win) ? (m - win) : 0) + w, hi0 = m + win;
+        const uint32_t lim = (k + 1 < chopN) ? chopMark[k + 1] : chopEnd;
+        const uint32_t hi = ((hi0 + w < lim) ? hi0 : ((lim > w) ? (lim - w) : 0));
+        const uint32_t floorAt = chopMark[k - 1] + 64;
+        if (hi <= lo) continue;
+        float best = 0.0f;
+        uint32_t at = m;
+        for (uint32_t p = lo; p < hi; p += 16) {   // energy after minus energy before
+            float e0 = 0.0f, e1 = 0.0f;
+            for (uint32_t q = 0; q < w; q += 4) { const float x0 = b[p - w + q], x1 = b[p + q]; e0 += x0 * x0; e1 += x1 * x1; }
+            const float d = e1 - 2.0f * e0;
+            if (d > best) { best = d; at = p; }
+        }
+        if (at == m) continue;
+        uint32_t z = chop_zeroCross(at, -1, floorAt, lim - 64);
+        if ((z <= floorAt) || (z + 64 >= lim)) z = at;
+        if (z != m) { chopMark[k] = z; moved++; }
+    }
+    char t[16];
+    snprintf(t, sizeof(t), moved ? "SNAP %u" : "ON HITS", moved);
+    undo_showText(t);
+    pageFullRedraw = true;
+}
+
+void Controller::chop_beatsApply() {
+    /// @brief Custom (V4.52): BEATS - chops every 1/2, 1/4, 1/8 or 1/16 at the tempo, from the start (10 at most).
+    static const uint16_t frac[kChopBeatsCount] = {0, 2, 4, 8, 16};   // chops per bar of 4
+    if ((chopBeats == 0) || !rhythm.tempo) return;
+    const float len = (float)AUDIO_SAMPLE_RATE * 60.0f / (float)rhythm.tempo * 4.0f / (float)frac[chopBeats];
+    const uint32_t s = chopMark[0];
+    chopN = 1;
+    for (uint8_t k = 1; k < kChopMaxSlices; k++) {
+        const uint32_t at = s + (uint32_t)(len * k + 0.5f);
+        if (at + 64 >= chopEnd) break;
+        chopMark[k] = chop_zeroCross(at, 1, at, (at + 512 < chopEnd) ? at + 512 : chopEnd - 1);
+        chopN++;
+    }
+    for (uint8_t k = 0; k < kChopMaxSlices; k++) { chopPadOf[k] = -1; chopSavedIdx[k] = -1; }
+    chopSel = 0;
+    pageFullRedraw = true;
 }
 
 void Controller::chop_equal() {
@@ -9009,7 +9115,9 @@ bool Controller::chop_putSlice(uint8_t i_, uint8_t pad_) {
     writeCut = true;   // custom: LOW / HIGH CUT baked into what goes on pads (the level stays as recorded)
     writeFadeOut = (uint32_t)kChopReleaseMs[chopRelease % kChopReleaseCount] * 441u / 10u;   // custom: RELEASE
     if (writeFadeOut > n / 2) writeFadeOut = n / 2;
-    const bool ok = sampling_writeWav(path, sampBuf() + s, n, chopGain);
+    chop_procWrite(true, n);   // custom (V4.52): PROCESS
+    const bool ok = sampling_writeWav(path, sampBuf() + s, n, chopGain * powf(10.0f, chopGainDb / 20.0f));
+    chop_procWrite(false, 0);
     writeCut = false;
     writeFadeOut = 0;
     if (ok) chop_writeInfo(path, s, s + n);   // custom: where it came from, so it can be opened again
@@ -9105,12 +9213,19 @@ void Controller::lcd_drawChopKnobs(bool full_) {
             lcd.clearRect(kMenuLineX[k] + 2, y0, 170, kMenuDataY[k] - 1 - y0);
         }
     }
-    static const char* const kHdr[3][8] = {
+    static const char* const kHdr[4][8] = {
         {"START       ", "START FINE  ", "END         ", "END FINE    ", "TRIM        ", "LOW CUT     ", "HIGH CUT    ", "STEP        "},
-        {"MARKER      ", "POSITION    ", "FINE        ", "RELEASE     ", "AUTO CHOP   ", "EQUAL CHOPS ", "            ", "STEP        "},
-        {"CHOP        ", "PITCH       ", "CHOKE GROUP ", "LEVEL       ", "ATTACK      ", "HOLD        ", "DECAY       ", "STEP        "}};
+        {"MARKER      ", "POSITION    ", "FINE        ", "RELEASE     ", "AUTO CHOP   ", "EQUAL CHOPS ",
+#ifndef DB1200_BUILD
+         "BEATS       ",
+#else
+         "            ",
+#endif
+         "STEP        "},
+        {"CHOP        ", "PITCH       ", "CHOKE GROUP ", "LEVEL       ", "ATTACK      ", "HOLD        ", "DECAY       ", "STEP        "},
+        {"REVERSE     ", "FADE IN     ", "FADE OUT    ", "NORMALIZE   ", "GAIN        ", "LOW CUT     ", "HIGH CUT    ", "STEP        "}};
     static const uint8_t counts[7] = {1, 2, 3, 4, 6, 8, 10};
-    const uint8_t st = chopStep % 3;
+    const uint8_t st = chopStep % 4;
     char t[16];
     lcd_setMenuHeaderState(CYAN);
     for (uint8_t k = 0; k < 8; k++) lcd.drawText(kHdr[st][k], 12, kMenuHeaderX[k], kMenuHeaderY[k]);
@@ -9129,7 +9244,7 @@ void Controller::lcd_drawChopKnobs(bool full_) {
         snprintf(o, sz, "%5u.%04u", us / 10000, us % 10000);
     };
     auto put = [&](uint8_t k, const char* v) { snprintf(t, sizeof(t), "%10s", v); lcd.drawText(t, kMenuDataTextSize, kMenuDataX[k], kMenuDataY[k]); };
-    static const char* const kStepName[3] = {"TRIM", "CHOP", "PADS"};
+    static const char* const kStepName[4] = {"TRIM", "CHOP", "PADS", "PROCESS"};
     if (st == 0) {
         secs(chopMark[0], t, sizeof(t)); lcd.drawText(t, kMenuDataTextSize, kMenuDataX[0], kMenuDataY[0]);
         secs4(chopMark[0], t, sizeof(t)); lcd.drawText(t, kMenuDataTextSize, kMenuDataX[1], kMenuDataY[1]);
@@ -9162,7 +9277,20 @@ void Controller::lcd_drawChopKnobs(bool full_) {
         // custom: before use "TURN TO APPLY"; after, the number of chops it made
         if (chopAutoSens) { snprintf(t, sizeof(t), "%7u CHOPS", chopN); lcd.drawText(t, 13, kMenuDataX[4], kMenuDataY[4]); } else lcd.drawText("TURN TO APPLY", 13, kMenuDataX[4], kMenuDataY[4]);
         if (chopEqualIdx) { snprintf(t, sizeof(t), "%7u CHOPS", counts[chopEqualIdx]); lcd.drawText(t, 13, kMenuDataX[5], kMenuDataY[5]); } else lcd.drawText("TURN TO APPLY", 13, kMenuDataX[5], kMenuDataY[5]);
+#ifndef DB1200_BUILD
+        if (chopBeats) put(6, kChopBeatsName[chopBeats]); else lcd.drawText("TURN TO APPLY", 13, kMenuDataX[6], kMenuDataY[6]);   // custom (V4.52)
+#else
         put(6, "");
+#endif
+    } else if (st == 3) {   // custom (V4.52): PROCESS
+        put(0, chopReverse ? "ON" : "OFF");
+        if (kChopFadeInMs[chopFadeIn]) { snprintf(t, sizeof(t), "%7u MS", kChopFadeInMs[chopFadeIn]); lcd.drawText(t, kMenuDataTextSize, kMenuDataX[1], kMenuDataY[1]); } else put(1, "OFF");
+        if (kChopReleaseMs[chopRelease % kChopReleaseCount]) { snprintf(t, sizeof(t), "%7u MS", kChopReleaseMs[chopRelease % kChopReleaseCount]); lcd.drawText(t, kMenuDataTextSize, kMenuDataX[2], kMenuDataY[2]); } else put(2, "OFF");
+        put(3, chopNormEach ? "EACH CHOP" : "OFF");
+        if (chopGainDb) { snprintf(t, sizeof(t), "%7d DB", chopGainDb); lcd.drawText(t, kMenuDataTextSize, kMenuDataX[4], kMenuDataY[4]); } else put(4, "0 DB");
+        auto hz2 = [&](uint8_t k, uint16_t f) { char v[12]; if (f == 0) { put(k, "OFF"); return; } if (f >= 1000) snprintf(v, sizeof(v), "%u KHZ", f / 1000); else snprintf(v, sizeof(v), "%u HZ", f); put(k, v); };
+        hz2(5, kLowCutHz[chopLowCut % 14]);
+        hz2(6, kHighCutHz[chopHighCut % 12]);
     } else {
         const int8_t pad = chopPadOf[chopSel];
         snprintf(t, sizeof(t), "%4u OF %2u", chopSel + 1, chopN); lcd.drawText(t, kMenuDataTextSize, kMenuDataX[0], kMenuDataY[0]);
@@ -9204,10 +9332,11 @@ void Controller::chop_drawColumn(uint16_t c_, uint32_t vs_, uint32_t vl_) {
     if (a1 <= a0) a1 = a0 + 1;
     int8_t sl = -1;
     for (uint8_t k = 0; k < chopN; k++) if (chopMark[k] < a1) sl = (int8_t)k;
-    const bool cut = !chopSeam && (sl >= 0) && (chopMark[sl] >= a0) && ((chopStep != 0) || (sl == 0));   // custom: TRIM shows start / end only
+    const bool marks = (chopStep == 1) || (chopStep == 2);   // custom (V4.52): TRIM and PROCESS show the whole take
+    const bool cut = !chopSeam && (sl >= 0) && (chopMark[sl] >= a0) && (marks || (sl == 0));   // custom: TRIM shows start / end only
     const bool inTake = (sl >= 0) && (a0 < chopEnd);
     const bool endCut = !chopSeam && (chopEnd >= a0) && (chopEnd < a1);
-    const bool sel = !chopSeam && inTake && (sl == (int8_t)chopSel) && (chopStep != 0);
+    const bool sel = !chopSeam && inTake && (sl == (int8_t)chopSel) && marks;
     const bool head = !chopSeam && chopPlay && (chopPlayPos >= a0) && (chopPlayPos < a1);
     const int16_t* b = sampBuf();
     int16_t mx = -32767, mn = 32767;
@@ -9244,12 +9373,13 @@ void Controller::chop_drawTags(uint32_t vs_, uint32_t vl_) {
     lcd.setFont(FONT_07x09);
     lcd.setAlignment(CENTER);
     int16_t lastTag = -100;
-    for (uint8_t k = 0; k < ((chopStep == 0) ? 1 : chopN); k++) {   // custom: TRIM tags the start only
+    const bool marks = (chopStep == 1) || (chopStep == 2);
+    for (uint8_t k = 0; k < (marks ? chopN : 1); k++) {   // custom: TRIM (and PROCESS) tag the start only
         if ((chopMark[k] < vs_) || (chopMark[k] >= vs_ + vl_)) continue;
         const int16_t x = (int16_t)(gx + (((uint64_t)(chopMark[k] - vs_) * gw) / vl_));
         if ((x - lastTag < 20) && (k != chopSel)) continue;
         lastTag = x;
-        const RGB16Color tag = ((k == chopSel) && (chopStep != 0)) ? kThemeAmber : kThemeAccent;
+        const RGB16Color tag = ((k == chopSel) && marks) ? kThemeAmber : kThemeAccent;
         const int16_t tx = (x + 18 > gx + gw) ? (int16_t)(gx + gw - 18) : x;
         lcd.setForeColor(tag);
         lcd.fillRect(tx, gTop, 18, 13);
@@ -9286,7 +9416,7 @@ void Controller::page_drawChop() {
     /// (which chop on which pad, its pitch, mute group and envelope). Knob 8 moves between them.
     const uint16_t gx = 30, gw = 900, gTop = 190, gBot = 378;
     char text[112];
-    const uint8_t st = chopStep % 3;
+    const uint8_t st = (chopStep == 3) ? 0 : (chopStep % 3);   // custom (V4.52): PROCESS draws the take like TRIM
     if (pageFullRedraw) {
         lcd.setBackColor(BLACK);
         lcd.clearRect(kPageX, kPageY, kPageWidth, kPageHeight);
@@ -9308,7 +9438,7 @@ void Controller::page_drawChop() {
         lcd_drawChopKnobs(false);
     }
     // ---- title, and the three steps under it (this one lit)
-    static const char* const kTitle[3] = {"TRIM", "CHOP", "PADS"};
+    static const char* const kTitle[4] = {"TRIM", "CHOP", "PADS", "PROCESS"};
     lcd.setFont(FONT_14x18);
     lcd.setAlignment(LEFT);
     lcd.setBackColor(BLACK);
@@ -9320,15 +9450,20 @@ void Controller::page_drawChop() {
         if (d) *d = 0;
         snprintf(text, sizeof(text), "EDIT CHOP  %-25s", nm);
     }
-    else snprintf(text, sizeof(text), "%s  %-30s", kTitle[st], chopBase);
+    else snprintf(text, sizeof(text), "%s  %-30s", kTitle[chopStep % 4], chopBase);
     lcd.drawText(text, 36, 30, 133);
     {
-        static const char* const kTab[3] = {"1 TRIM", "2 CHOP", "3 PADS"};
+        static const char* const kTab[4] = {"1 TRIM", "2 CHOP", "3 PADS", "4 PROCESS"};   // custom (V4.52)
         lcd.setFont(FONT_10x14);
         uint16_t x = 30;
-        for (uint8_t k = 0; k < 3; k++) {
-            lcd.setForeColor((k == st) ? kThemeAccent : page_mix(BLACK, kThemeHeader, 0.6f));
-            lcd.drawText(kTab[k], 6, x, 159);
+#ifndef DB1200_BUILD
+        const uint8_t nTabs = 4;
+#else
+        const uint8_t nTabs = 3;
+#endif
+        for (uint8_t k = 0; k < nTabs; k++) {
+            lcd.setForeColor((k == chopStep) ? kThemeAccent : page_mix(BLACK, kThemeHeader, 0.6f));
+            lcd.drawText(kTab[k], strlen(kTab[k]), x, 159);
             x += 110;
         }
     }

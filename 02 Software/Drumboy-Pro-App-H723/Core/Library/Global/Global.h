@@ -1637,6 +1637,11 @@ const EncoderFunc kChopPageFunctions[8] = {ENC_CH_SLICE, ENC_CH_MOVE, ENC_CH_FIN
 const uint8_t kChopReleaseCount = 6;   // custom: RELEASE on chops (fade at the end, ms)
 const uint8_t kChopReleaseMs[kChopReleaseCount] = {0, 5, 10, 20, 30, 50};
 const uint8_t kChopMaxSlices = 10;   // one per pad
+// custom (V4.52): editor PROCESS step (applied to every chop put on a pad) and CHOP's BEATS
+const uint8_t kChopFadeInCount = 8;
+const uint8_t kChopFadeInMs[kChopFadeInCount] = {0, 2, 5, 10, 20, 50, 100, 200};
+const uint8_t kChopBeatsCount = 5;                         // 0 = not used yet
+const char* const kChopBeatsName[kChopBeatsCount] = {"", "1/2", "1/4", "1/8", "1/16"};
 const uint8_t kSongFileMark = 0xA5;
 
 // Knobs while the Pitch page is open (all 8 belong to Pitch mode).
@@ -2506,7 +2511,7 @@ const uint16_t kPageMfpHeight                       = 11;
 #ifdef DB1200_BUILD
 const char kFirmwareBootText[]                      = "[ DB1200 FW V0.1 | ANALYZING SDCARD ]";
 #else
-const char kFirmwareBootText[]                      = "[ CUSTOM FW V4.51 | ANALYZING SDCARD ]";
+const char kFirmwareBootText[]                      = "[ CUSTOM FW V4.52 | ANALYZING SDCARD ]";
 #endif
 
 const uint8_t kMinSwing                             = 50;
