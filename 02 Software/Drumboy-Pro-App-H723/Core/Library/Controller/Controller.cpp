@@ -2089,6 +2089,8 @@ void Controller::keyboard_action() {
                         if ((page == PAGE_KIT) && !alertFlag && (kitSel != (int8_t)layerNum)) { kitSel = (int8_t)layerNum; page_markDirty(PAGE_KIT); kitKnobsDrawn = false; }   // custom: KIT table: a pad picks its row
                         if ((page == PAGE_RENAME) && !alertFlag) {
                             rename_pad(layerNum);   // custom: RENAME - a pad types its letters (silently)
+                        } else if ((page == PAGE_SAMPLE) && (sampState == 5) && !alertFlag) {
+                            sampling_keepPad(layerNum);   // custom (V4.51): KEEP - a pad picks where the take goes
 #ifndef DB1200_BUILD
                         } else if (keyboard.clearKeyPress && playActive && !alertFlag) {
                             erase_padDown(layerNum);   // custom (V4.47): CLEAR + pad while playing - erase as it passes (silently)
@@ -2241,7 +2243,11 @@ void Controller::keyboard_action() {
                         if ((page == PAGE_KIT) && !alertFlag && (i == KEY_CENTER) && keyboard.shiftKeyPress) { undo_cancelShiftActions(); rename_open((uint8_t)((kitSel >= 0) ? kitSel : 0)); break; }   // custom: KIT: ADD + CENTER = RENAME
                         if ((page == PAGE_SAMPLE) && (sampState == 2) && (i == KEY_CLEAR) && !alertFlag) { sampling_restart(); break; }   // custom
                         if ((page == PAGE_SAMPLE) && (sampState == 1) && (i == KEY_CLEAR) && !alertFlag) { sampState = 0; page_markDirty(PAGE_SAMPLE); pageFullRedraw = true; break; }   // custom: cancel READY
-                        if ((page == PAGE_SAMPLE) && (sampState == 5) && (i == KEY_CENTER) && !alertFlag) { chopPlay = false; sampState = 6; break; }   // custom: KEEP
+                        if ((page == PAGE_SAMPLE) && (sampState == 5) && (i == KEY_CENTER) && !alertFlag) {   // custom: KEEP (V4.51: ADD + CENTER = keep, don't edit)
+                            sampKeepOnly = keyboard.shiftKeyPress;
+                            if (sampKeepOnly) undo_cancelShiftActions();
+                            chopPlay = false; sampState = 6; break;
+                        }
                         if ((page == PAGE_SAMPLE) && (sampState == 5) && (i == KEY_CLEAR) && !alertFlag) { chopPlay = false; sampling_arm(); sampShown = 0xFF; undo_showText("GONE "); break; }   // custom: DISCARD, READY again
                         switch (i) {
                             case KEY_RESET:
@@ -7277,6 +7283,30 @@ void Controller::chop_discardTake() {
 
 void Controller::sampling_knob(uint8_t function_, int8_t step_) {
     /// @brief Custom: knobs while READY / recording - knob 1 SPEED (READY only), knob 2 INPUT LEVEL; the rest do nothing.
+    if (sampState == 5) {   // custom (V4.51): KEEP - CURSOR, LETTER, PAD, NORMALIZE, TRIM SILENCE, -, -, THEN
+        static const char kKeepChars[] = " ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_";
+        const uint8_t nc = (uint8_t)(sizeof(kKeepChars) - 1);
+        if (function_ == kSamplePageFunctions[0]) { int16_t v = (int16_t)sampNameCur + step_; if (v < 0) v = 0; if (v > 9) v = 9; sampNameCur = (uint8_t)v; }
+        else if (function_ == kSamplePageFunctions[1]) {
+            const char c = sampName[sampNameCur] ? sampName[sampNameCur] : ' ';
+            const char* at = strchr(kKeepChars, c);
+            int16_t k = at ? (int16_t)(at - kKeepChars) : 0;
+            k = (int16_t)((k + step_ + nc) % nc);
+            for (uint8_t q = 0; q < sampNameCur; q++) if (!sampName[q]) sampName[q] = ' ';   // no holes before the cursor
+            sampName[sampNameCur] = kKeepChars[k];
+            sampName[10] = 0;
+        }
+        else if (function_ == kSamplePageFunctions[2]) { int16_t v = (int16_t)sampLayer + step_; if (v < 0) v = 0; if (v >= kLayerLibrarySize) v = kLayerLibrarySize - 1; sampLayer = (uint8_t)v; }
+        else if (function_ == kSamplePageFunctions[3]) { sampNorm = (step_ > 0); chopGain = sampNorm ? sampNormGain : 1.0f; }
+        else if (function_ == kSamplePageFunctions[4]) { sampTrim = (step_ > 0); chopEnd = sampTrim ? sampTrimEnd : sampTotal; chopPlayStop = chopEnd; }
+        else if (function_ == kSamplePageFunctions[7]) sampThenEdit = (step_ > 0);
+        else return;
+        lcd.setProtect(false);
+        sampling_keepKnobs();
+        sampling_keepDraw(false);
+        lcd.setProtect(true, kPageX, kPageY, kPageWidth, kPageHeight);
+        return;
+    }
     if (function_ == kSamplePageFunctions[0]) { if (sampState == 1) sampling_speedKnob(step_); return; }
     if (function_ == kSamplePageFunctions[1]) {
         int16_t v = (int16_t)mixer.liVolume + step_;
@@ -7309,8 +7339,140 @@ void Controller::sampling_knob(uint8_t function_, int8_t step_) {
     sampling_drawKnobs(false);
 }
 
+void Controller::sampling_keepKnobs() {
+    /// @brief Custom (V4.51): the 8 knob boxes on the KEEP screen.
+    static const char* const kHdr[8] = {"CURSOR      ", "LETTER      ", "PAD         ", "NORMALIZE   ", "TRIM SILENCE", "            ", "            ", "THEN        "};
+    lcd_setMenuHeaderState(CYAN);
+    for (uint8_t k = 0; k < 8; k++) lcd.drawText(kHdr[k], 12, kMenuHeaderX[k], kMenuHeaderY[k]);
+    lcd_setMenuDataState(WHITE);
+    char t[16];
+    snprintf(t, sizeof(t), "%4u OF 10", sampNameCur + 1); lcd.drawText(t, kMenuDataTextSize, kMenuDataX[0], kMenuDataY[0]);
+    { const char c = sampName[sampNameCur]; const char one[2] = {c, 0}; snprintf(t, sizeof(t), "%10s", (c && c != ' ') ? one : "-"); }
+    lcd.drawText(t, kMenuDataTextSize, kMenuDataX[1], kMenuDataY[1]);
+    snprintf(t, sizeof(t), "%10u", sampLayer + 1); lcd.drawText(t, kMenuDataTextSize, kMenuDataX[2], kMenuDataY[2]);
+    snprintf(t, sizeof(t), "%10s", sampNorm ? "ON" : "OFF"); lcd.drawText(t, kMenuDataTextSize, kMenuDataX[3], kMenuDataY[3]);
+    snprintf(t, sizeof(t), "%10s", sampTrim ? "ON" : "OFF"); lcd.drawText(t, kMenuDataTextSize, kMenuDataX[4], kMenuDataY[4]);
+    snprintf(t, sizeof(t), "%10s", ""); lcd.drawText(t, kMenuDataTextSize, kMenuDataX[5], kMenuDataY[5]); lcd.drawText(t, kMenuDataTextSize, kMenuDataX[6], kMenuDataY[6]);
+    snprintf(t, sizeof(t), "%10s", sampThenEdit ? "EDIT" : "DONE"); lcd.drawText(t, kMenuDataTextSize, kMenuDataX[7], kMenuDataY[7]);
+}
+
+void Controller::sampling_keepPad(uint8_t pad_) {
+    /// @brief Custom (V4.51): KEEP screen - a pad picks the drum the take goes onto, and it plays again.
+    if (pad_ >= kLayerLibrarySize) return;
+    sampLayer = pad_;
+    sampling_listen();
+    lcd.setProtect(false);
+    sampling_keepKnobs();
+    sampling_keepDraw(false);
+    sampling_drawStatus();
+    lcd.setProtect(true, kPageX, kPageY, kPageWidth, kPageHeight);
+}
+
+void Controller::sampling_keepDraw(bool full_) {
+    /// @brief Custom (V4.51): the take's waveform with its playhead, the name and the pads.
+    const uint16_t x0 = 40, w = 860, wy = 196, wh = 70;
+    static int16_t lastHead = -1;
+    const uint32_t total = sampTotal ? sampTotal : 1;
+    const int16_t* b = sampBuf();
+    if (full_) {
+        lastHead = -1;
+        sampling_keepKnobs();
+    }
+    static uint32_t lastKey = 0;
+    const uint32_t key = (sampTrim ? 1u : 0u) | (sampNorm ? 2u : 0u) | ((uint32_t)sampLayer << 4) | ((uint32_t)sampNameCur << 8) | ((uint32_t)(uint8_t)sampName[sampNameCur] << 12);
+    const bool redrawStatic = full_ || (key != lastKey);
+    lastKey = key;
+    if (redrawStatic) {
+        // waveform: peak per column (a few samples looked at each), the trimmed end dimmed
+        const uint32_t step = total / w + 1;
+        const uint32_t trimCol = (uint32_t)(((uint64_t)sampTrimEnd * w) / total);
+        const float g = (sampNorm ? sampNormGain : 1.0f) / 32768.0f;
+        for (uint16_t c = 0; c < w; c++) {
+            const uint32_t s0 = (uint32_t)(((uint64_t)c * total) / w);
+            int32_t pk = 0;
+            for (uint32_t k = 0; k < step; k += 8) { const uint32_t at = s0 + k; if (at >= total) break; const int32_t a = (b[at] < 0) ? -b[at] : b[at]; if (a > pk) pk = a; }
+            float v = (float)pk * g;
+            if (v > 1.0f) v = 1.0f;
+            const uint16_t h = (uint16_t)(v * (wh / 2 - 2));
+            lcd.setForeColor(BLACK);
+            lcd.drawVLine(x0 + c, wy, wh);
+            const bool dim = sampTrim && (c >= trimCol);
+            lcd.setForeColor(dim ? page_mix(BLACK, kThemeLine, 0.6f) : kThemeGood);
+            if (h) lcd.drawVLine(x0 + c, wy + wh / 2 - h, 2 * h);
+            else lcd.drawPixel(x0 + c, wy + wh / 2);
+        }
+        lastHead = -1;
+        // the name: 10 boxes, the cursor's in amber
+        lcd.setFont(FONT_07x09);
+        lcd.setAlignment(LEFT);
+        lcd.setForeColor(kThemeHeader);
+        lcd.drawText("NAME   KNOBS 1 - 2", 18, x0, 280);
+        lcd.drawText("GOES ON PAD   KNOB 3 OR A PAD", 29, 560, 280);
+        for (uint8_t q = 0; q < 10; q++) {
+            const uint16_t bx = (uint16_t)(x0 + q * 46), by = 294;
+            const bool sel = (q == sampNameCur);
+            lcd.setForeColor(sel ? page_mix(BLACK, kThemeAmber, 0.2f) : BLACK);
+            lcd.fillRect(bx + 1, by + 1, 40, 34);
+            lcd.setForeColor(sel ? kThemeAmber : kThemeLine);
+            lcd.drawRect(bx, by, 42, 36);
+            const char ch = sampName[q];
+            if (ch && (ch != ' ')) {
+                char c3[4] = {' ', ch, ' ', 0};
+                lcd.setFont(FONT_14x18);
+                lcd.setAlignment(CENTER);
+                lcd.setBackColor(sel ? page_mix(BLACK, kThemeAmber, 0.2f) : BLACK);
+                lcd.setForeColor(kThemeInk);
+                lcd.drawText(c3, 3, bx + 21, by + 26);
+                lcd.setBackColor(BLACK);
+                lcd.setAlignment(LEFT);
+                lcd.setFont(FONT_07x09);
+            }
+        }
+        for (uint8_t p = 0; p < kLayerLibrarySize; p++) {   // the pads: 2 rows of 5, used ones marked
+            const uint16_t px = (uint16_t)(560 + (p % 5) * 68), py = (uint16_t)(294 + (p / 5) * 19);
+            const bool sel = (p == sampLayer);
+            const bool used = layerLibrary[p].samplePlay;
+            lcd.setForeColor(sel ? page_mix(BLACK, kThemeAccent, 0.25f) : BLACK);
+            lcd.fillRect(px + 1, py + 1, 62, 15);
+            lcd.setForeColor(sel ? kThemeAccent : kThemeLine);
+            lcd.drawRect(px, py, 64, 17);
+            char t[12];
+            snprintf(t, sizeof(t), sel ? "PAD %u" : (used ? "%u *" : "%u"), p + 1);
+            lcd.setAlignment(CENTER);
+            lcd.setBackColor(sel ? page_mix(BLACK, kThemeAccent, 0.25f) : BLACK);
+            lcd.setForeColor(sel ? kThemeAccent : (used ? kThemeInk : kThemeMid));
+            lcd.drawText(t, strlen(t), px + 32, py + 4);
+            lcd.setBackColor(BLACK);
+            lcd.setAlignment(LEFT);
+        }
+        lcd.setForeColor(kThemeMid);
+        lcd.drawText("* HAS A SOUND: KEEP REPLACES IT ON THIS DRUM", 44, 560, 336);
+    }
+    // the playhead
+    int16_t head = -1;
+    if (chopPlay) head = (int16_t)(((uint64_t)chopPlayPos * w) / total);
+    if (head != lastHead) {
+        if ((lastHead >= 0) && (lastHead < (int16_t)w)) {   // repaint the old column
+            const uint32_t s0 = (uint32_t)(((uint64_t)lastHead * total) / w), step = total / w + 1;
+            int32_t pk = 0;
+            for (uint32_t k = 0; k < step; k += 8) { const uint32_t at = s0 + k; if (at >= total) break; const int32_t a = (b[at] < 0) ? -b[at] : b[at]; if (a > pk) pk = a; }
+            float v = (float)pk * (sampNorm ? sampNormGain : 1.0f) / 32768.0f;
+            if (v > 1.0f) v = 1.0f;
+            const uint16_t h = (uint16_t)(v * (wh / 2 - 2));
+            lcd.setForeColor(BLACK);
+            lcd.drawVLine(x0 + lastHead, wy, wh);
+            const bool dim = sampTrim && ((uint32_t)lastHead >= (uint32_t)(((uint64_t)sampTrimEnd * w) / total));
+            lcd.setForeColor(dim ? page_mix(BLACK, kThemeLine, 0.6f) : kThemeGood);
+            if (h) lcd.drawVLine(x0 + lastHead, wy + wh / 2 - h, 2 * h);
+        }
+        if ((head >= 0) && (head < (int16_t)w)) { lcd.setForeColor(kThemeInk); lcd.drawVLine(x0 + head, wy, wh); }
+        lastHead = head;
+    }
+}
+
 void Controller::sampling_drawKnobs(bool full_) {
     /// @brief Custom: knob boxes while READY / recording. Only what works is labelled.
+    if (sampState == 5) { lcd.setProtect(false); sampling_keepKnobs(); lcd.setProtect(true, kPageX, kPageY, kPageWidth, kPageHeight); return; }   // custom (V4.51)
     static const char* const kSpeed[3] = {"    NORMAL", "  45 AT 33", " HALF RATE"};
     const LcdFont f = lcd.getFont();
     const LcdAlign al = lcd.getAlignment();
@@ -7442,7 +7604,8 @@ void Controller::sampling_update() {
         }
         const bool ok = sampling_save();
         sampState = 0;
-        if (ok) { chopActive = true; page_open(PAGE_CHOP); return; }
+        if (ok && sampThenEdit && !sampKeepOnly) { chopActive = true; page_open(PAGE_CHOP); return; }
+        if (ok) { char m[16]; snprintf(m, sizeof(m), "PAD %u", sampLayer + 1); undo_showText(m); selectedLayerNum = sampLayer; }   // custom (V4.51): kept, on its pad
         if (page == PAGE_SAMPLE) { pageFullRedraw = true; page_markDirty(PAGE_SAMPLE); }
         return;
     }
@@ -7468,7 +7631,10 @@ void Controller::sampling_drawStatus() {
             else if (liSide == 3) snprintf(text, sizeof(text), playActive ? "ARMED   REC: START" : "ARMED   REC: START (PLAYS THE SONG FROM THE TOP)");
             else snprintf(text, sizeof(text), "ARMED   REC: START");
         } else if (sampState == 2) snprintf(text, sizeof(text), (sampLenMode != 0) ? "RECORDING   ONE PASS OF THE SONG" : "RECORDING");
-        else if (sampState == 5) snprintf(text, sizeof(text), "KEEP?   CENTER: KEEP   CLEAR: DISCARD");
+        else if (sampState == 5) {   // custom (V4.51)
+            const unsigned cs = (unsigned)(((uint64_t)(sampTrim ? sampTrimEnd : sampTotal) * 100) / (uint32_t)AUDIO_SAMPLE_RATE);
+            snprintf(text, sizeof(text), "KEEP?   %u.%02u S   GOES ON PAD %u", cs / 100, cs % 100, sampLayer + 1);
+        }
         else snprintf(text, sizeof(text), "SAVING TO THE SD CARD");
         page_drawSummary(text, (uint8_t)((sampState == 2) ? 9 : ((sampState == 1) ? 5 : ((sampState == 5) ? 5 : 6))), (sampState == 2) ? RED : kThemeAmber);
 }
@@ -7493,16 +7659,18 @@ void Controller::sampling_drawPanel(bool full_) {
         lcd.setAlignment(LEFT);
         lcd.setBackColor(BLACK);
         lcd.setForeColor(kThemeHeader);
-        lcd.drawText("INPUT", 5, x0, 200);
-        lcd.drawText("TAKE", 4, x0, 290);
+        if (sampState != 5) {
+            lcd.drawText("INPUT", 5, x0, 200);
+            lcd.drawText("TAKE", 4, x0, 290);
+        }
         {   // custom: the page's tips row says what the keys do right now
             static const char* const kReady[] = {"REC: RECORD", "CLEAR: CANCEL", "KNOB 3: INPUT / RESAMPLE", "KNOB 4: THRESHOLD (OFF: REC STARTS IT)", "KNOB 6: LENGTH"};
             static const char* const kRec[] = {"REC: STOP", "CLEAR: RESTART", "STOP: ENDS A RESAMPLE"};
-            static const char* const kReview[] = {"CENTER: KEEP", "CLEAR: DISCARD", "REC: AUDITION"};
+            static const char* const kReview[] = {"CENTER: KEEP & EDIT", "ADD + CENTER: KEEP ONLY", "CLEAR: DISCARD, RECORD AGAIN", "REC: LISTEN / STOP", "PADS: WHERE IT GOES"};
             static const char* const kSave[] = {"SAVING..."};
             if (sampState == 1) page_drawTips(kReady, 5);
             else if (sampState == 2) page_drawTips(kRec, (liSide == 3) ? 3 : 2);
-            else if (sampState == 5) page_drawTips(kReview, 3);
+            else if (sampState == 5) page_drawTips(kReview, 5);
             else page_drawTips(kSave, 1);
             lcd.clearRect(30, 380, 905, 12);
         }
@@ -7512,6 +7680,7 @@ void Controller::sampling_drawPanel(bool full_) {
         }
     }
     if (sampStatusDirty) { sampStatusDirty = false; if (!full_) sampling_drawStatus(); }   // custom (V4.50)
+    if (sampState == 5) { sampling_keepDraw(full_); return; }   // custom (V4.51): the KEEP screen
     // input meter: -60 dB .. 0 dB
     const uint16_t my = 214, mh = 40;
     float pk = sampPeak;
@@ -7727,13 +7896,32 @@ void Controller::sampling_prepare() {
     for (uint32_t k = 0; k < total; k++) { const int32_t a = (b[k] < 0) ? -b[k] : b[k]; if (a > peak) peak = a; }
     float gain = (0.89f * 32767.0f) / (float)peak;
     if (gain > 16.0f) gain = 16.0f;
-    for (uint32_t k = 0; k < total; k++) b[k] = (int16_t)((float)b[k] * gain);   // the take as it will be saved
+    // custom (V4.51): KEEP decides - normalize (applied when kept), trim the silence at the end
+    sampNormGain = gain;
+    {
+        const int32_t quiet = (int32_t)((float)peak * 0.001f) + 2;   // -60 dB under the peak
+        uint32_t e = total;
+        while ((e > 1) && (((b[e - 1] < 0) ? -b[e - 1] : b[e - 1]) <= quiet)) e--;
+        e += (uint32_t)(AUDIO_SAMPLE_RATE / 50);   // keep 20 ms of the tail
+        sampTrimEnd = (e < total) ? e : total;
+        if (sampTrimEnd < 64) sampTrimEnd = total;
+    }
+    if (!sampName[0] || ((strncmp(sampName, "REC_", 4) == 0))) {   // a fresh REC_nnn unless you named the last one
+        for (uint16_t num = 1; num < 1000; num++) {
+            char path[64];
+            snprintf(path, sizeof(path), "Sample/RECORDED/REC_%03u.wav", num);
+            if (f_stat(path, &sd.fileInfo) != FR_OK) { snprintf(sampName, sizeof(sampName), "REC_%03u", num); break; }
+        }
+    }
+    sampNameCur = (uint8_t)strlen(sampName);
+    if (sampNameCur > 9) sampNameCur = 9;
+    sampKeepOnly = false;
     sampling_listen();
 }
 
 void Controller::sampling_listen() {
-    chopGain = 1.0f;
-    chopEnd = sampTotal;
+    chopGain = sampNorm ? sampNormGain : 1.0f;   // custom (V4.51): as it will be kept
+    chopEnd = sampTrim ? sampTrimEnd : sampTotal;
     chopPlayStop = chopEnd;
     chopPlayPos = 0;
     chopTap = false;
@@ -7745,15 +7933,25 @@ bool Controller::sampling_save() {
     /// Sample/RECORDED/REC_nnn.wav, adds it to the library, loads it onto the drum and sets up
     /// the Chop page on it.
     int16_t* b = sampBuf();
-    const uint32_t total = sampTotal;   // (put in order and normalised by sampling_prepare)
+    // custom (V4.51): what KEEP chose - trim the silence, normalize (into the take: the editor works on it)
+    const uint32_t total = sampTrim ? sampTrimEnd : sampTotal;
+    if (sampNorm && (sampNormGain != 1.0f)) for (uint32_t k = 0; k < total; k++) b[k] = (int16_t)((float)b[k] * sampNormGain);
 
     keyboard_disable();
     f_mkdir("Sample/RECORDED");
     char name[kFileNameSize];
     char path[96];
-    uint16_t num = 1;
+    char stem[12];
+    {   // the KEEP name: trailing spaces off, spaces inside become _, empty = REC
+        uint8_t n = 0;
+        for (uint8_t q = 0; (q < 10) && sampName[q]; q++) stem[n++] = (sampName[q] == ' ') ? '_' : sampName[q];
+        while ((n > 0) && (stem[n - 1] == '_')) n--;
+        stem[n] = 0;
+        if (n == 0) strcpy(stem, "REC");
+    }
+    uint16_t num = 0;   // taken already: NAME_2, NAME_3 ...
     for (; num < 1000; num++) {
-        snprintf(name, sizeof(name), "REC_%03u.wav", num);
+        if (num == 0) snprintf(name, sizeof(name), "%s.wav", stem); else snprintf(name, sizeof(name), "%s_%u.wav", stem, num + 1);
         snprintf(path, sizeof(path), "Sample/RECORDED/%s", name);
         if (f_stat(path, &sd.fileInfo) != FR_OK) break;
     }
@@ -7781,9 +7979,11 @@ bool Controller::sampling_save() {
     }
     chopLen = total;
     chopGain = 1.0f;
-    chopPeak = 0.89f;
+    chopPeak = sampNorm ? 0.89f : (0.89f / sampNormGain);
     char base[16];
-    snprintf(base, sizeof(base), "REC_%03u", num);
+    strncpy(base, name, sizeof(base) - 1);
+    base[sizeof(base) - 1] = 0;
+    if (char* dot = strrchr(base, '.')) *dot = 0;
     chop_begin(base, sampLayer);
     chopFromTake = true;
     strncpy(chopTakePath, path, sizeof(chopTakePath) - 1);

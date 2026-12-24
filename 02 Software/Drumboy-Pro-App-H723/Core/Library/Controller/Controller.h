@@ -846,6 +846,16 @@ class Controller {
     volatile uint32_t sampLimit = kSampMaxLength;   // this take's longest (SEQ / SYNC: one pass of the song)
     void sampling_begin();
     void sampling_drawStatus();
+    // custom (V4.51): the KEEP screen - name, pad, normalize, trim silence, then edit or not
+    char sampName[11] = {0};
+    uint8_t sampNameCur = 0;
+    bool sampNorm = true, sampTrim = true, sampThenEdit = true;
+    float sampNormGain = 1.0f;
+    uint32_t sampTrimEnd = 0;
+    bool sampKeepOnly = false;   // ADD + CENTER: keep, don't open the editor
+    void sampling_keepPad(uint8_t pad_);
+    void sampling_keepDraw(bool full_);
+    void sampling_keepKnobs();
     bool sampStatusDirty = false;       // the take starts (REC, the threshold, or PLAY for SYNC)
     uint8_t sampSpeed = 0;                                              // custom: 0 normal, 1 45 played at 33, 2 half rate
     float sampFrac = 0.0f;
