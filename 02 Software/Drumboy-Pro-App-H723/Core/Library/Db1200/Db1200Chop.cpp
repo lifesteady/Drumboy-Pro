@@ -1,10 +1,10 @@
 // DB1200 build, step 2: chop by ear. No waveforms: the chop loops and the knobs move its start and
 // end while you listen. Compiles to nothing in the main firmware (no DB1200_BUILD).
 //
-// The page: on a drum's SP page (INST menu), tap INST. Top knobs:
+// Where: the INST page's EDIT row (UP / DOWN, or ADD + INST; Db1200Rows.cpp). Knobs 1-4:
 //   1 START   2 END   3 SLIDE (both, the length stays)   4 LOOP (right = on, left = off)
 //   hold ADD while turning 1-3 for the finest steps (one SP tick); faster turns take bigger steps.
-// The bottom row stays LEVEL / PITCH / DIRECTION / RESOLUTION, so PITCH can be tuned while it loops.
+// (The older tape-loop page, PAGE_EAR, used the same knobs; it is not opened now.)
 //
 // The chop is kept per drum and per pad bank (Layer / Sound::dbChopA / dbChopB), saved with the
 // project or kit (bank A in the extension area, banks B-D at the end of the banks file). A hit
@@ -197,9 +197,10 @@ void Controller::ear_watch() {
     /// @brief Main loop: the page follows the selected drum, closes when the INST menu (page 1) goes,
     /// stops the loop when the page goes, and moves the play marker while it loops.
     const int8_t s = selectedLayerNum;
-    const bool inst0 = (menu == LAYER_INST_0_MENU) && (s >= 0) && (s < kLayerLibrarySize);
-    if ((page == PAGE_EAR) && !inst0) page_close();
-    if (page != PAGE_EAR) {
+    const bool inst = ((menu == LAYER_INST_0_MENU) || (menu == LAYER_INST_1_MENU) || (menu == LAYER_INST_2_MENU)) && (s >= 0) && (s < kLayerLibrarySize);
+    if ((page == PAGE_EAR) && !inst) page_close();
+    const bool up = (page == PAGE_EAR) || ((page == PAGE_SP) && (db::env.row == db::kRowEdit) && inst);   // (the INST page's EDIT row is chop by ear too)
+    if (!up) {
         if (earLoop >= 0) ear_loop(false);
         earDrum = -1;
         return;
@@ -209,22 +210,24 @@ void Controller::ear_watch() {
         earDrum = s;
         pageFullRedraw = true;
         earKnobsDrawn = false;
-        page_markDirty(PAGE_EAR);
+        page_markDirty(page);
     }
     // a new sound or a pitch change: redraw
     static uint32_t sig = 0;
     const Layer& L = layerLibrary[s];
     const uint32_t g = (uint32_t)(uint8_t)L.playSampleSector ^ (earSize(L, sampleSectorLibrary) << 8) ^ ((uint32_t)L.pitch << 1) ^ (L.dbChopA * 7u) ^ (L.dbChopB * 13u);
-    if (g != sig) { sig = g; earKnobsDrawn = false; page_markDirty(PAGE_EAR); }
+    if (g != sig) { sig = g; earKnobsDrawn = false; page_markDirty(page); }
     if (earLoop >= 0) {
         const uint32_t now = HAL_GetTick();
-        if ((now - earLastDraw) >= kPageRedrawIntervalMs) { earLastDraw = now; page_markDirty(PAGE_EAR); }
+        if ((now - earLastDraw) >= kPageRedrawIntervalMs) { earLastDraw = now; page_markDirty(page); }
     }
 }
 
 void Controller::page_drawEar() {
     /// @brief CHOP BY EAR: the chop as numbers and a plain strip (where it sits in the whole sound,
     /// and where the loop is now). No waveform: you hear it.
+    db_drawTape();   // the DB1200's own screen: a tape loop (Db1200Tape.cpp)
+    return;
     if ((earDrum < 0) || (earDrum >= kLayerLibrarySize)) return;
     const Layer& L = layerLibrary[earDrum];
     const bool full = pageFullRedraw;

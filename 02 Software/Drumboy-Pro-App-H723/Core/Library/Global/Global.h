@@ -6816,8 +6816,13 @@ struct Lfo {
 const uint8_t kMinLayerLevel                        = 0;
 const uint8_t kMaxLayerLevel                        = 100;
 
+#ifdef DB1200_BUILD
+const uint8_t kMinLayerPitch                        = 26;    // DB1200 build: whole semitones, -24 .. +12 (Db1200Pitch.h)
+const uint8_t kMaxLayerPitch                        = 62;
+#else
 const uint8_t kMinLayerPitch                        = 0;
 const uint8_t kMaxLayerPitch                        = 150;
+#endif
 
 const uint8_t kMinLayerDirection                    = 0;
 const uint8_t kMaxLayerDirection                    = 3;

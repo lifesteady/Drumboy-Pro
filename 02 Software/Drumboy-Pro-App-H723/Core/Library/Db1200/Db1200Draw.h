@@ -69,6 +69,9 @@ uint16_t dots(Lcd& l_, const char* t_, int16_t x_, int16_t y_, uint8_t pitch_, u
 void text(Lcd& l_, const char* t_, int16_t x_, int16_t y_, LcdFont f_, RGB16Color fg_, RGB16Color bg_, LcdAlign a_ = LEFT, uint16_t maxLen_ = 64);
 
 bool inShape(uint8_t s_, float u_, float v_);
+// one 4 px column of a dot-matrix picture on glass: n_ dots of 3 x 3 px, dot i at y0_ + dy_ + 4 i in
+// colour dot_[i], over bg_ from y0_ for h_ px (at most 120); the 4th px is a gap in bg_.
+void dotColumn(Lcd& l_, int16_t x_, int16_t y0_, int16_t h_, RGB16Color bg_, const RGB16Color* dot_, uint8_t n_, int16_t dy_);
 
 // A character, drawn column by column over a background of rectangles (later ones on top), with a
 // dark outline so it reads over lit LEDs. Draws the box x0..x1, y0..y1 (at most 140 rows) whole.

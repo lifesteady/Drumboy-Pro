@@ -792,9 +792,38 @@ class Controller {
     void db_previewAgain(uint8_t l_);
     void db_resetGraph(uint8_t l_);                                     // resetLayerInstGraphCache, in Controller.cpp's copy                                       // a pad: assign that one instead (and hear it)
     void db_drawSound();
-    void db_drawSoundPanel(bool full_);
+    void db_drawSoundPanel(bool full_, bool inst_ = false);         // (inst_: the INST page's)
+    void db_tuneInit();                                                 // PITCH: semitones + cents (Db1200Tune.cpp)
+    int16_t db_cents(uint8_t l_) const;
+    void db_tuneSet(uint8_t l_, int16_t cents_);
+    void db_tuneStep(uint8_t l_, int8_t dir_, bool fine_);
+    void db_tuneReset(uint8_t l_);
+    void db_pitchLoad(uint8_t l_, uint8_t raw_);
+    uint8_t db_pitchConvert(uint8_t raw_) const;
+    void db_tuneEncode(uint8_t* d_);
+    void db_tuneDecode(const uint8_t* d_, bool ext_);
+    void db_drawPitch(uint8_t l_);
+    void db_drawTape();                                                 // CHOP BY EAR as a tape loop (Db1200Tape.cpp)
+    void db_drawInst();                                                 // INST: a pad's own page (the SP page, Db1200Inst.cpp)
+    void db_drawInstSlice(bool full_);
+    void db_drawInstCard(uint8_t i_, bool full_);
+    void db_drawInstSide(bool full_);
     void db_drawSoundLists(bool full_);
     void db_drawSoundChips(bool full_);
+    // the INST page's rows (VOICE / SLICE / ENV / FEEL) and ENV's SUSTAIN / RELEASE (Db1200/Db1200Rows.cpp)
+    void db_envInit();
+    void db_envReset(uint8_t l_);
+    void db_envEncode(uint8_t* d_);
+    void db_envDecode(const uint8_t* d_, bool ext_);
+    bool db_releaseBlock(uint8_t i, LayerPlayData& lD, float* out_);   // (Db1200.cpp, the audio interrupt)
+    uint8_t db_attack(uint8_t l_) const;                                // ATTACK step 0..kAtkMax
+    void db_rowSet(uint8_t row_);
+    void db_rowStep(int8_t dir_, bool wrap_);                           // UP / DOWN (INST + pad again: wraps)
+    void db_rowChop();                                                  // ADD + INST: the SLICE row (and back)
+    void db_rowKnob(uint8_t k_, int8_t dir_);                           // knobs 5-8 on SLICE / ENV / FEEL
+    void db_rowFillKnobs();                                             // their knob boxes
+    void db_drawRowCard(uint8_t i_, bool full_);
+    void db_drawEnvWindow(bool full_);                                  // ENV: one envelope window with a playhead
 #endif
     void vinyl_set(uint8_t effect_, uint8_t k_, uint8_t v_);
     void ext_encode(uint8_t* d_, bool project_);
