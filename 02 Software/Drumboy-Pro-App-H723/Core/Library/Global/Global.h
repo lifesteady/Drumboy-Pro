@@ -357,9 +357,15 @@ static_assert(kSampleSize % kSampleBlockSamples == 0, "a full-length sound is a 
 const uint8_t kSampleSectorLibrarySize              = 48;                       // slots (loaded sounds), not memory
 // Custom: sampling from Line In. Recorded into the undo region (undo history is cleared), with a
 // short pre-roll ring in front so the attack before the threshold isn't lost.
-const uint16_t kSampPreRoll                         = 1024;                     // must be a power of 2 (23 ms)
+const uint16_t kSampPreRoll                         = 4096;                     // must be a power of 2 (93 ms; custom V4.50: PRE-ROLL picks how much of it)
 const uint32_t kSampMaxLength                       = 1234800;                  // 28 s take (16-bit in the undo region; custom: was 30 s, the echo has the end)
 const float kSampThreshold                          = 0.03f;                    // about -30 dB starts the take
+// custom (V4.50): RECORD screen settings
+const uint8_t kSampThreshCount = 11;                 // 0 OFF (REC starts it), 1-10 = -60 .. -6 dB in 6 dB steps
+const uint8_t kSampPreCount = 5;
+const uint16_t kSampPreMs[kSampPreCount] = {0, 10, 20, 50, 90};
+const uint8_t kSampLenCount = 3;                     // FREE, SEQ (one pass of the song), SYNC (waits for PLAY, one pass)
+const char* const kSampLenName[kSampLenCount] = {"FREE", "SEQ", "SYNC"};
 static_assert((kSampPreRoll + kSampMaxLength) * 2 <= 3 * 240000 * 4, "sampling take must fit the undo region");
 #define RAM_UNDO_ADDRESS                            (RAM_SAMPLE_ADDRESS + (12 * kSampleByteSize))
 const uint32_t kUndoRegionBytes                     = 3 * kSampleByteSize;     // ends at RAM_DELAY_ADDRESS
@@ -2500,7 +2506,7 @@ const uint16_t kPageMfpHeight                       = 11;
 #ifdef DB1200_BUILD
 const char kFirmwareBootText[]                      = "[ DB1200 FW V0.1 | ANALYZING SDCARD ]";
 #else
-const char kFirmwareBootText[]                      = "[ CUSTOM FW V4.49 | ANALYZING SDCARD ]";
+const char kFirmwareBootText[]                      = "[ CUSTOM FW V4.50 | ANALYZING SDCARD ]";
 #endif
 
 const uint8_t kMinSwing                             = 50;

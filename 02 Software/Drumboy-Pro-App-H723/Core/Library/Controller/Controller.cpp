@@ -7179,10 +7179,25 @@ void Controller::sampling_put(float x_) {
             sampRing = (uint16_t)((sampRing + 1) & (kSampPreRoll - 1));
         } else if (sampState == 2) {
             b[kSampPreRoll + sampCount] = out[q];
-            if (++sampCount >= kSampMaxLength) { sampState = 3; break; }
+            if (++sampCount >= sampLimit) { sampState = 3; break; }
         }
     }
-    (void)a;   // custom: no threshold - REC starts the take (sampling_key)
+    // custom (V4.50): THRESHOLD - armed, the first sound over it starts the take (the pre-roll keeps its attack)
+    if ((sampState == 1) && sampThresh && (sampLenMode != 2)) {
+        const float thr = powf(10.0f, (-66.0f + 6.0f * (float)sampThresh) / 20.0f);
+        if (a >= thr) sampling_begin();
+    }
+}
+
+void Controller::sampling_begin() {
+    /// @brief Custom (V4.50): the take starts now. SEQ / SYNC: it lasts one pass of the song.
+    sampLimit = kSampMaxLength;
+    if ((sampLenMode != 0) && songInterval && rhythm.tempo) {
+        const uint64_t n = ((uint64_t)songInterval * 60ull * (uint64_t)AUDIO_SAMPLE_RATE) / (800ull * (uint64_t)rhythm.tempo);
+        if (n > 64 && n < kSampMaxLength) sampLimit = (uint32_t)n;
+    }
+    sampCount = 0;
+    sampState = 2;
 }
 
 void Controller::sampling_arm() {
@@ -7196,6 +7211,9 @@ void Controller::sampling_arm() {
     sampPeak = 0.0f;
     sampMessage[0] = 0;
     sampFrac = 0.0f; sampPrev = 0; sampHeld = 0; sampHalf = 0;   // SPEED state
+    sampPreN = (uint16_t)((uint32_t)kSampPreMs[(sampPreIdx < kSampPreCount) ? sampPreIdx : 2] * (uint32_t)AUDIO_SAMPLE_RATE / 1000u);   // custom (V4.50)
+    if (sampPreN > kSampPreRoll) sampPreN = kSampPreRoll;
+    sampLimit = kSampMaxLength;
     sampState = 1;
 }
 
@@ -7273,7 +7291,22 @@ void Controller::sampling_knob(uint8_t function_, int8_t step_) {
         if (v < 0) v = 0;
         if (v > 3) v = 3;
         if (v != (int8_t)liSide) { liSide = (uint8_t)v; sampling_drawKnobs(false); }
+        return;
     }
+    // custom (V4.50): THRESHOLD, PRE-ROLL, LENGTH, MONITOR (set while armed; MONITOR any time)
+    auto step = [&](uint8_t& v, uint8_t n) { int16_t x = (int16_t)v + step_; if (x < 0) x = 0; if (x >= n) x = n - 1; v = (uint8_t)x; };
+    if (function_ == kSamplePageFunctions[3]) { if (sampState == 1) step(sampThresh, kSampThreshCount); }
+    else if (function_ == kSamplePageFunctions[4]) {
+        if (sampState == 1) {
+            step(sampPreIdx, kSampPreCount);
+            sampPreN = (uint16_t)((uint32_t)kSampPreMs[sampPreIdx] * (uint32_t)AUDIO_SAMPLE_RATE / 1000u);
+        }
+    }
+    else if (function_ == kSamplePageFunctions[5]) { if (sampState == 1) step(sampLenMode, kSampLenCount); }
+    else if (function_ == kSamplePageFunctions[6]) sampMonitor = (step_ > 0);
+    else return;
+    sampStatusDirty = true;   // only the status line redraws (no flashing)
+    sampling_drawKnobs(false);
 }
 
 void Controller::sampling_drawKnobs(bool full_) {
@@ -7293,7 +7326,8 @@ void Controller::sampling_drawKnobs(bool full_) {
         }
     }
     lcd_setMenuHeaderState(CYAN);
-    for (uint8_t k = 0; k < 8; k++) lcd.drawText((k == 0) ? "SPEED       " : ((k == 1) ? "INPUT LEVEL " : ((k == 2) ? "INPUT       " : "            ")), 12, kMenuHeaderX[k], kMenuHeaderY[k]);
+    static const char* const kHdr[8] = {"SPEED       ", "INPUT LEVEL ", "INPUT       ", "THRESHOLD   ", "PRE-ROLL    ", "LENGTH      ", "MONITOR     ", "DRUM        "};   // custom (V4.50)
+    for (uint8_t k = 0; k < 8; k++) lcd.drawText(kHdr[k], 12, kMenuHeaderX[k], kMenuHeaderY[k]);
     lcd_setMenuSignState(CYAN);
     for (uint8_t k = 0; k < 8; k++) lcd.drawText("   ", kMenuSignTextSize, kMenuSignBoxX[k], kMenuSignBoxY[k]);
     lcd_setMenuTextState(WHITE);
@@ -7307,7 +7341,21 @@ void Controller::sampling_drawKnobs(bool full_) {
         static const char* const kSide[4] = {"     L + R", "      LEFT", "     RIGHT", "  RESAMPLE"};
         lcd.drawText(kSide[liSide % 4], kMenuDataTextSize, kMenuDataX[2], kMenuDataY[2]);
     }
-    for (uint8_t k = 3; k < 8; k++) lcd.drawText("          ", kMenuDataTextSize, kMenuDataX[k], kMenuDataY[k]);
+    {   // custom (V4.50)
+        char t[16];
+        lcd_setMenuDataState((sampState == 1) ? WHITE : kThemeMid);   // set before recording
+        if (sampThresh) snprintf(t, sizeof(t), "%7d DB", -66 + 6 * (int)sampThresh); else snprintf(t, sizeof(t), "%10s", "OFF");
+        lcd.drawText(t, kMenuDataTextSize, kMenuDataX[3], kMenuDataY[3]);
+        snprintf(t, sizeof(t), "%7u MS", kSampPreMs[sampPreIdx % kSampPreCount]);
+        lcd.drawText(t, kMenuDataTextSize, kMenuDataX[4], kMenuDataY[4]);
+        snprintf(t, sizeof(t), "%10s", kSampLenName[sampLenMode % kSampLenCount]);
+        lcd.drawText(t, kMenuDataTextSize, kMenuDataX[5], kMenuDataY[5]);
+        lcd_setMenuDataState(WHITE);
+        snprintf(t, sizeof(t), "%10s", sampMonitor ? "ON" : "OFF");
+        lcd.drawText(t, kMenuDataTextSize, kMenuDataX[6], kMenuDataY[6]);
+        snprintf(t, sizeof(t), "%10u", sampLayer + 1);
+        lcd.drawText(t, kMenuDataTextSize, kMenuDataX[7], kMenuDataY[7]);
+    }
     sampKnobsShown = true;
     lcd.setProtect(true, kPageX, kPageY, kPageWidth, kPageHeight);
     lcd.setFont(f);
@@ -7338,8 +7386,11 @@ void Controller::sampling_key() {
     switch (sampState) {
         case 0: sampling_arm(); break;                     // READY: meter + SPEED
         case 1:   // custom: REC starts the take now; RESAMPLE with the song stopped starts it from the top too
-            sampCount = 0;
-            sampState = 2;
+            if (sampLenMode == 2) {   // custom (V4.50): SYNC - REC starts the song, and the take with it
+                if (!playActive && !io.sync.slaveMode) { HAL_NVIC_DisableIRQ(TIM15_IRQn); reset(); play(); HAL_NVIC_EnableIRQ(TIM15_IRQn); }
+                break;
+            }
+            sampling_begin();
             if ((liSide == 3) && !playActive && !io.sync.slaveMode) {
                 HAL_NVIC_DisableIRQ(TIM15_IRQn);
                 reset();
@@ -7407,6 +7458,21 @@ void Controller::sampling_update() {
     lcd.setAlignment(al);
 }
 
+void Controller::sampling_drawStatus() {
+    /// @brief Custom (V4.50): the Record screen's status line - ARMED > RECORDING > KEEP?, and what it waits for.
+    char text[96];
+    // custom (V4.50): ARMED > RECORDING > KEEP?, and what it's waiting for
+        if (sampState == 1) {
+            if (sampLenMode == 2) snprintf(text, sizeof(text), "ARMED   WAITING FOR PLAY (OR REC)   THEN ONE PASS OF THE SONG");
+            else if (sampThresh) snprintf(text, sizeof(text), "ARMED   WAITING FOR SOUND ABOVE %d DB   (REC: START NOW)", -66 + 6 * (int)sampThresh);
+            else if (liSide == 3) snprintf(text, sizeof(text), playActive ? "ARMED   REC: START" : "ARMED   REC: START (PLAYS THE SONG FROM THE TOP)");
+            else snprintf(text, sizeof(text), "ARMED   REC: START");
+        } else if (sampState == 2) snprintf(text, sizeof(text), (sampLenMode != 0) ? "RECORDING   ONE PASS OF THE SONG" : "RECORDING");
+        else if (sampState == 5) snprintf(text, sizeof(text), "KEEP?   CENTER: KEEP   CLEAR: DISCARD");
+        else snprintf(text, sizeof(text), "SAVING TO THE SD CARD");
+        page_drawSummary(text, (uint8_t)((sampState == 2) ? 9 : ((sampState == 1) ? 5 : ((sampState == 5) ? 5 : 6))), (sampState == 2) ? RED : kThemeAmber);
+}
+
 void Controller::sampling_drawPanel(bool full_) {
     /// @brief The Sample page while sampling: state, input meter with the threshold, take length.
     const uint16_t x0 = 40, w = 860;
@@ -7420,12 +7486,7 @@ void Controller::sampling_drawPanel(bool full_) {
         lcd.setForeColor(kThemeAccent);
         snprintf(text, sizeof(text), (liSide == 3) ? "DRUM %02u  RESAMPLING THE DRUMBOY" : "DRUM %02u  SAMPLING FROM LINE IN", sampLayer + 1);
         lcd.drawText(text, strlen(text), 30, 133);
-        const char* st = (sampState == 1) ? ((liSide == 3) ? (playActive ? "READY   REC: START" : "READY   REC: START (PLAYS THE SONG FROM THE TOP)") : "READY   REC: START")
-                       : (sampState == 2) ? "RECORDING"
-                       : (sampState == 5) ? "RECORDED   CENTER: KEEP   CLEAR: DISCARD"
-                                          : "SAVING TO THE SD CARD";
-        snprintf(text, sizeof(text), "%s", st);
-        page_drawSummary(text, (uint8_t)((sampState == 2) ? 9 : ((sampState == 1) ? 5 : ((sampState == 5) ? 9 : 6))), (sampState == 2) ? RED : kThemeAmber);
+        sampling_drawStatus();
         lcd.setFont(FONT_07x09);
         sampling_drawKnobs(!sampKnobsShown);   // custom: SPEED and INPUT LEVEL live in the knob boxes now
         lcd.setFont(FONT_07x09);
@@ -7435,11 +7496,11 @@ void Controller::sampling_drawPanel(bool full_) {
         lcd.drawText("INPUT", 5, x0, 200);
         lcd.drawText("TAKE", 4, x0, 290);
         {   // custom: the page's tips row says what the keys do right now
-            static const char* const kReady[] = {"REC: RECORD", "CLEAR: CANCEL", "KNOB 1: SPEED", "KNOB 3: INPUT / RESAMPLE"};
+            static const char* const kReady[] = {"REC: RECORD", "CLEAR: CANCEL", "KNOB 3: INPUT / RESAMPLE", "KNOB 4: THRESHOLD (OFF: REC STARTS IT)", "KNOB 6: LENGTH"};
             static const char* const kRec[] = {"REC: STOP", "CLEAR: RESTART", "STOP: ENDS A RESAMPLE"};
             static const char* const kReview[] = {"CENTER: KEEP", "CLEAR: DISCARD", "REC: AUDITION"};
             static const char* const kSave[] = {"SAVING..."};
-            if (sampState == 1) page_drawTips(kReady, 4);
+            if (sampState == 1) page_drawTips(kReady, 5);
             else if (sampState == 2) page_drawTips(kRec, (liSide == 3) ? 3 : 2);
             else if (sampState == 5) page_drawTips(kReview, 3);
             else page_drawTips(kSave, 1);
@@ -7450,6 +7511,7 @@ void Controller::sampling_drawPanel(bool full_) {
             lcd.drawText("LINE IN IS MUTED: UNMUTE IT IN THE MIXER", 40, x0, 360);
         }
     }
+    if (sampStatusDirty) { sampStatusDirty = false; if (!full_) sampling_drawStatus(); }   // custom (V4.50)
     // input meter: -60 dB .. 0 dB
     const uint16_t my = 214, mh = 40;
     float pk = sampPeak;
@@ -7470,19 +7532,25 @@ void Controller::sampling_drawPanel(bool full_) {
         lcd.setForeColor(k);
         lcd.fillRect(x0 + c, my, 3, mh);
     }
-    (void)thr;   // custom: no threshold line (REC starts the take)
+    if (sampThresh && (sampState == 1) && (sampLenMode != 2)) {   // custom (V4.50): THRESHOLD - where the take will start
+        const uint16_t tx = toX(powf(10.0f, (-66.0f + 6.0f * (float)sampThresh) / 20.0f));
+        lcd.setForeColor(kThemeAmber);
+        lcd.fillRect(x0 + ((tx > 1) ? tx - 1 : 0), my - 6, 3, mh + 12);
+    }
+    (void)thr;
     // take length, with a tick where one pad's worth (5.4 s) ends
     const uint16_t ty = 304, th = 22;
     const uint32_t n = (sampState >= 2) ? sampCount : 0;
-    const uint16_t tf = (uint16_t)(((uint64_t)n * w) / kSampMaxLength);
+    const uint32_t lim = (sampState >= 2) ? sampLimit : kSampMaxLength;   // custom (V4.50): SEQ / SYNC - one pass
+    const uint16_t tf = (uint16_t)(((uint64_t)n * w) / lim);
     lcd.setForeColor((sampState == 2) ? RED : kThemeAmber);
     if (tf) lcd.fillRect(x0, ty, tf, th);
     lcd.setForeColor(page_mix(BLACK, kThemeLine, 0.4f));
     if (tf < w) lcd.fillRect(x0 + tf, ty, w - tf, th);
     lcd.setForeColor(kThemeInk);
-    lcd.drawVLine(x0 + (uint16_t)(((uint64_t)kSampleSize * w) / kSampMaxLength), ty - 4, th + 8);
+    if (kSampleSize < lim) lcd.drawVLine(x0 + (uint16_t)(((uint64_t)kSampleSize * w) / lim), ty - 4, th + 8);
     const unsigned cs = (unsigned)(((uint64_t)n * 100) / (uint32_t)AUDIO_SAMPLE_RATE);
-    const unsigned mx = (unsigned)(((uint64_t)kSampMaxLength * 100) / (uint32_t)AUDIO_SAMPLE_RATE);
+    const unsigned mx = (unsigned)(((uint64_t)lim * 100) / (uint32_t)AUDIO_SAMPLE_RATE);
     snprintf(text, sizeof(text), "%u.%02u S OF %u S   (LINE: ONE PAD)", cs / 100, cs % 100, mx / 100);
     lcd.setFont(FONT_07x09);
     lcd.setAlignment(RIGHT);
@@ -7644,12 +7712,17 @@ void Controller::sampling_prepare() {
     /// @brief Custom: when REC stops - the pre-roll ring in order, peak-normalised to about -1 dB,
     /// then it plays once so you can decide KEEP or DISCARD.
     int16_t* b = sampBuf();
-    const uint32_t total = kSampPreRoll + sampCount;
-    {   // un-rotate the pre-roll ring in place
-        static int16_t tmp[kSampPreRoll];
-        for (uint16_t k = 0; k < kSampPreRoll; k++) tmp[k] = b[(sampRing + k) & (kSampPreRoll - 1)];
-        memcpy(b, tmp, sizeof(tmp));
+    {   // un-rotate the pre-roll ring in place (three reversals: no extra memory)
+        auto rev = [&](uint32_t lo, uint32_t hi) { while ((lo + 1) < hi) { hi--; const int16_t t = b[lo]; b[lo] = b[hi]; b[hi] = t; lo++; } };
+        const uint32_t r = sampRing & (kSampPreRoll - 1);
+        rev(0, r); rev(r, kSampPreRoll); rev(0, kSampPreRoll);
     }
+    // custom (V4.50): PRE-ROLL - keep only its last sampPreN samples: the take moves down to the start.
+    // One 16-bit sample at a time - the SDRAM faults on unaligned wide copies, so no memmove here.
+    const uint32_t off = (uint32_t)(kSampPreRoll - ((sampPreN <= kSampPreRoll) ? sampPreN : kSampPreRoll));
+    const uint32_t total = (kSampPreRoll - off) + sampCount;
+    if (off) for (uint32_t k = 0; k < total; k++) b[k] = b[k + off];
+    sampTotal = total;
     int32_t peak = 1;
     for (uint32_t k = 0; k < total; k++) { const int32_t a = (b[k] < 0) ? -b[k] : b[k]; if (a > peak) peak = a; }
     float gain = (0.89f * 32767.0f) / (float)peak;
@@ -7660,7 +7733,7 @@ void Controller::sampling_prepare() {
 
 void Controller::sampling_listen() {
     chopGain = 1.0f;
-    chopEnd = kSampPreRoll + sampCount;
+    chopEnd = sampTotal;
     chopPlayStop = chopEnd;
     chopPlayPos = 0;
     chopTap = false;
@@ -7672,7 +7745,7 @@ bool Controller::sampling_save() {
     /// Sample/RECORDED/REC_nnn.wav, adds it to the library, loads it onto the drum and sets up
     /// the Chop page on it.
     int16_t* b = sampBuf();
-    const uint32_t total = kSampPreRoll + sampCount;   // (put in order and normalised by sampling_prepare)
+    const uint32_t total = sampTotal;   // (put in order and normalised by sampling_prepare)
 
     keyboard_disable();
     f_mkdir("Sample/RECORDED");
@@ -34870,6 +34943,7 @@ void Controller::song_startFromTop() {
 
 void Controller::play() {
     if (playInterval == 0) song_startFromTop();   // custom: Song mode from the top
+    if ((sampState == 1) && (sampLenMode == 2)) { sampling_begin(); if (liSide == 3) resampPlay = true; }   // custom (V4.50): LENGTH SYNC - PLAY starts the take
 
     /// @brief Starts playback transport and refreshes related transport visuals/state.
 
@@ -35297,7 +35371,10 @@ void Controller::processAudioReceive(uint32_t* inputBuffer_) {
             audioReceiveR[i] = clamp(yR * gateGain * currentVol, -1.0f, 1.0f);
         }
         // custom: sampling takes Line In after its own volume knob, before the master volume
-        if ((liSide != 3) && (sampState == 1 || sampState == 2)) sampling_put(signal * gateGain * kMixerLiVolumeDataLibrary[mixer.liVolume].data);
+        if ((liSide != 3) && (sampState == 1 || sampState == 2)) {
+            sampling_put(signal * gateGain * kMixerLiVolumeDataLibrary[mixer.liVolume].data);
+            if (!sampMonitor) audioReceive[i] = audioReceiveL[i] = audioReceiveR[i] = 0.0f;   // custom (V4.50): MONITOR OFF - recorded, not heard
+        }
     }
 }
 

@@ -837,6 +837,16 @@ class Controller {
     uint32_t chopPlayTick = 0;
     void chop_ensureStem();
     volatile int16_t pendingStep[kLayerLibrarySize] = {-1, -1, -1, -1, -1, -1, -1, -1, -1, -1};   // sequencer step of the hit being triggered
+    uint8_t sampThresh = 0;      // custom (V4.50): THRESHOLD step (0 OFF)
+    uint8_t sampPreIdx = 2;      // PRE-ROLL (kSampPreMs index): 20 ms
+    uint8_t sampLenMode = 0;     // LENGTH: FREE / SEQ / SYNC
+    bool sampMonitor = true;     // MONITOR: hear Line In while armed / recording
+    uint16_t sampPreN = 882;
+    uint32_t sampTotal = 0;      // pre-roll + take, once put in order     // pre-roll samples kept in this take
+    volatile uint32_t sampLimit = kSampMaxLength;   // this take's longest (SEQ / SYNC: one pass of the song)
+    void sampling_begin();
+    void sampling_drawStatus();
+    bool sampStatusDirty = false;       // the take starts (REC, the threshold, or PLAY for SYNC)
     uint8_t sampSpeed = 0;                                              // custom: 0 normal, 1 45 played at 33, 2 half rate
     float sampFrac = 0.0f;
     int16_t sampPrev = 0, sampHeld = 0;
