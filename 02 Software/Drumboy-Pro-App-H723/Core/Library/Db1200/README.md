@@ -36,12 +36,12 @@ zero-order hold to the 44.1 kHz output, level after the DAC. No interpolation or
 
 No waveforms: the chop loops and the knobs move its start and end while you listen.
 
-1. Hold INST and press a pad: the drum's SP page opens.
-2. Tap INST: the CHOP BY EAR page opens.
+1. Hold INST and press a pad: the pad's INST page opens.
+2. Press DOWN to the EDIT row (or hold ADD and tap INST): knobs 1-4 are the chop, 5-8 the envelope.
 3. Turn knob 4 right: LOOP ON, the chop plays over and over (left: off, it stops).
 4. Knob 1 = START, knob 2 = END, knob 3 = SLIDE (moves both, same length). Turn fast for big
    steps; hold ADD while turning for the finest (one SP tick, about 0.04 ms).
-5. Knob 6 (PITCH) still works while it loops. Tap INST to close (the loop stops).
+5. Knobs 5-8 shape it while it loops. Leaving the row (UP / DOWN) or the page stops the loop.
 
 Each drum keeps its chop per pad bank, saved with the project / kit (bank A in the file's
 extension area where the main firmware keeps SENDS, banks B-D at the end of the banks file).
@@ -93,18 +93,19 @@ pads while the segment loops, and each pass adds to it.
 
 ## Display (step 5)
 
-HOME (the main screen) and SOUND (sound assign) are the DB1200's own and own the whole display
+HOME (the main screen), SOUND (sound assign) and INST (a pad's page) are the DB1200's own and own the whole display
 (960 x 540): while one is up, everything the stock firmware draws is dropped (`Lcd::dbOwn`), so none
 of the old look shows through. The stock menus still "draw" their knob boxes as always; their texts
 (name, value, unit) are caught (`Lcd::dbText`) and shown in the DB1200's knob boxes, so every
 menu's knobs read right. Any other page gives the display back and the stock screen is drawn whole.
 Code: `Db1200Frame.cpp` (owning the display, the frame), `Db1200Screen.cpp` (HOME),
-`Db1200Sound.cpp` (SOUND), `Db1200Draw.h` (shared drawing). Mock-ups: `doc/db1200-home.png`,
-`doc/db1200-sound.png`.
+`Db1200Sound.cpp` (SOUND), `Db1200Inst.cpp` (INST), `Db1200Tape.cpp` (CHOP), `Db1200Draw.h` (shared
+drawing). Mock-ups: `doc/db1200-home.png`, `doc/db1200-sound.png`, `doc/db1200-inst.png`,
+`doc/db1200-chop.png`.
 
 - **Frame.** Status line (DB1200, the focused pad, segment and transport, project, CPU). The eight
   knob boxes under the real knobs: number in the knob's colour, name, value on green glass; the
-  box of the knob you just turned lights up. Tabs: PAGE (HOME / SOUND and whose knobs these are),
+  box of the knob you just turned lights up. Tabs: PAGE (HOME / SOUND / INST and whose knobs these are),
   SEGMENT, BANK (in the bank's colour), PAD (the focused pad).
 - **HOME.** A 2 x 20 dot-matrix LCD (line 1: transport, segment, BAR.BEAT / bars, tempo; line 2:
   the last pad you played, its name, DECAY and output channel). Left of it what the REPT key does
@@ -116,11 +117,31 @@ Code: `Db1200Frame.cpp` (owning the display, the frame), `Db1200Screen.cpp` (HOM
   front of an LED meter, the sound ON the pad and the one you're TRYING. FOLDER and SOUND lists:
   LEFT / RIGHT (or the INST knob) picks the folder, UP / DOWN (or the SAMPLE knob) the sound, and
   each move plays it. ADD or CENTER keeps it on the pad (you stay), CLEAR goes back to what's on the
-  pad, INST goes back HOME. The pad you're assigning plays the sound you're trying; the other pads
+  pad, INST goes back (HOME, or the INST page if you came from there). The pad you're assigning plays the sound you're trying; the other pads
   play their own, so you can hear them together. INST + pad assigns that pad instead; each pad keeps
   the sound it's trying (and the lists their place) until INST takes you HOME. Along the bottom: the
   10 pads and what's on them.
-- **ADD + INST** (in an INST menu) opens the Sample page.
+- **INST.** INST + pad opens the pad's page (it is the stock SP page, drawn the DB1200 way). Left:
+  the pad (character, LED meter, its sound and folder). THE SLICE: the whole sound as a strip, the
+  part that plays lit (the chop, then START / END inside it), a playhead while it plays, and how
+  long it plays with PITCH counted. Cards: PITCH (a dial of semitones and the speed),
+  DECAY (the fall to silence), CHANNEL (the SP output filter), SPEED (33 / 45 RPM, play direction).
+  UP / DOWN pick the row (INST + the pad again steps on); the row in use is solid orange in the
+  box on the right and on the knob boxes it uses, and THE SLICE stays where it is on every row:
+  - VOICE: knobs 1-4 FOLDER, SOUND, CHANNEL, SPEED; 5-8 LEVEL, PITCH, PLAY, DECAY (the cards above).
+  - EDIT: all the editing on one screen. Knobs 1-4 START, END, SLIDE, LOOP: the chop by ear (step 2
+    above), over THE SLICE, whose edges take the knobs' colours. Knobs 5-8 ATTACK, DECAY (the same
+    as VOICE's), SUSTAIN, RELEASE: one envelope window, the envelope as set (each part in its
+    knob's colour) with a playhead that runs along it while the pad sounds, the part and level it
+    is at, and a PAD HELD / LET GO bar. After the attack and DECAY the sound stays at SUSTAIN while
+    you hold the pad, and RELEASE fades it when you let go. A hit from the sequencer is let go at
+    once: attack, decay to SUSTAIN, release. RELEASE OFF (the default) is the old one-shot. Saved
+    per drum in spare bits of the extension area (code: `Db1200Rows.cpp`, `db_envNext` /
+    `db_releaseBlock` in `Db1200.cpp`).
+  - FEEL: knobs 1-4 as VOICE; 5 TIMING (how late each hit plays, up to 18 ms), 6 CHANCE; 7-8 free.
+  The main firmware's third row (the effect sends) is gone, as the effects are. INST opens SOUND
+  for the pad; ADD + INST jumps to the EDIT row (and back). Mock-ups: `doc/db1200-edit.png`.
+- **CHOP** (the tape-loop page, `Db1200Tape.cpp`) is no longer opened: the EDIT row took its place.
 
 **ADD + FILL** on the main screen steps through: DB1200 HOME, lanes (grid), lanes (decay), back to
 HOME. The HITS menu always shows the lanes, since you edit hits on them.

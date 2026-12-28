@@ -57,6 +57,10 @@ struct Voice {
     bool live;          // a pad hit: PITCH follows the drum's knob while it plays
     uint8_t pitchAtHit; // the drum's PITCH (index) when it was hit
     bool rpm45;         // the 45 RPM trick: read as if sampled at 45 and played at 33 1/3
+    uint8_t sus;        // ENV: the drum's SUSTAIN (0..kSusMax) when it was hit
+    uint8_t rel;        // ENV: its RELEASE step + 1; 0 = OFF, so a voice set up from zeros (preview,
+                        //   metronome ...) never releases. These three fill the padding after rpm45.
+    bool envRel;        // ENV: the voice is in its RELEASE (the pad was let go)
     float relA, relB;   // step 2: where the hit's START / END (INST page 2, LFO) sit inside the chop, 0..1
 };
 
@@ -216,8 +220,66 @@ struct Screen {
     uint32_t pvCount;                                        // its length (0: none)
     float pvNorm;
     uint8_t cpuPct;
+    uint32_t sliceKey, cardKey[4];                           // INST: what its slice strip and cards show
+    int16_t playSlot;                                        // INST / CHOP: the strip's slot the playhead is on (-1: none)
+    int16_t reelAng;                                         // CHOP: the reels' angle (degrees)
+    uint32_t envKey, envReadKey;                             // INST EDIT row: the envelope's shape, the readout
+    int16_t envPh;                                           // ENV: the playhead's column (-1: none)
+    uint32_t ampKey;                                         // INST: the sound sliceAmp was measured from
+    uint8_t sliceAmp[140];                                   // INST: THE SLICE's picture, loudness per dot column (0..5)
+    uint8_t clearMid;                                        // INST: the cards' area is to be cleared (left the ENV window)
 };
 extern Screen scr;                                           // RAM_D2, set up by db_screenInit
+
+// PITCH: the knob moves whole semitones, -24 .. +12 (steps 26 .. 62, 50 = 0: Db1200Pitch.h). ADD +
+// PITCH fine-tunes the drum by a cent a click and carries into the next semitone (Db1200Tune.cpp).
+// The fine tune is the drum's (not each bank's), saved where the main firmware keeps VINYL SIM
+// (there are no effects here): 10 bytes from kExtVinyl, then kTuneFileMark at kExtVinyl + 11.
+// Files without the mark have the older PITCH steps; they are turned into semitones + cents on load.
+constexpr uint8_t kSemiZero = 50;
+constexpr uint8_t kTuneFileMark = 0x7E;
+struct Tune {
+    int8_t fine[kPads];                                      // cents, -50 .. +49
+    float ratio[kPads];                                      // 2^(fine / 1200), for the engine
+    uint8_t fmt;                                             // the file being loaded: 0 main firmware's steps, 1 older DB1200 steps, 2 semitones
+};
+extern Tune tune;                                            // RAM_D2, set up by db_tuneInit
+
+static inline int16_t oldCents(uint8_t raw_, uint8_t fmt_) {
+    /// @brief An older file's PITCH step in cents: main firmware 0.24 semitone a step down, older
+    /// DB1200 0.48; both 0.12 up.
+    const int16_t d = (int16_t)raw_ - 50;
+    if (d >= 0) return (int16_t)(d * 12);
+    return (int16_t)(d * ((fmt_ == 1) ? 48 : 24));
+}
+
+// The INST page's rows: UP / DOWN pick them (Db1200Rows.cpp).
+//   VOICE  knobs 5-8 LEVEL PITCH PLAY DECAY           (the stock INST menu's knobs)
+//   EDIT   knobs 1-4 START END SLIDE LOOP             the chop (chop by ear, Db1200Chop.cpp)
+//          knobs 5-8 ATTACK DECAY SUSTAIN RELEASE     the envelope (DECAY is the same as VOICE's)
+//   FEEL   knobs 5-8 TIMING CHANCE  -  -
+constexpr uint8_t kRowVoice = 0, kRowEdit = 1, kRowFeel = 2, kRowCount = 3;
+
+// ENV. ATTACK is the drum's envelope attack (Layer::envAttack, in every file already) in 31 steps.
+// SUSTAIN and RELEASE are new: after the attack and DECAY the sound stays at SUSTAIN while the pad
+// is held, and RELEASE fades it once the pad is let go (a hit from the sequencer is let go at once:
+// attack, decay to SUSTAIN, then the release). RELEASE OFF (the default) keeps the old one-shot
+// behaviour: letting go does nothing. Saved per drum in spare bits of the extension area:
+//   SUSTAIN bits 0-3 in kExtRevSend's low nibble (no sends here), bit 4 in kExtSweep bit 7;
+//   RELEASE in kExtVoice bits 4-7; kEnvFileMark at kExtVinyl + 10 says they are there.
+constexpr uint8_t kAtkMax = 30;                              // 00 none, 01-30 = 1 ms .. 1 s
+constexpr uint8_t kSusMax = 20;                              // x 5 %
+constexpr uint8_t kRelOff = 15;                              // 00-14 = 20 ms .. 4 s, 15 = OFF
+constexpr uint8_t kEnvFileMark = 0xE5;
+static inline float attackMs(uint8_t n_) { return n_ ? powf(1000.0f, (float)(n_ - 1) / 29.0f) : 0.0f; }
+static inline float releaseMs(uint8_t n_) { return 20.0f * powf(200.0f, (float)n_ / 14.0f); }
+
+struct Env {
+    uint8_t sus[kPads];
+    uint8_t rel[kPads];
+    uint8_t row;                                             // the INST page's row (kRowVoice ..)
+};
+extern Env env;                                              // RAM_D2, set up by db_envInit
 
 }  // namespace db
 

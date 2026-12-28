@@ -32,6 +32,7 @@ static inline float db_envNext(BeatPlayData& b, bool& ended, DbFall& f) {
     uint32_t q = pos - b.envAttack;
     if ((b.envHold == 0xFFFFFFFFu) || (q < b.envHold)) return 1.0f;
     q -= b.envHold;
+    const float sus = (float)b.db.sus * (1.0f / (float)db::kSusMax);   // ENV: the level it decays to (0: silence)
     if (q < b.envDecay) {
         if (f.level < 0.0f) {
             const float k = db::kDecayCurve / (float)b.envDecay;
@@ -40,8 +41,10 @@ static inline float db_envNext(BeatPlayData& b, bool& ended, DbFall& f) {
         }
         const float g = f.level;
         f.level = g * f.mul;
-        return (g > 0.001f) ? ((g - 0.001f) * (1.0f / 0.999f)) : 0.0f;   // lands on 0 at the end, no step
+        const float d = (g > 0.001f) ? ((g - 0.001f) * (1.0f / 0.999f)) : 0.0f;   // lands on 0 at the end, no step
+        return sus + (1.0f - sus) * d;
     }
+    if (sus > 0.0f) return sus;   // ENV: holds at SUSTAIN (RELEASE ends it once the pad is let go)
     ended = true;
     return 0.0f;
 }
@@ -107,6 +110,17 @@ void Controller::processVoiceDb(uint8_t i, LayerPlayData& lD, float* out_) {
     // a hit handed on to a ring-out voice, or LOOP turned off, plays to its end and stops).
     const bool loop = v.loop && (i < kLayerLibrarySize) && (earLoop == (int8_t)i);
 
+    // ENV: the pad let go (a hit from the sequencer: at once) and the attack and DECAY done -> RELEASE.
+    // The fade itself runs where the stock note-off fade does (db_releaseBlock).
+    if ((v.rel != 0) && !lD.relActive && !v.envRel && !loop) {
+        const bool held = (i < kLayerLibrarySize) && (&lD == &layerPlayData[i]) && (noteRepeatPads & (1u << i));
+        if (!held) {
+            uint32_t gate = 0;
+            if (b.envActive) gate = b.envAttack + ((b.envHold == 0xFFFFFFFFu) ? 0u : (b.envHold + b.envDecay));
+            if (!b.envActive || (b.envPos >= gate)) { lD.relActive = true; lD.relGain = 1.0f; v.envRel = true; }
+        }
+    }
+
     // The slice, read every block (chop by ear moves start / end while it loops).
     uint32_t start = b.counterStart, end = b.counterEnd;
     if (end > b.counterMax) end = b.counterMax;
@@ -125,6 +139,7 @@ void Controller::processVoiceDb(uint8_t i, LayerPlayData& lD, float* out_) {
             pitch *= kLayerPitchDataLibrary[now].data / kLayerPitchDataLibrary[v.pitchAtHit].data;
         }
     }
+    if (i < 2 * kLayerLibrarySize) pitch *= db::tune.ratio[i % kLayerLibrarySize];   // the drum's fine tune (cents), live
     if (!(pitch >= db::kPitchMin)) pitch = db::kPitchMin;
     if (pitch > db::kPitchMax) pitch = db::kPitchMax;
     const float step = db::kTicksPerOut * pitch * (v.rpm45 ? (1.0f / db::kRpm45) : 1.0f);   // ...at a slower clock: same pitch                     // the voice's clock: 26.04 kHz x pitch
@@ -208,6 +223,38 @@ void Controller::processVoiceDb(uint8_t i, LayerPlayData& lD, float* out_) {
     v.phase = phase;
     v.held = held;
     v.tick = tick;
+}
+
+bool Controller::db_releaseBlock(uint8_t i, LayerPlayData& lD, float* out_) {
+    /// @brief ENV: one block of a voice's RELEASE (instead of the stock 16 ms note-off fade). An analog
+    /// fall like DECAY's, -60 dB at the end of the time. false: not an ENV release (the stock fade runs).
+    BeatPlayData& b = lD.activeBeatPlayData;
+    if (!b.db.envRel) return false;
+    const uint8_t r = (b.db.rel > 0) ? (uint8_t)(b.db.rel - 1) : 0;
+    if (r >= db::kRelOff) return false;
+    const float n = db::releaseMs(r) * (AUDIO_SAMPLE_RATE / 1000.0f);
+    const float mul = expf(-db::kDecayCurve / n);
+    float g = lD.relGain;
+    for (uint16_t j = 0; j < I2S_BLOCK_SIZE; j++) {
+        if (g <= 0.001f) {
+            for (uint16_t k = j; k < I2S_BLOCK_SIZE; k++) out_[k] = 0.0f;
+            lD.relActive = false;
+            lD.relGain = 1.0f;
+            if (b.active) {
+                lD.beatStartFlag = false;
+                lD.beatEndFlag = true;
+                b.active = false;
+                b.counter = 0.0f;
+                io.midi.txTriggerNoteOff[i] = true;
+            }
+            return true;
+        }
+        out_[j] *= (g - 0.001f) * (1.0f / 0.999f);
+        g *= mul;
+    }
+    lD.relGain = g;
+    if (!b.active) lD.relActive = false;
+    return true;
 }
 
 #endif  // DB1200_BUILD
