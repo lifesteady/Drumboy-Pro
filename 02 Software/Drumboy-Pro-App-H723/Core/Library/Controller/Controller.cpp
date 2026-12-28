@@ -847,18 +847,34 @@ void Controller::update() {
         // 12. OUTBOUND MIDI TRANSMISSION
         // Enqueue pending MIDI note events for each layer into the TX ring buffer.
         midiNote_tick();   // custom (V4.49): MIDI NOTES drum
+        // custom (V4.54, from official V1.11): each sounding note is ended with the Off that matches its On (same channel and key),
+        // also when MIDI OUT leaves NOTE, its channel changes or the drum becomes the MIDI NOTES drum (it hung at the receiver).
+        static bool midiOpen[kLayerLibrarySize] = {};
+        static uint8_t midiOff[kLayerLibrarySize][3] = {};
         for (uint8_t i = 0; i < kLayerLibrarySize; i++) {
-            if (midiNoteDrum && (i == (uint8_t)(midiNoteDrum - 1))) { io.midi.txTriggerNoteOn[i] = io.midi.txTriggerNoteOff[i] = false; continue; }   // custom: it sends its real notes instead
-            // Send Note On (0x90)
-            if ((io.midi.txNotes) && (io.midi.txTriggerNoteOn[i])) {
-                uint8_t msg[3] = {(uint8_t)(0x90 + io.midi.txChannel), io.midi.txData[i], midiTxVel[i]};   // custom: real velocity
-                if (enqueueMidiTx(msg, 3)) io.midi.txTriggerNoteOn[i] = false;
+            const bool notesDrum = midiNoteDrum && (i == (uint8_t)(midiNoteDrum - 1));
+            if (midiOpen[i] && (!io.midi.txNotes || notesDrum || (midiOff[i][0] != (uint8_t)(0x80 + io.midi.txChannel)))) {
+                if (enqueueMidiTx(midiOff[i], 3)) midiOpen[i] = false;
             }
-
-            // Send Note Off (0x80)
-            if ((io.midi.txNotes) && (io.midi.txTriggerNoteOff[i])) {
-                uint8_t msg[3] = {(uint8_t)(0x80 + io.midi.txChannel), io.midi.txData[i], 0x64};
-                if (enqueueMidiTx(msg, 3)) io.midi.txTriggerNoteOff[i] = false;
+            if (notesDrum || !io.midi.txNotes) { io.midi.txTriggerNoteOn[i] = io.midi.txTriggerNoteOff[i] = false; continue; }   // custom: the MIDI NOTES drum sends its real notes instead
+            bool on = io.midi.txTriggerNoteOn[i], off = io.midi.txTriggerNoteOff[i];
+            if (midiOpen[i] && (on || off)) {   // the sounding note ends: its own Off, or a new On came without one
+                if (!enqueueMidiTx(midiOff[i], 3)) continue;   // TX ring full: next pass
+                midiOpen[i] = false;
+                if (off) { io.midi.txTriggerNoteOff[i] = false; off = false; }
+            }
+            if (off && !on) { io.midi.txTriggerNoteOff[i] = false; off = false; }   // nothing sounding to end
+            if (on) {   // Send Note On (0x90)
+                uint8_t msg[3] = {(uint8_t)(0x90 + io.midi.txChannel), io.midi.txData[i], midiTxVel[i]};   // custom: real velocity
+                if (enqueueMidiTx(msg, 3)) {
+                    io.midi.txTriggerNoteOn[i] = false;
+                    midiOpen[i] = true;
+                    midiOff[i][0] = (uint8_t)(0x80 + io.midi.txChannel); midiOff[i][1] = io.midi.txData[i]; midiOff[i][2] = 0x64;
+                    if (off) {   // a note shorter than one pass: On, then its Off
+                        if (enqueueMidiTx(midiOff[i], 3)) midiOpen[i] = false;
+                        io.midi.txTriggerNoteOff[i] = false;
+                    }
+                }
             }
         }
 
@@ -16377,14 +16393,31 @@ SdResult Controller::sd_clearDrumkit(uint8_t kitNum_) {
     return result;
 }
 
+int16_t Controller::sd_findInLibrary(uint16_t count_, int16_t hint_, const char* name_) {
+    /// @brief Custom (V4.54, from official V1.11): index of an instrument / sample name in the open library file (sd.file:
+    /// 25 byte header, 32 byte names), -1 when it is not there. hint_ (the index before) is tried first.
+    char entry[kFileNameSize];
+    UINT br = 0;
+    if ((hint_ >= 0) && (hint_ < (int16_t)count_) && (f_lseek(&sd.file, 25 + ((FSIZE_t)hint_ * kFileNameSize)) == FR_OK) &&
+        (f_read(&sd.file, entry, kFileNameSize, &br) == FR_OK) && (br == kFileNameSize) && (strncmp(entry, name_, kFileNameSize - 1) == 0)) return hint_;
+    if (f_lseek(&sd.file, 25) != FR_OK) return -1;
+    for (uint16_t i = 0; i < count_; i++) {
+        if ((f_read(&sd.file, entry, kFileNameSize, &br) != FR_OK) || (br != kFileNameSize)) return -1;
+        if (strncmp(entry, name_, kFileNameSize - 1) == 0) return (int16_t)i;
+    }
+    return -1;
+}
+
 SdResult Controller::sd_checkSamplesInUse() {
     /// @brief Cross-checks active instrument and sample selections against SD index files.
-    /// Clears invalid references and reports missing assets to the user.
+    /// Clears invalid references and reports missing assets to the user. Custom (V4.54, from official V1.11): the names count,
+    /// not the positions - folders or samples added / removed on a computer move the indexes, and the drums follow them
+    /// (they were unloaded as missing, and a later SAVE made that permanent).
 
     uint8_t missingSampleCount = 0;
     bool instMissing[kLayerLibrarySize] = {false};
     bool sampleMissing[kLayerLibrarySize] = {false};
-    char buffer[kFileNameSize];
+    bool moved = false;
     char pathBuffer[64];
 
     // 1. INPUT PROTECTION
@@ -16394,42 +16427,32 @@ SdResult Controller::sd_checkSamplesInUse() {
     // 2. INSTRUMENT INDEX VALIDATION
     // Verify loaded instrument references against the master instrument index.
     if (f_open(&sd.file, "System/Data/Inst.lib", FA_READ) == FR_OK) {
-        const uint32_t headerOffset = 25;
+        // All lookups first: the reset below may use sd.file for other files.
         for (uint8_t i = 0; i < kLayerLibrarySize; i++) {
             Layer& layer = layerLibrary[i];
-
-            // Skip layers without an assigned instrument
-            if (layer.instLoaded == -1) continue;
-
-            // Seek exact record address in index file
-            FSIZE_t targetAddr = headerOffset + (layer.instLoaded * kFileNameSize);
-            if (f_lseek(&sd.file, targetAddr) == FR_OK) {
-                UINT bytesRead;
-                if (f_read(&sd.file, buffer, kFileNameSize, &bytesRead) == FR_OK) {
-                    buffer[kFileNameSize - 1] = 0;
-
-                    // Mark missing if indexed name does not match loaded name
-                    if (strncmp(layer.instLoadedData.nameLong, buffer, kFileNameSize) != 0) {
-                        instMissing[i] = true;
-                    }
-                } else {
-                    instMissing[i] = true;
-                }
-            } else {
+            if (layer.instLoaded == -1) continue;   // no instrument
+            const int16_t found = sd_findInLibrary(instLibrarySize, layer.instLoaded, layer.instLoadedData.nameLong);
+            if (found < 0) {
                 instMissing[i] = true;
-            }
-
-            // 3. INSTRUMENT STATE RECOVERY
-            // Reset instrument and dependent sample state when instrument is missing.
-            if (instMissing[i]) {
-                layerInst_setInstSelected(i, -1);
-                layerInst_setInstLoaded(i);
-                layerInst_setSampleSelected(i, -1);
-                layerInst_setSampleLoaded(i);
-                missingSampleCount++;
+            } else if (found != layer.instLoaded) {   // the folder moved in the list: follow it
+                if (layer.instSelected == layer.instLoaded) { layer.instSelected = found; snprintf(layer.instSelectedData.num, sizeof(layer.instSelectedData.num), "%04d", (found + 1) % 10000); }
+                layer.instLoaded = found;
+                snprintf(layer.instLoadedData.num, sizeof(layer.instLoadedData.num), "%04d", (found + 1) % 10000);
+                moved = true;
             }
         }
         f_close(&sd.file);
+
+        // 3. INSTRUMENT STATE RECOVERY
+        // Reset instrument and dependent sample state when instrument is missing.
+        for (uint8_t i = 0; i < kLayerLibrarySize; i++) {
+            if (!instMissing[i]) continue;
+            layerInst_setInstSelected(i, -1);
+            layerInst_setInstLoaded(i);
+            layerInst_setSampleSelected(i, -1);
+            layerInst_setSampleLoaded(i);
+            missingSampleCount++;
+        }
     } else {
         // Master index missing: invalidate all currently loaded instruments.
         for (uint8_t i = 0; i < kLayerLibrarySize; i++) {
@@ -16452,22 +16475,16 @@ SdResult Controller::sd_checkSamplesInUse() {
         strcat(pathBuffer, ".ins");
 
         if (f_open(&sd.file, pathBuffer, FA_READ) == FR_OK) {
-            const uint32_t headerOffset = 25;
-            FSIZE_t targetAddr = headerOffset + (layer.sampleLoaded * kFileNameSize);
-            if (f_lseek(&sd.file, targetAddr) == FR_OK) {
-                UINT bytesRead;
-                if (f_read(&sd.file, buffer, kFileNameSize, &bytesRead) == FR_OK) {
-                    buffer[kFileNameSize - 1] = 0;
-                    if (strncmp(layer.sampleLoadedData.nameLong, buffer, kFileNameSize) != 0) {
-                        sampleMissing[i] = true;
-                    }
-                } else {
-                    sampleMissing[i] = true;
-                }
-            } else {
-                sampleMissing[i] = true;
-            }
+            const int16_t found = sd_findInLibrary(sampleLibrarySize[layer.instLoaded], layer.sampleLoaded, layer.sampleLoadedData.nameLong);
             f_close(&sd.file);
+            if (found < 0) {
+                sampleMissing[i] = true;
+            } else if (found != layer.sampleLoaded) {   // the sample moved in its folder: follow it
+                if ((layer.instSelected == layer.instLoaded) && (layer.sampleSelected == layer.sampleLoaded)) { layer.sampleSelected = found; snprintf(layer.sampleSelectedData.num, sizeof(layer.sampleSelectedData.num), "%04d", (found + 1) % 10000); }
+                layer.sampleLoaded = found;
+                snprintf(layer.sampleLoadedData.num, sizeof(layer.sampleLoadedData.num), "%04d", (found + 1) % 10000);
+                moved = true;
+            }
         } else {
             sampleMissing[i] = true;
         }
@@ -16480,6 +16497,9 @@ SdResult Controller::sd_checkSamplesInUse() {
             missingSampleCount++;
         }
     }
+
+    // custom (V4.54): the INST clipboard holds old indexes - empty it when anything moved (it would paste another sample)
+    if (moved) layerInstCopy.copyActive = false;
 
     // 6. POST-VALIDATION ALERT
     // Notify user when one or more referenced assets are missing.
@@ -26096,8 +26116,9 @@ void Controller::mixer_setHpMute(bool mute_) {
         // Apply mute immediately; unmute only when non-zero headphone volume exists.
         if (mute_) {
             dac.muteHeadphone();
-        } else if (mixer.hpVolume)
+        } else {   // custom (V4.54, from official V1.11): volume 0 is the lowest level, not off - always unmute
             dac.unmuteHeadphone();
+        }
 
         // 4. UI & GLOBAL REFRESH
         // Refresh Mixer tab data (if visible) and global summary field.
@@ -26128,8 +26149,9 @@ void Controller::mixer_setLoMute(bool mute_) {
         // Apply mute immediately; unmute only when non-zero line-out volume exists.
         if (mute_) {
             dac.muteLineout();
-        } else if (mixer.loVolume)
+        } else {   // custom (V4.54, from official V1.11): always unmute
             dac.unmuteLineout();
+        }
 
         // 4. UI & GLOBAL REFRESH
         // Refresh Mixer tab data (if visible) and global summary field.
@@ -34169,8 +34191,10 @@ void Controller::layerSong_setBeat(uint8_t layerNum_, uint8_t bankTab_, uint16_t
 
                 // Adjust previous beat duration and redraw if needed.
                 if (beatNum > 0) {
-                    bank.beatLibrary[beatNum - 1].setEndInterval(startInterval);
-                    bank.setBeatFill(beatNum - 1, 0, 0, 0, 0);
+                    // custom (V4.54, from official V1.11): its fill is laid over the new length (a recorded hit used to erase the fill before it)
+                    Beat& prevBeat = bank.beatLibrary[beatNum - 1];
+                    prevBeat.setEndInterval(startInterval);
+                    bank.setBeatFill(beatNum - 1, prevBeat.getFillType(), prevBeat.getFillPattern(), prevBeat.getFillTime(), prevBeat.getFillLevel());
                     bool sel;
 
                     // Keep previous beat highlight only if it was selected in active menu.
@@ -34216,9 +34240,14 @@ void Controller::layerSong_setBeat(uint8_t layerNum_, uint8_t bankTab_, uint16_t
             }
 
             // Prevent double-trigger when play pointer equals inserted beat.
-            int8_t playBeatNum = bank.playBeatNum;
-            if (playBeatNum == beatNum) {
-                (playBeatNum < bank.lastActiveBeatNum) ? bank.playBeatNum += 1 : bank.playBeatNum = 0;
+            // custom (V4.54, from official V1.11): also when it stands inside the kept fill of the beat before and the hit was
+            // rounded up to a grid position still ahead - the rest of that fill is skipped once with the new beat.
+            const int16_t playBeatNum = bank.playBeatNum;
+            const bool inPrevFill = (startInterval != interval_) && (beatNum > 0) && (playBeatNum == (int16_t)(beatNum - 1)) && (bank.playBeatMicroNum > 0);
+            if ((playBeatNum == beatNum) || inPrevFill) {
+                (beatNum < bank.lastActiveBeatNum) ? bank.playBeatNum = (int16_t)(beatNum + 1) : bank.playBeatNum = 0;
+                const Beat& nextBeat = bank.beatLibrary[bank.playBeatNum];
+                bank.playBeatMicroNum = ((nextBeat.getFillType() == 0) && (nextBeat.getFillPattern() <= 2)) ? -1 : 0;
             }
         }
     }
@@ -34867,7 +34896,7 @@ void Controller::layerSong_arrangeActiveBeats(uint8_t layerNum_, uint8_t bankTab
 
         // 4. SORT PHASE
         // Sort active beats by start interval and rebuild end intervals.
-        if ((sort_) && (bank.lastActiveBeatNum > 0)) {
+        if ((sort_) && (bank.lastActiveBeatNum != -1)) {   // custom (V4.54, from official V1.11): with one beat left too (its end is the song end)
             // Sort beats.
             uint8_t min;
             Beat temp;
@@ -34889,8 +34918,8 @@ void Controller::layerSong_arrangeActiveBeats(uint8_t layerNum_, uint8_t bankTab
             }
             bank.beatLibrary[bank.lastActiveBeatNum].setEndInterval(songInterval);
 
-            // Update fill parameters.
-            for (uint8_t l = 0; l < bank.lastActiveBeatNum; l++) {
+            // Update fill parameters (custom V4.54: the last beat too, its end may have moved to the song end).
+            for (uint8_t l = 0; l <= bank.lastActiveBeatNum; l++) {
                 uint8_t fillType = bank.beatLibrary[l].getFillType();
                 uint8_t fillPattern = bank.beatLibrary[l].getFillPattern();
                 uint8_t fillTime = bank.beatLibrary[l].getFillTime();

@@ -1213,6 +1213,7 @@ class Controller {
     SdResult sd_saveDrumkit(uint8_t kitNum_);
     SdResult sd_clearDrumkit(uint8_t kitNum_);
     SdResult sd_checkSamplesInUse();
+    int16_t sd_findInLibrary(uint16_t count_, int16_t hint_, const char* name_);   // custom (V4.54)
     FRESULT sd_createDirectory(const char* path);
     FRESULT sd_deleteDirectory(const char* path);
     void sd_debug(const char* msg, FRESULT res);
