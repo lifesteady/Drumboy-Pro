@@ -736,8 +736,13 @@ class Controller {
     uint16_t songStepBarX1 = 0;
     void lcd_clearSongStepBar();
     void lcd_updateSongCursor();                                        // main loop: draws the grid cursor when it changed
-    uint16_t layerSong_grid(uint8_t layerNum_) const;                   // GRID: QUANTIZE step or one STEP, in ticks
-    int16_t layerSong_beatInCell(uint8_t layerNum_, uint16_t start_, uint16_t grid_);
+    float layerSong_grid(uint8_t layerNum_) const;                      // GRID: QUANTIZE step or one STEP, in ticks (V1.11+: float, triplets)
+    int16_t layerSong_beatInCell(uint8_t layerNum_, uint16_t start_, float grid_);
+    // V1.11+: grid cells on a grid that may not be whole ticks (triplets: 266.67 ticks); cell k starts at round(k * grid)
+    static uint32_t gridCell(uint32_t t_, float g_) { return (uint32_t)floorf(((float)t_ + 0.5f) / g_); }
+    static uint32_t gridCellStart(uint32_t t_, float g_) { return (uint32_t)lroundf((float)gridCell(t_, g_) * g_); }
+    static uint32_t gridCellEnd(uint32_t t_, float g_) { return (uint32_t)lroundf((float)(gridCell(t_, g_) + 1) * g_); }
+    static uint32_t gridNearest(uint32_t t_, float g_) { return (uint32_t)lroundf(floorf((float)t_ / g_ + 0.5f) * g_); }
     void layerSong_cursorChanged();
     void layerSong_cursorMove(int8_t dir_);                             // LEFT / RIGHT keys
     void layerSong_levelKey(bool up_);                                  // SONG + / -: the selected beat LEVEL

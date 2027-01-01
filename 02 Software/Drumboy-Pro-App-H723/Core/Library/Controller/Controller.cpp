@@ -2311,12 +2311,12 @@ void Controller::keyboard_action() {
 
                                         case ALERT_QUANTIZEUP:
                                             lcd_clearAlert();
-                                            rhythm_setQuantize(rhythm.quantize + 1);
+                                            if (quantizePos(rhythm.quantize) < kMaxQuantize) rhythm_setQuantize(quantizeIndex(quantizePos(rhythm.quantize) + 1));   // V1.11+
                                             break;
 
                                         case ALERT_QUANTIZEDOWN:
                                             lcd_clearAlert();
-                                            rhythm_setQuantize(rhythm.quantize - 1);
+                                            if (quantizePos(rhythm.quantize) > kMinQuantize) rhythm_setQuantize(quantizeIndex(quantizePos(rhythm.quantize) - 1));
                                             break;
 
                                         case ALERT_NEWFILE:
@@ -3675,8 +3675,8 @@ void Controller::encoder_incValue(uint8_t encoderNum_) {
             break;
 
         case ENC_RHYTHM_QUANTIZE:
-            if ((!rhythm.quantizeLock) && (rhythm.quantize < kMaxQuantize))
-                rhythm_setQuantize(rhythm.quantize + 1);
+            if ((!rhythm.quantizeLock) && (quantizePos(rhythm.quantize) < kMaxQuantize))
+                rhythm_setQuantize(quantizeIndex(quantizePos(rhythm.quantize) + 1));   // V1.11+: fine to coarse, triplets between
             break;
 
             // Io functions
@@ -3904,8 +3904,8 @@ void Controller::encoder_decValue(uint8_t encoderNum_) {
             break;
 
         case ENC_RHYTHM_QUANTIZE:
-            if ((!rhythm.quantizeLock) && (rhythm.quantize > kMinQuantize))
-                rhythm_setQuantize(rhythm.quantize - 1);
+            if ((!rhythm.quantizeLock) && (quantizePos(rhythm.quantize) > kMinQuantize))
+                rhythm_setQuantize(quantizeIndex(quantizePos(rhythm.quantize) - 1));
             break;
 
             // Io functions
@@ -18510,15 +18510,15 @@ void Controller::lcd_drawLoopMark(uint8_t layerNum_) {
 // quantize step, STEP: one step) with UP / DOWN, LEFT / RIGHT jump from beat to beat, a short ADD adds a beat on an
 // empty cursor cell, a short CLEAR deletes the selected beat, ADD + LEFT / RIGHT move the selected beat one grid step.
 
-uint16_t Controller::layerSong_grid(uint8_t layerNum_) const {
-    return layerLibrary[layerNum_].songMode ? (uint16_t)kMeasureInterval : (uint16_t)kQuantizeInterval[rhythm.quantize];
+float Controller::layerSong_grid(uint8_t layerNum_) const {
+    return layerLibrary[layerNum_].songMode ? (float)kMeasureInterval : kQuantizeInterval[rhythm.quantize];
 }
 
-int16_t Controller::layerSong_beatInCell(uint8_t layerNum_, uint16_t start_, uint16_t grid_) {
-    /// @brief First beat starting inside [start_, start_ + grid_) of the active bank, or -1.
+int16_t Controller::layerSong_beatInCell(uint8_t layerNum_, uint16_t start_, float grid_) {
+    /// @brief First beat starting inside the grid cell that starts at start_ (to the next cell) of the active bank, or -1.
 
     const Bank& bank = layerLibrary[layerNum_].bankLibrary[activeSongBank];
-    const uint32_t end = (uint32_t)start_ + grid_;
+    const uint32_t end = gridCellEnd(start_, grid_);
     for (int16_t i = 0; i <= bank.lastActiveBeatNum; i++) {
         const uint32_t st = bank.beatLibrary[i].getStartInterval();
         if (st >= end) break;  // beats are sorted by start
@@ -18532,9 +18532,9 @@ void Controller::layerSong_cursorChanged() {
     /// data; the cursor line itself is drawn by lcd_updateSongCursor().
 
     if ((selectedLayerNum < 0) || (songInterval == 0)) return;
-    const uint16_t grid = layerSong_grid(selectedLayerNum);
+    const float grid = layerSong_grid(selectedLayerNum);
     if (songCursor >= songInterval) songCursor = 0;
-    songCursor = (uint16_t)((songCursor / grid) * grid);
+    songCursor = (uint16_t)gridCellStart(songCursor, grid);
 
     const int16_t beatNum = layerSong_beatInCell(selectedLayerNum, songCursor, grid);
     const Bank& bank = layerLibrary[selectedLayerNum].bankLibrary[activeSongBank];
@@ -18548,9 +18548,10 @@ void Controller::layerSong_cursorMove(int8_t dir_) {
     /// @brief FINE / STEP MODE (- pressed) LEFT / RIGHT: the cursor one grid step forward / back, wrapping at the song ends.
 
     if ((selectedLayerNum < 0) || (songInterval == 0)) return;
-    const uint16_t grid = layerSong_grid(selectedLayerNum);
-    int32_t c = (int32_t)((songCursor / grid) * grid) + (int32_t)dir_ * grid;
-    if (c < 0) c = (int32_t)(((uint32_t)(songInterval - 1) / grid) * grid);  // the last cell
+    const float grid = layerSong_grid(selectedLayerNum);
+    const int32_t k = (int32_t)gridCell(songCursor, grid) + dir_;
+    int32_t c = (k < 0) ? -1 : (int32_t)lroundf((float)k * grid);
+    if (c < 0) c = (int32_t)gridCellStart((uint32_t)(songInterval - 1), grid);  // the last cell
     if (c >= (int32_t)songInterval) c = 0;
     songCursor = (uint16_t)c;
     layerSong_cursorChanged();
@@ -18597,8 +18598,8 @@ void Controller::layerSong_beatJump(bool right_) {
     if ((selectedBeatNum >= 0) && (selectedBeatNum <= last) && (selectedBeatNum != target)) lcd_drawBeat(selectedLayerNum, activeSongBank, selectedBeatNum, false);
     selectedBeatNum = target;
     lcd_drawBeat(selectedLayerNum, activeSongBank, selectedBeatNum, true);
-    const uint16_t grid = layerSong_grid(selectedLayerNum);
-    songCursor = (uint16_t)((bank.beatLibrary[target].getStartInterval() / grid) * grid);
+    const float grid = layerSong_grid(selectedLayerNum);
+    songCursor = (uint16_t)gridCellStart(bank.beatLibrary[target].getStartInterval(), grid);
     lcd_drawLayerSong_BeatFillGraphData(selectedLayerNum);
 }
 
@@ -18609,9 +18610,9 @@ void Controller::layerSong_addAtCursor() {
 
     if ((selectedLayerNum < 0) || (songInterval == 0)) return;
     const uint8_t layerNum = (uint8_t)selectedLayerNum;
-    const uint16_t grid = layerSong_grid(layerNum);
+    const float grid = layerSong_grid(layerNum);
     if (songCursor >= songInterval) songCursor = 0;
-    songCursor = (uint16_t)((songCursor / grid) * grid);
+    songCursor = (uint16_t)gridCellStart(songCursor, grid);
     if (layerSong_beatInCell(layerNum, songCursor, grid) >= 0) return;  // the cell has a beat already
     Bank& bank = layerLibrary[layerNum].bankLibrary[activeSongBank];
     if (bank.lastActiveBeatNum >= (int16_t)(kBeatLibrarySize - 1)) return;  // bank full
@@ -18680,13 +18681,13 @@ void Controller::layerSong_deleteAtCursor() {
 
     if ((selectedLayerNum < 0) || (songInterval == 0)) return;
     const uint8_t layerNum = (uint8_t)selectedLayerNum;
-    const uint16_t grid = layerSong_grid(layerNum);
+    const float grid = layerSong_grid(layerNum);
     const Bank& bank = layerLibrary[layerNum].bankLibrary[activeSongBank];
     int16_t beatNum = layerSong_beatInCell(layerNum, songCursor, grid);
     if (beatNum < 0) return;
     if ((selectedBeatNum >= 0) && (selectedBeatNum <= bank.lastActiveBeatNum)) {
         const uint16_t st = bank.beatLibrary[selectedBeatNum].getStartInterval();
-        if ((st >= songCursor) && ((uint32_t)st < ((uint32_t)songCursor + grid))) beatNum = selectedBeatNum;
+        if ((st >= songCursor) && ((uint32_t)st < gridCellEnd(songCursor, grid))) beatNum = selectedBeatNum;
     }
     const SongPrevFill pf = layerSong_prevFill(layerNum, songCursor);
     if ((selectedBeatNum >= 0) && (selectedBeatNum <= bank.lastActiveBeatNum) && (selectedBeatNum != beatNum)) lcd_drawBeat(layerNum, activeSongBank, selectedBeatNum, false);
@@ -18695,7 +18696,7 @@ void Controller::layerSong_deleteAtCursor() {
     layerSong_restorePrevFill(layerNum, pf);
     // the cursor goes to that beat (2026-11-27, user decision: it stayed on the emptied cell, nothing selected)
     if ((selectedBeatNum >= 0) && (selectedBeatNum <= bank.lastActiveBeatNum)) {
-        songCursor = (uint16_t)((bank.beatLibrary[selectedBeatNum].getStartInterval() / grid) * grid);
+        songCursor = (uint16_t)gridCellStart(bank.beatLibrary[selectedBeatNum].getStartInterval(), grid);
         lcd_drawBeat(layerNum, activeSongBank, selectedBeatNum, true);
         lcd_drawLayerSong_BeatFillGraphData(layerNum);
     } else {
@@ -18770,18 +18771,18 @@ void Controller::lcd_updateSongCursor() {
         return;
     }
     const uint8_t l = (uint8_t)selectedLayerNum;
-    const uint16_t grid = layerSong_grid(l);
+    const float grid = layerSong_grid(l);
     const Bank& bank = layerLibrary[l].bankLibrary[activeSongBank];
     if ((selectedBeatNum >= 0) && (selectedBeatNum <= bank.lastActiveBeatNum)) {
         const uint16_t st = bank.beatLibrary[selectedBeatNum].getStartInterval();
-        if ((st < songCursor) || ((uint32_t)st >= ((uint32_t)songCursor + grid))) songCursor = st;
+        if ((st < songCursor) || ((uint32_t)st >= gridCellEnd(songCursor, grid))) songCursor = st;
     }
     if (songCursor >= songInterval) songCursor = 0;
-    songCursor = (uint16_t)((songCursor / grid) * grid);
+    songCursor = (uint16_t)gridCellStart(songCursor, grid);
 
     auto tickX = [&](uint32_t t_) -> uint16_t { return (uint16_t)(kSongX + (((t_ > songInterval) ? songInterval : t_) * kSongWidth) / songInterval); };
     const uint16_t c0 = tickX(songCursor);
-    uint16_t c1 = tickX((uint32_t)songCursor + grid);
+    uint16_t c1 = tickX(gridCellEnd(songCursor, grid));
     c1 = (c1 >= (c0 + 2)) ? (uint16_t)(c1 - 2) : c0;
     if ((songStepBarLayer != (int8_t)l) || (songStepBarX0 != c0) || (songStepBarX1 != c1)) {
         lcd_clearSongStepBar();
@@ -18988,10 +18989,10 @@ void Controller::layerSong_select(uint8_t layerNum_, uint8_t bankNum_) {
         // GRID cursor on entering SONG or another layer (user decision 2026-11-26): the first beat is selected and the
         // cursor sits on it; an empty song starts on the first cell (STEP and FINE alike), nothing selected.
         const Bank& entryBank = layerLibrary[layerNum_].bankLibrary[activeSongBank];
-        const uint16_t entryGrid = layerSong_grid(layerNum_);
+        const float entryGrid = layerSong_grid(layerNum_);
         if (entryBank.lastActiveBeatNum >= 0) {
             selectedBeatNum = 0;
-            songCursor = (uint16_t)((entryBank.beatLibrary[0].getStartInterval() / entryGrid) * entryGrid);
+            songCursor = (uint16_t)gridCellStart(entryBank.beatLibrary[0].getStartInterval(), entryGrid);
         } else {
             selectedBeatNum = -1;
             songCursor = 0;
@@ -19160,11 +19161,11 @@ void Controller::layerSong_setBeat(uint8_t layerNum_, uint8_t bankTab_, uint16_t
     // 1. CAPACITY & QUANTIZE PREPARATION
     // Validate beat capacity and quantize incoming interval.
     if (bank.lastActiveBeatNum < (int16_t)(kBeatLibrarySize - 1)) {  // room for one more (was: a 65th beat overran beatLibrary)
-        uint16_t quantizeInterval = kQuantizeInterval[rhythm.quantize];
+        const float quantizeInterval = kQuantizeInterval[rhythm.quantize];
 
         // Quantize incoming interval using nearest-grid rounding.
         // (quantize_ false: file load, paste and STEP keep the stored position exactly)
-        uint16_t startInterval = quantize_ ? (uint16_t)(((interval_ / quantizeInterval) + ((interval_ % quantizeInterval) / (quantizeInterval / 2))) * quantizeInterval) : interval_;
+        uint16_t startInterval = quantize_ ? (uint16_t)gridNearest(interval_, quantizeInterval) : interval_;   // V1.11+: nearest cell, triplets too
         uint16_t endInterval;
 
         // A hit just before LOOP END rounded up to it belongs to the loop start (it would be silent
@@ -19444,7 +19445,8 @@ void Controller::layerSong_shiftSelectedBeat(bool direction_) {
     /// @brief Shifts the selected beat by one grid step (ADD + encoder 3 / 4 since 2026-11-27, was ADD + LEFT / RIGHT;
     /// QUANTIZE: the quantize step, STEP: a step). The cursor goes with the beat.
 
-    uint16_t quantizeInterval = layerSong_grid(selectedLayerNum);
+    const float quantizeInterval = layerSong_grid(selectedLayerNum);
+    const bool wholeGrid = (quantizeInterval == floorf(quantizeInterval));   // V1.11+: triplet grids move from cell to cell
     Layer& layer = layerLibrary[selectedLayerNum];
     Bank& bank = layer.bankLibrary[activeSongBank];
     Beat& beat = bank.beatLibrary[selectedBeatNum];
@@ -19453,7 +19455,7 @@ void Controller::layerSong_shiftSelectedBeat(bool direction_) {
     // 1. DIRECTIONAL SHIFT APPLY
     // Shift forward/backward when neighbor and boundary constraints allow.
     if (direction_) {
-        const uint32_t newInterval = (uint32_t)interval + quantizeInterval;  // 32 bits: up to 63999 + 3200
+        const uint32_t newInterval = wholeGrid ? ((uint32_t)interval + (uint32_t)quantizeInterval) : gridNearest((uint32_t)interval + (uint32_t)lroundf(quantizeInterval), quantizeInterval);  // 32 bits: up to 63999 + 3200
         if (((selectedBeatNum == bank.lastActiveBeatNum) && (newInterval < songInterval)) || ((selectedBeatNum < bank.lastActiveBeatNum) && (newInterval < bank.beatLibrary[selectedBeatNum + 1].getStartInterval()))) {
             // Extend previous beat
             if (selectedBeatNum > 0) {
@@ -19468,8 +19470,8 @@ void Controller::layerSong_shiftSelectedBeat(bool direction_) {
             bank.setBeatFill(selectedBeatNum, 0, 0, 0, 0);
             layerSong_setSelectedBeatFill(0, 0, 0, 0);
         }
-    } else if (interval >= quantizeInterval) {
-        uint16_t newInterval = interval - quantizeInterval;
+    } else if ((float)interval >= (quantizeInterval - 0.5f)) {
+        uint16_t newInterval = wholeGrid ? (uint16_t)(interval - (uint16_t)quantizeInterval) : (uint16_t)gridNearest((uint32_t)lroundf((float)interval - quantizeInterval), quantizeInterval);
         if (((selectedBeatNum == 0) && (newInterval >= 0)) || ((selectedBeatNum > 0) && (newInterval > bank.beatLibrary[selectedBeatNum - 1].getStartInterval()))) {
             // Shrink previous beat
             if (selectedBeatNum > 0) {
@@ -19486,7 +19488,7 @@ void Controller::layerSong_shiftSelectedBeat(bool direction_) {
         }
     }
     // the cursor stays on the beat's cell
-    songCursor = (uint16_t)((beat.getStartInterval() / quantizeInterval) * quantizeInterval);
+    songCursor = (uint16_t)gridCellStart(beat.getStartInterval(), quantizeInterval);
 }
 
 void Controller::layerSong_resetSelectedBeat() {
@@ -19618,7 +19620,7 @@ void Controller::layerSong_quantizeActiveBeats(uint8_t layerNum_, uint8_t bankTa
     SeqHold seqHold;  // the sequencer interrupt reads these beats: held off while they change (2026-11-27)
     /// @brief Quantizes active beats to current rhythm grid and rebuilds beat ordering.
 
-    uint16_t quantizeInterval = kQuantizeInterval[rhythm.quantize];
+    const float quantizeInterval = kQuantizeInterval[rhythm.quantize];   // V1.11+: float (triplets)
 
     // 1. ACTIVE BEAT QUANTIZATION
     // Snap start/end intervals to quantize grid for active beats of this layer (the caller loops
@@ -19636,8 +19638,8 @@ void Controller::layerSong_quantizeActiveBeats(uint8_t layerNum_, uint8_t bankTa
                     // Compensate interval for better quantization.
                     if (startInterval != 0) startInterval -= 1;
                     if (endInterval != 0) endInterval -= 1;
-                    startInterval = ((startInterval / quantizeInterval) + ((startInterval % quantizeInterval) / (quantizeInterval / 2))) * quantizeInterval;
-                    endInterval = ((endInterval / quantizeInterval) + ((endInterval % quantizeInterval) / (quantizeInterval / 2))) * quantizeInterval;
+                    startInterval = (uint16_t)gridNearest(startInterval, quantizeInterval);   // V1.11+: triplets too
+                    endInterval = (uint16_t)gridNearest(endInterval, quantizeInterval);
                     if (endInterval > songInterval) {
                         endInterval = songInterval;
                     }
@@ -22495,7 +22497,7 @@ int16_t RhythmMenu::get(uint8_t id) const {
         case RH_TEMPO: return r.tempo;
         case RH_MEASURE: return r.measure;
         case RH_BAR: return r.bar;
-        case RH_QUANTIZE: return r.quantize;
+        case RH_QUANTIZE: return quantizePos(r.quantize);   // V1.11+: the knob turns through kQuantizeOrder
         case RH_SWING: return r.swing;
         case RH_SWINGGRID: return r.swingGrid;
         case RH_LOOPSTART: return r.loopStart;
@@ -22510,7 +22512,7 @@ void RhythmMenu::set(uint8_t id, int16_t value) {
         case RH_TEMPO: c_.rhythm_setTempo((uint8_t)value); break;
         case RH_MEASURE: c_.rhythm_setMeasure((uint8_t)value); break;
         case RH_BAR: c_.rhythm_setBar((uint8_t)value); break;
-        case RH_QUANTIZE: c_.rhythm_setQuantize((uint8_t)value); break;
+        case RH_QUANTIZE: c_.rhythm_setQuantize(quantizeIndex((uint8_t)value)); break;
         case RH_SWING: c_.rhythm_setSwing((uint8_t)value); break;
         case RH_SWINGGRID: c_.rhythm_setSwingGrid((uint8_t)value); break;
         case RH_LOOPSTART: c_.rhythm_setLoop((uint8_t)value, r.loopEnd); break;
@@ -22529,7 +22531,7 @@ uint8_t RhythmMenu::format(uint8_t id, int16_t value, char text[11]) const {
             rightText(text, n);
             return kMenuDataTextSize;
         }
-        case RH_QUANTIZE: return copyField(text, kQuantizeDataLibrary[value].nameLongR);
+        case RH_QUANTIZE: return copyField(text, kQuantizeDataLibrary[quantizeIndex((uint8_t)value)].nameLongR);
         case RH_SWINGGRID: return copyField(text, kSwingGridName[(value <= kMaxSwingGrid) ? value : kInitialSwingGrid]);
         case RH_LOOPSTART:
         case RH_LOOPEND:

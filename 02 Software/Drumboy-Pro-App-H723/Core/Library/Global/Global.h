@@ -2189,7 +2189,7 @@ const uint8_t kMaxBar                               = 12;
 const uint8_t kMaxSongMeasureTotal                  = 80;
 
 const uint8_t kMinQuantize                          = 0;
-const uint8_t kMaxQuantize                          = 6;
+const uint8_t kMaxQuantize                          = 10;   // V1.11+: 7..10 = triplets (1:32T, 1:16T, 1:8T, 1:4T)
 
 const uint8_t kMinSwing                             = 50;   // %: 50 = straight, 66 ~ triplet
 const uint8_t kMaxSwing                             = 75;
@@ -2208,7 +2208,11 @@ const uint16_t kMeasureInterval                     = 800;
 const uint16_t kMeasureHalfInterval                 = kMeasureInterval / 2;
 const uint16_t kMinSongInterval                     = 800;
 const uint16_t kMaxSongInterval                     = 64000;
-const float kQuantizeInterval[]                     = {50, 100, 200, 400, 800, 1600, 3200};
+const float kQuantizeInterval[]                     = {50, 100, 200, 400, 800, 1600, 3200, 800.0f / 12.0f, 800.0f / 6.0f, 800.0f / 3.0f, 1600.0f / 3.0f};
+// V1.11+: the stored index stays the same for 0..6 (old files load as before); QUANTIZE turns through this order, fine to coarse
+const uint8_t kQuantizeOrder[kMaxQuantize + 1]      = {0, 7, 1, 8, 2, 9, 3, 10, 4, 5, 6};
+inline uint8_t quantizePos(uint8_t index_) { for (uint8_t p = 0; p <= kMaxQuantize; p++) if (kQuantizeOrder[p] == index_) return p; return 2; }
+inline uint8_t quantizeIndex(uint8_t pos_) { return kQuantizeOrder[(pos_ <= kMaxQuantize) ? pos_ : 4]; }
 const uint16_t kSongShiftUnit                        = 50;   // SONG SHIFT unit in ticks (= the finest quantize step)
 const uint8_t kQuantizeStepIndex                    = 4;    // kQuantizeInterval == kMeasureInterval
 
@@ -2229,7 +2233,11 @@ const struct QuantizeData kQuantizeDataLibrary[] = {
     {"       1:8"}, 
     {"       1:4"}, 
     {"       1:2"}, 
-    {"       1:1"}};
+    {"       1:1"},
+    {"     1:32T"},   // V1.11+: triplets
+    {"     1:16T"},
+    {"      1:8T"},
+    {"      1:4T"}};
 
 /*----------------------------------------------------------------------------*/
 
