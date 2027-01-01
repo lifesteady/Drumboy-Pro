@@ -9520,7 +9520,7 @@ void Controller::groove_drawLane(bool force_) {
     /// @brief Custom: the selected drum across the whole sequence. Inside the chosen bars (amber
     /// frame) each hit shows where it is now (grey) and where Timing Correct will put it (orange),
     /// with a yellow line between; outside them the hits stay amber and don't move.
-    const uint16_t lx = 90, ly = 300, lw = 840, lh = 72;
+    const uint16_t lx = 90, ly = 296, lw = 840, lh = 66;   // custom V4.49.1: 4 px up, 6 px shorter: the bar numbers clear the status line
     if (songInterval == 0) return;
     Bank& bank = layerLibrary[grooveLayer].bankLibrary[activeSongBank];
     const uint8_t bars = rhythm.bar ? rhythm.bar : 1;
@@ -9719,7 +9719,7 @@ void Controller::page_drawGroove() {
     lcd.setAlignment(LEFT);
     lcd.setBackColor(BLACK);
     lcd.setForeColor(kThemeAmber);
-    lcd.drawText(row, kPageSummaryChars, 30, 382);   // custom: up from 400 (the lane ends at 372), room for the tips
+    lcd.drawText(row, kPageSummaryChars, 30, 384);   // custom V4.49.1: the lane's bar numbers end at 374, the tips start at 402
 }
 
 ////////////////////////////////////////////////////////////////////////////////
@@ -9883,7 +9883,7 @@ void Controller::page_drawSample() {
     /// and the attack / hold / decay envelope drawn over it (time at normal pitch).
     if ((selectedLayerNum < 0) || (selectedLayerNum >= kLayerLibrarySize)) return;
     const Layer& layer = layerLibrary[selectedLayerNum];
-    const uint16_t gx = 40, gw = 860, gTop = 192, gBot = 390;
+    const uint16_t gx = 40, gw = 860, gTop = 192, gBot = 384;   // custom V4.49.1: 390 -> 384, the time scale clears the second row of tips
     const int16_t mid = (gTop + gBot) / 2;
     const float half = (gBot - gTop) / 2.0f - 2.0f;
     char text[96];
