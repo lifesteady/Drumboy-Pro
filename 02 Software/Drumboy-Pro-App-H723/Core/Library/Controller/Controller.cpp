@@ -2103,6 +2103,8 @@ void Controller::keyboard_action() {
                             ledLayerSelectFlag = true;
                             ledLayerSelectData = 0x03 << (selectedEncoderBank * 2);
                         } else {
+                            // V1.11+: with the sound browser open, a pad also picks that drum (the browser stays open)
+                            if (browseOpen && (panelType == PANEL_BROWSE) && (!alertFlag) && (menu == LAYER_INST_0_MENU) && (layerNum != selectedLayerNum)) layerInst_select(layerNum);
                             if (layerAudible(layerNum) && layerPlayable(layerNum)) layer_playBeat(layerNum, 1.0f);
                             if (recordActive) {
                                 if (!metronome.precountState) {
@@ -2278,6 +2280,11 @@ void Controller::keyboard_action() {
                                 break;
 
                             case KEY_CENTER:
+                                // V1.11+: with the sound browser open, CENTER loads the chosen sound (no GLOBAL / ABOUT)
+                                if ((!alertFlag) && browseOpen && (panelType == PANEL_BROWSE)) {
+                                    browse_loadSelected();
+                                    break;
+                                }
                                 // short CENTER (on release): GLOBAL, again SONG <-> DSP; long CENTER: GLOBAL · ABOUT (2026-11-30)
                                 if (!alertFlag) {
                                     aboutKeyFlag = true;
@@ -2507,6 +2514,11 @@ void Controller::keyboard_action() {
                                         case LAYER_INST_1_MENU:
 
                                         case LAYER_INST_2_MENU:
+                                            // V1.11+: with the sound browser open, CLEAR goes back to the loaded sound and closes it
+                                            if (browseOpen && (panelType == PANEL_BROWSE)) {
+                                                browse_revert();
+                                                break;
+                                            }
                                             layerInstResetKeyFlag = true;
                                             startLongKeyTimer();
                                             break;
@@ -3777,11 +3789,13 @@ void Controller::encoder_incValue(uint8_t encoderNum_) {
             // Effect 0 functions
 
         case ENC_INST_0_INST:
+            browse_touch(0);
             if (instLibrarySize > 0)
                 (layerLibrary[selectedLayerNum].instSelected < (instLibrarySize - 1)) ? layerInst_setInstSelected(selectedLayerNum, layerLibrary[selectedLayerNum].instSelected + 1) : layerInst_setInstSelected(selectedLayerNum, -1);
             break;
 
         case ENC_INST_0_SAMPLE:
+            browse_touch(1);
             if ((layerLibrary[selectedLayerNum].instSelected != -1) && (sampleLibrarySize[layerLibrary[selectedLayerNum].instSelected] > 0))
                 (layerLibrary[selectedLayerNum].sampleSelected < (sampleLibrarySize[layerLibrary[selectedLayerNum].instSelected] - 1)) ? layerInst_setSampleSelected(selectedLayerNum, layerLibrary[selectedLayerNum].sampleSelected + 1) : layerInst_setSampleSelected(selectedLayerNum, 0);
             break;
@@ -4006,11 +4020,13 @@ void Controller::encoder_decValue(uint8_t encoderNum_) {
             // Effect 0 functions
 
         case ENC_INST_0_INST:
+            browse_touch(0);
             if (instLibrarySize > 0)
                 (layerLibrary[selectedLayerNum].instSelected > -1) ? layerInst_setInstSelected(selectedLayerNum, layerLibrary[selectedLayerNum].instSelected - 1) : layerInst_setInstSelected(selectedLayerNum, instLibrarySize - 1);
             break;
 
         case ENC_INST_0_SAMPLE:
+            browse_touch(1);
             if ((layerLibrary[selectedLayerNum].instSelected != -1) && (sampleLibrarySize[layerLibrary[selectedLayerNum].instSelected] > 0))
                 (layerLibrary[selectedLayerNum].sampleSelected > 0) ? layerInst_setSampleSelected(selectedLayerNum, layerLibrary[selectedLayerNum].sampleSelected - 1) : layerInst_setSampleSelected(selectedLayerNum, sampleLibrarySize[layerLibrary[selectedLayerNum].instSelected] - 1);
             break;
@@ -9429,6 +9445,10 @@ void Controller::panel_update() {
     // ABOUT covered the layer list and the M F S header too: they come back before the next panel (or the grid)
     if ((panelType == PANEL_ABOUT) && (type != PANEL_ABOUT)) lcd_restoreAboutArea();
 
+    // V1.11+ sound browser: only on INST-1 of a sample layer; another drum keeps it open
+    if (browseOpen && ((menu != LAYER_INST_0_MENU) || (selectedLayerNum < 0) || layerIsSynth(selectedLayerNum))) browseOpen = false;
+    if (browseOpen) type = PANEL_BROWSE;
+
     if (type == PANEL_NONE) {
         if (panelType != PANEL_NONE) panel_close();
         return;
@@ -9446,6 +9466,7 @@ void Controller::panel_update() {
             index = selectedLfoNum;
             break;
         case PANEL_INST:
+        case PANEL_BROWSE:
             index = selectedLayerNum;
             break;
         default:
@@ -9490,6 +9511,11 @@ void Controller::panel_open() {
     // GLOBAL · ABOUT: the layer area too (lcd_drawAbout)
     if (panelType == PANEL_ABOUT) {
         lcd_drawAbout();
+        return;
+    }
+    // V1.11+ sound browser
+    if (panelType == PANEL_BROWSE) {
+        browse_draw();
         return;
     }
 
@@ -9822,6 +9848,10 @@ void Controller::panel_refresh() {
     }
     if (panelType == PANEL_FLOW) {
         lcd_refreshFlow();
+        return;
+    }
+    if (panelType == PANEL_BROWSE) {
+        browse_refresh();
         return;
     }
     panel::View view;
@@ -10416,6 +10446,183 @@ void Controller::lcd_refreshFlow() {
     for (uint8_t i = 0; i < kLfoLibrarySize; i++) {
         if (lcd_flowLfoKey(i) != flowLfoKey[i]) lcd_drawFlowLfoRow(i, false);
     }
+}
+
+/* V1.11+ SOUND BROWSER (PANEL_BROWSE) ---------------------------------------------------------------------------*/
+// Folders (left) and the sounds of the chosen folder (right) as lists with full names. The INST / SAMPLE
+// encoders move through them, CENTER or ADD loads, CLEAR goes back to the loaded sound and closes the
+// browser, a drum pad picks the next drum with the browser still open.
+
+namespace {
+const uint16_t kBrowseColX[2] = {kPanelGraphX0, 597};                   // list boxes
+const uint16_t kBrowseColW[2] = {264, kPanelGraphX1 + 1 - 597};
+const uint8_t kBrowseColChars[2] = {28, 33};                             // names cut to the box
+const uint16_t kBrowseHeadY = 192;
+const uint16_t kBrowseRowY = 206;
+const uint16_t kBrowseRowH = 16;
+const uint32_t kBrowseStyleSelected = 1;                                 // row key bits 0-1: style
+const uint32_t kBrowseStyleLoaded = 2;
+const uint32_t kBrowseStyleFocus = 4;                                   // bit 2: selection in the turned list
+
+int32_t browseFirstRow(int32_t selected_, int32_t count_, uint8_t rows_) {
+    // keeps the selection in the middle of the list, the ends on the first / last row
+    int32_t first = selected_ - (rows_ / 2);
+    if (first > (count_ - rows_)) first = count_ - rows_;
+    if (first < 0) first = 0;
+    return first;
+}
+}  // namespace
+
+void Controller::browse_touch(uint8_t focus_) {
+    /// @brief INST / SAMPLE encoder on INST-1: opens the browser (sample layers) and moves the focus.
+
+    if ((selectedLayerNum < 0) || layerIsSynth(selectedLayerNum) || (menu != LAYER_INST_0_MENU)) return;
+    browseFocus = focus_;
+    if (!browseOpen) {
+        browseOpen = true;
+        panel_update();
+    }
+}
+
+void Controller::browse_readNames(uint8_t col_, int16_t inst_, int32_t first_, uint8_t count_) {
+    /// @brief Reads count_ names from Inst.lib (col 0) or the folder's .ins file (col 1) into the cache.
+
+    const int32_t key = (col_ == 0) ? (first_ | ((int32_t)count_ << 24)) : (((int32_t)inst_ << 16) | first_);
+    if (browseCacheKey[col_] == key) return;
+    memset(browseNames[col_], 0, sizeof(browseNames[col_]));
+    browseCacheKey[col_] = key;
+    if (count_ == 0) return;
+
+    const char* path = (col_ == 0) ? "System/Data/Inst.lib" : layerLibrary[selectedLayerNum].instSelectedData.fileName;
+    static FIL fil;
+    static char buf[kBrowseRows * kFileNameSize];
+    keyboard_disable();
+    UINT got = 0;
+    if ((f_open(&fil, path, FA_READ) == FR_OK)) {
+        if ((f_lseek(&fil, 25 + (first_ * kFileNameSize)) != FR_OK) || (f_read(&fil, buf, count_ * kFileNameSize, &got) != FR_OK)) got = 0;
+        f_close(&fil);
+    }
+    keyboard_enable();
+    for (uint8_t r = 0; (r < count_) && (((uint32_t)(r + 1) * kFileNameSize) <= got); r++) {
+        char* name = browseNames[col_][r];
+        memcpy(name, &buf[r * kFileNameSize], kFileNameSize);
+        name[kFileNameSize] = '\0';
+        size_t len = strlen(name);
+        if ((len > 4) && (name[len - 4] == '.') && ((name[len - 3] | 0x20) == 'w') && ((name[len - 2] | 0x20) == 'a') && ((name[len - 1] | 0x20) == 'v')) name[len - 4] = '\0';
+    }
+    if (got < (UINT)(count_ * kFileNameSize)) browseCacheKey[col_] = -2;  // read failed: try again next time
+}
+
+void Controller::browse_draw() {
+    /// @brief Whole browser: info row, list headings, then every row (browse_refresh).
+
+    char sub[16];
+    snprintf(sub, sizeof(sub), "DRUM %02d", selectedLayerNum + 1);
+    panel_drawInfoRow("BROWSE", sub, "CENTER LOAD  CLEAR BACK  PADS NEXT DRUM");
+
+    lcd.setBackColor(BLACK);
+    lcd.setFont(FONT_05x07);
+    lcd.setAlignment(LEFT);
+    lcd.setForeColor(GRAY_50);
+    lcd.drawText("FOLDER", 6, kBrowseColX[0] + 6, kBrowseHeadY);
+    lcd.drawText("SOUND", 5, kBrowseColX[1] + 6, kBrowseHeadY);
+
+    for (uint8_t c = 0; c < 2; c++) {
+        for (uint8_t r = 0; r < kBrowseRows; r++) browseRowKey[c][r] = 0xFFFFFFFF;
+    }
+    browse_refresh();
+}
+
+void Controller::browse_refresh() {
+    /// @brief Redraws the rows whose content or colour changed (main loop).
+
+    if ((selectedLayerNum < 0) || (panelType != PANEL_BROWSE)) return;
+    const Layer& layer = layerLibrary[selectedLayerNum];
+
+    for (uint8_t c = 0; c < 2; c++) {
+        // list c: folders are -1 (none) .. instLibrarySize-1 on rows 0..; sounds 0..count-1
+        int32_t count, selected, loaded;
+        if (c == 0) {
+            count = instLibrarySize + 1;
+            selected = layer.instSelected + 1;
+            loaded = layer.instLoaded + 1;
+        } else {
+            count = (layer.instSelected >= 0) ? sampleLibrarySize[layer.instSelected] : 0;
+            selected = layer.sampleSelected;
+            const bool sameFolder = (layer.instSelected >= 0) && (layer.instSelected == layer.instLoaded);
+            loaded = sameFolder ? layer.sampleLoaded : -1;
+        }
+        const int32_t first = browseFirstRow(selected, count, kBrowseRows);
+        const uint8_t visible = (count - first) < kBrowseRows ? (uint8_t)(count - first) : kBrowseRows;
+
+        // names: folder row 0 is "(NONE)"; read only when the window moved
+        if (c == 0) {
+            const int32_t firstInst = (first == 0) ? 0 : first - 1;
+            const uint8_t n = (first == 0) ? ((visible > 0) ? visible - 1 : 0) : visible;
+            browse_readNames(0, -1, firstInst, n);
+        } else {
+            browse_readNames(1, layer.instSelected, first, visible);
+        }
+
+        for (uint8_t r = 0; r < kBrowseRows; r++) {
+            const int32_t item = first + r;
+            uint32_t key = 0xFFFFFFFE;  // empty row
+            if (r < visible) {
+                uint32_t style = 0;
+                if (item == selected) style |= kBrowseStyleSelected | ((browseFocus == c) ? kBrowseStyleFocus : 0);
+                if (item == loaded) style |= kBrowseStyleLoaded;
+                key = ((uint32_t)item << 4) | style | ((c == 1) ? ((uint32_t)(layer.instSelected + 1) << 20) : 0);
+            }
+            if (key == browseRowKey[c][r]) continue;
+            browseRowKey[c][r] = key;
+
+            const uint16_t y = kBrowseRowY + r * kBrowseRowH;
+            const uint32_t style = key & 0x0F;
+            RGB16Color back = BLACK;
+            if ((r < visible) && (style & kBrowseStyleSelected)) back = (style & kBrowseStyleFocus) ? CYAN_DARK : GRAY_25;
+            lcd.setBackColor(back);
+            lcd.clearRect(kBrowseColX[c], y, kBrowseColW[c], kBrowseRowH - 1);
+            if (r >= visible) continue;
+
+            const char* name;
+            if ((c == 0) && (item == 0)) {
+                name = "(NONE)";
+            } else {
+                name = browseNames[c][(c == 0) ? ((first == 0) ? r - 1 : r) : r];
+            }
+            uint16_t len = strlen(name);
+            if (len > kBrowseColChars[c]) len = kBrowseColChars[c];
+            lcd.setFont(FONT_07x09);
+            lcd.setAlignment(LEFT);
+            lcd.setForeColor((style & kBrowseStyleLoaded) ? ORANGE : ((style & kBrowseStyleSelected) ? WHITE : GRAY_75));
+            if (len > 0) lcd.drawText(name, len, kBrowseColX[c] + 6, y + 3);
+        }
+    }
+    lcd.setBackColor(BLACK);
+}
+
+void Controller::browse_loadSelected() {
+    /// @brief Loads the chosen folder / sound into the drum (like ADD); the browser stays open.
+
+    if ((selectedLayerNum < 0) || (menu != LAYER_INST_0_MENU)) return;
+    Layer& layer = layerLibrary[selectedLayerNum];
+    if (!((strcmp(layer.instSelectedData.fileName, layer.instLoadedData.fileName) == 0) && (strcmp(layer.sampleSelectedData.fileName, layer.sampleLoadedData.fileName) == 0))) {
+        layerInst_setInstLoaded(selectedLayerNum);
+        layerInst_setSampleLoaded(selectedLayerNum);
+    }
+}
+
+void Controller::browse_revert() {
+    /// @brief CLEAR: the selection goes back to the loaded folder / sound, the browser closes.
+
+    if (selectedLayerNum >= 0) {
+        Layer& layer = layerLibrary[selectedLayerNum];
+        const int16_t sample = layer.sampleLoaded;
+        if (layer.instSelected != layer.instLoaded) layerInst_setInstSelected(selectedLayerNum, layer.instLoaded);
+        if (layer.sampleSelected != sample) layerInst_setSampleSelected(selectedLayerNum, sample);
+    }
+    browseOpen = false;
+    panel_update();
 }
 
 /* GLOBAL · ABOUT (PANEL_ABOUT, long CENTER; 2026-11-30) -------------------------------------------------------*/

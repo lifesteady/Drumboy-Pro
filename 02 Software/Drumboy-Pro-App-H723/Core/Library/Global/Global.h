@@ -808,7 +808,8 @@ typedef enum {
     PANEL_METRO                                     = 0x09,
     PANEL_SYNC                                      = 0x0A,
     PANEL_FLOW                                      = 0x0B,    // GLOBAL second view: LFO list and signal flow (2026-11-27)
-    PANEL_ABOUT                                     = 0x0C     // GLOBAL · ABOUT: long CENTER, over the whole layer area (2026-11-30)
+    PANEL_ABOUT                                     = 0x0C,    // GLOBAL · ABOUT: long CENTER, over the whole layer area (2026-11-30)
+    PANEL_BROWSE                                    = 0x0D     // V1.11+: INST-1 sound browser (folders and sounds as lists)
 } PanelType;
 
 /* GLOBAL · ABOUT (long CENTER; 2026-11-30, user decisions after mockup tries) --------------------------------------

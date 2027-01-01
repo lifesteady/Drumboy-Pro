@@ -237,6 +237,15 @@ class Controller {
     PanelType panelType = PANEL_NONE;                                   // Panel currently shown over the grid (PANEL_NONE = grid visible)
     int8_t panelIndex = -1;                                             // Instance of that panel (filter / effect / lfo / layer number)
 
+    // V1.11+ sound browser (PANEL_BROWSE): opened by the INST / SAMPLE encoder on INST-1, stays open
+    // while loading and while other drums are picked with their pads.
+    static const uint8_t kBrowseRows = 14;
+    bool browseOpen = false;
+    uint8_t browseFocus = 0;                                            // 0 = folder list, 1 = sound list
+    uint32_t browseRowKey[2][kBrowseRows];                              // what each row shows (redraw on change)
+    int32_t browseCacheKey[2] = {-2, -2};                               // list + first row of the cached names
+    char browseNames[2][kBrowseRows][kFileNameSize + 1];
+
     bool statusBoxReady = false;                                        // Set once the page is drawn; enables 1 s status updates
     uint32_t statusBoxLastTick = 0;
     int16_t statusCpuWidth = -1;                                        // Last drawn bar widths (-1 = not drawn)
@@ -648,6 +657,12 @@ class Controller {
     void panel_drawInfoRow(const char* title_, const char* sub_, const char* value_);
     bool panel_buildView(panel::View& v_);
     void panel_refresh();
+    void browse_touch(uint8_t focus_);                                  // encoder turned: open the browser
+    void browse_draw();                                                 // whole panel
+    void browse_refresh();                                              // changed rows only
+    void browse_loadSelected();                                         // CENTER / ADD
+    void browse_revert();                                               // CLEAR: back to the loaded sound, close
+    void browse_readNames(uint8_t col_, int16_t inst_, int32_t first_, uint8_t count_);
 
 
     // Status box (UI_REDESIGN.md 1b)
