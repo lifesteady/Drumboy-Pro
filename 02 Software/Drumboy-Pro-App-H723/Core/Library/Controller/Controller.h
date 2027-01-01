@@ -947,6 +947,8 @@ class Controller {
     bool browse_readName(const char* lib_, uint16_t idx_, char* out_);
     void page_drawBrowse();
     PageView browsePrev = PAGE_NONE;
+    bool browseSwitching = false;                                       // custom: a pad moves the open browser to another drum
+    void browse_switch(uint8_t layerNum_);
     uint16_t browseInstTop = 0xFFFF, browseSmpTop = 0xFFFF;
     int16_t browseListInst = -2;
     char browseInstName[9][24], browseSmpName[9][24];

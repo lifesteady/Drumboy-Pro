@@ -2162,6 +2162,9 @@ void Controller::keyboard_action() {
 #ifdef DB1200_BUILD
                         } else if ((page == PAGE_BROWSE) && !alertFlag) {
                             db_soundPad(layerNum);   // DB1200 build: SOUND - a pad picks the pad to assign (and plays it)
+#else
+                        } else if ((page == PAGE_BROWSE) && !alertFlag) {
+                            browse_switch(layerNum);   // custom: sound browser - a pad picks that drum (and plays it), the browser stays open
 #endif
                         } else if (padBankKeyPress && !alertFlag) {
                             // custom: KNOB + pad 1-4 = bank A-D
@@ -17455,7 +17458,9 @@ void Controller::lcd_transitionMenu() {
     auto isInst = [](Menu m) { return (m == LAYER_INST_0_MENU) || (m == LAYER_INST_1_MENU) || (m == LAYER_INST_2_MENU); };
     const bool instToInst = ((page == PAGE_SAMPLE) || (page == PAGE_SYNTH)) && isInst(menu) && isInst(preMenu);   // custom: + SYNTH page
     if (instToInst) { page_markDirty(page); if (page == PAGE_SYNTH) synthKnobsDrawn = false; }
-    if ((page != PAGE_NONE) && (page != PAGE_MAIN) && !lfoToLfo && !instToInst) page_close();
+    // custom: a pad picked another drum with the sound browser open: the browser stays, redrawn for that drum
+    if (browseSwitching && (page == PAGE_BROWSE)) { pageFullRedraw = true; page_markDirty(PAGE_BROWSE); }
+    if ((page != PAGE_NONE) && (page != PAGE_MAIN) && !lfoToLfo && !instToInst && !(browseSwitching && (page == PAGE_BROWSE))) page_close();
     if (page == PAGE_MAIN) pageDirty = true;
 
     // 1. PREVIOUS MENU CLEANUP
@@ -22455,11 +22460,34 @@ void Controller::browse_close(bool keep_) {
     if (back == PAGE_SAMPLE) page_open(PAGE_SAMPLE);
 }
 
+void Controller::browse_switch(uint8_t layerNum_) {
+    /// @brief Custom V4.49.1: a pad with the sound browser open. Another drum: the old drum's pick goes back to
+    /// what is loaded on it, and the browser moves to the new drum (still open). The pad always sounds.
+    if ((selectedLayerNum >= 0) && (layerNum_ != (uint8_t)selectedLayerNum)) {
+        const uint8_t old = (uint8_t)selectedLayerNum;
+        Layer& O = layerLibrary[old];
+        if (O.instSelected != O.instLoaded) layerInst_setInstSelected(old, O.instLoaded);
+        if (O.sampleSelected != O.sampleLoaded) layerInst_setSampleSelected(old, O.sampleLoaded);
+        browseSwitching = true;
+        layerInst_select(layerNum_);
+        browseSwitching = false;
+        if (page != PAGE_BROWSE) browse_open();
+    }
+    lastPadLayer = layerNum_;
+    if ((!liveSilent(layerNum_)) && (padPlayable(layerNum_))) layer_playBeat(layerNum_, vel_gain(vel_pad()));
+}
+
 bool Controller::browse_key(uint8_t key_) {
     const uint8_t l = (uint8_t)selectedLayerNum;
     Layer& L = layerLibrary[l];
     switch (key_) {
-        case KEY_CENTER: case KEY_ADD: browse_close(true); return true;
+        case KEY_CENTER: case KEY_ADD:   // custom V4.49.1: load the sound, the browser stays open
+            if (!((strcmp(L.instSelectedData.fileName, L.instLoadedData.fileName) == 0) && (strcmp(L.sampleSelectedData.fileName, L.sampleLoadedData.fileName) == 0))) {
+                layerInst_setInstLoaded(l);
+                layerInst_setSampleLoaded(l);
+            }
+            memset(browseDrawn, 0xFF, sizeof(browseDrawn));   // the amber "on this pad" rows move
+            break;
         case KEY_CLEAR: browse_close(false); return true;
         case KEY_LEFT: case KEY_RIGHT: {   // folders
             int16_t v = L.instSelected + ((key_ == KEY_RIGHT) ? 1 : -1);
@@ -24451,8 +24479,8 @@ void Controller::page_drawBrowse() {
         lcd.setForeColor(kThemeAccent);
         snprintf(text, sizeof(text), "CHOOSE A SOUND  DRUM %02u", l + 1);
         lcd.drawText(text, strlen(text), 30, 133);
-        static const char* const tips[] = {"TURN / ARROWS: HEAR EACH", "CENTER / ADD: PUT ON PAD", "CLEAR: BACK, NO CHANGE"};   // custom: one row
-        page_drawTips(tips, 3);
+        static const char* const tips[] = {"TURN / ARROWS: HEAR EACH", "CENTER / ADD: LOAD", "PADS: NEXT DRUM", "CLEAR: CLOSE"};   // custom V4.49.1: stays open
+        page_drawTips(tips, 4);
         browseInstTop = 0xFFFF; browseSmpTop = 0xFFFF; browseListInst = -2;
         memset(browseDrawn, 0xFF, sizeof(browseDrawn));
     }
